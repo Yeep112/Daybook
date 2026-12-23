@@ -54,8 +54,14 @@ async function launch(kind) {
   return pw[kind].launch(opt);
 }
 
+let shooting = 0;                    // 正在截圖：Playwright 在 WebKit 截圖時會往頁面塞一段樣式，被這一頁的 CSP 擋掉、印一行錯誤（不是頁面自己的）
+
 function watch(page, label, base, problems) {
-  page.on("console", (m) => { if (m.type() === "error") problems.push(label + " console: " + m.text()); });
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    if (shooting && /Refused to apply a stylesheet/.test(m.text())) return;      // 只有截圖的那一下不算；其他時候出現一樣算錯
+    problems.push(label + " console: " + m.text());
+  });
   page.on("pageerror", (e) => problems.push(label + " pageerror: " + e.message));
   page.on("request", (r) => { const u = r.url(); if (!u.startsWith(base) && !u.startsWith("data:") && !u.startsWith("blob:")) problems.push(label + " 連到別的地方：" + u); });
 }
@@ -63,7 +69,13 @@ function watch(page, label, base, problems) {
 async function shot(page, name) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: path.join(SHOTS, name + ".png"), caret: "initial" });      // 預設會塞一段樣式把游標藏起來，WebKit 上會被這一頁的 CSP 擋掉、印出錯誤
+  shooting++;
+  try {
+    await page.screenshot({ path: path.join(SHOTS, name + ".png"), caret: "initial" });
+    await new Promise((r) => setTimeout(r, 80));              // 那一行錯誤可能晚一點點才到
+  } finally {
+    shooting--;
+  }
 }
 
 /** 這一頁有沒有東西超出畫面（左右）。 */
