@@ -76,7 +76,13 @@
 ### 測試
 
 - 本機（Linux、Python 3.13）：電腦版 139 項（其中 5 項只在 Windows／雲端跑）、畫面邏輯 15 項、自我檢查 12 項、瀏覽器（Chromium）走一遍 184 項、真的開一次視窗（虛擬螢幕）全過。
-- 雲端：見 commit 的 check。WebKit（≈ iPhone 的 Safari）和真的 Windows 視窗只有雲端測得到。
+- 雲端（commit `4a80982`，第 5 次才全過；前 4 次沒過的原因都寫在上面「做的過程中發現、修掉的」）：
+  Windows Python 3.9：140 項過（1 項略過：3.9 沒有標準函式庫清單）；Windows 3.12：140 項全過（真的建捷徑、讀回工作列身分）；Mac：140 項過；
+  Linux：140 項＋畫面邏輯 15 項＋瀏覽器走一遍 347 項（Chromium＋WebKit）。
+  Windows「真的開一次視窗」9 項全過：Edge 的 App 視窗、畫面 3 秒內回報、視窗標題「12/23｜Daybook」、工作列身分 `Yeep112.Daybook`、關掉後程式結束、暫存刪掉（截圖在那次 run 的 artifact `screenshots-Windows`）。
+- 收更新預演：把 GitHub 的 repo 整份抄到暫存當「假的 GitHub」，照使用者第一次的做法（資料夾在 `pending` 分支）跑 `tools/receive.py`：
+  讀到真的雲端結果「全部通過」、本機測試過、發佈到（假的）main、清掉 pending、留下收更新紀錄。真的 GitHub 上的 main 沒動。
+- WebKit（≈ iPhone 的 Safari）和真的 Windows 視窗只有雲端測得到；沒在真的 iPhone 上點過。
 
 ### 還沒做完的
 
