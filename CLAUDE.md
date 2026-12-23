@@ -10,7 +10,7 @@
 - 回覆用繁體中文、條列式（技術名詞可以保留英文）；每次回答最後附上「目前版本可改進的地方」。
 - 推到 `pending`，不要直接推 `main`、不要在 GitHub 按 Merge。雲端測試沒通過不算完成。commit 第一行格式「Daybook <版本>：<重點>」。
 - 版本號以 repo 目前的狀態為準（`main` 上最新的；已經發佈就往下一個號碼做）。版本號只寫在 `release.json`，
-  `docs/version.js`、`docs/sw.js` 要一樣（`tests/test_repo.py` 會檢查）。
+  `docs/version.js`、`docs/sw.js` 由 `tools/gen_news.py` 產生（`tests/test_repo.py` 會檢查）。
 - 要付費的東西先問使用者，以免費的做法為主。這個 repo 是公開的，GitHub Actions 不算額度：雲端測試每一版都要過。
 - 每個功能都要能離線用（手機開飛航模式、電腦拔網路線都要能記、能看）。
 - 每個文字輸入框點進去時游標放在文字最後（`docs/app.js` 的 `focusin`）；「展開／收起」點整列都可以（`foldRow`、`tap`）。
@@ -54,16 +54,21 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`app.js`（畫面）。
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+   `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
    `tests/fixtures/parity.json` 兩邊的測試都讀（`tests/core.test.js`、`tests/test_store.py`）。改格式時兩邊一起改，`FORMAT` 加一，舊資料要讀得進來。
 10. **每台裝置只寫自己的檔**（`daybook-<裝置代號>.jsonl`，只往後加）；別台的檔只讀。這樣同步資料夾不會出現「衝突的副本」。不要改成大家寫同一個檔。
 11. 刪除是留記號（`x: 1`），不是真的拿掉；合併是「同一個 id 留 `u` 大的，一樣大比 `by`」。重複的待辦，下一次的 id 由 `derivedId` 算（兩台各自按完成也只會有一筆）。
 12. 加了 `docs/` 的新檔：要加進 `docs/sw.js` 的 `FILES`（不然手機離線時少那個檔），副檔名要在 `daybook/server.py` 的 `TYPES`。
-13. 換版本：`release.json`（版本、日期、`notes`，上一版搬進 `history`）、`docs/version.js`、`docs/sw.js` 的 `VERSION`、README、`docs/worklog.md`。
+13. 換版本：`release.json`（版本、日期、`notes`，上一版搬進 `history`）→ 跑 `python tools/gen_news.py`（產生 `docs/version.js` 和 `docs/sw.js` 的 `VERSION`，不要手改）、README、`docs/worklog.md`。
 14. bat 檔只能有 ASCII、CRLF 換行（`.gitattributes` 管）；`.command` 是 LF、要有執行權限。
 15. 視窗標題一定以「Daybook」結尾（`daybook/taskbar.py` 靠它認出自己的視窗，蓋上工作列的身分 `Yeep112.Daybook`；這個 ID 不要改，改了使用者釘選的會失效）。
+
+16. 外觀：`app.js` 的 `LOOKS`（風格）、`TONES`（顏色）對應 `style.css` 的 `data-look`、`data-tone`。逾期、刪除用 `--late`（永遠是紅的），不要用會跟著顏色換的 `--margin`；
+    新顏色淺色、深色都要寫，對比由 `test_every_colour_choice_is_readable` 量。改版面時筆記本、可愛風兩種都要看。不放圖片和字型檔。
+17. 手機版的網址只寫在 `yeep.json`（畫面由 `info.phoneUrl` 拿到）；`docs/` 的檔案裡不放網址。
 
 ### 測試（交付前全部要過）
 

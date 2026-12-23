@@ -69,6 +69,7 @@ function watch(page, label, base, problems) {
 async function shot(page, name) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
+  await page.waitForTimeout(260);                             // 等淡入做完再拍
   shooting++;
   try {
     await page.screenshot({ path: path.join(SHOTS, name + ".png"), caret: "initial" });
@@ -401,6 +402,240 @@ async function phoneWidths(kind, browser, base) {
   }
 }
 
+/** 手機的手感：滑動、日期左右滑、＋、鍵盤、往下拉關掉、字級、加到主畫面的提醒。手指用合成的事件（兩種瀏覽器都能跑）。 */
+async function drag(page, sel, dx, dy) {
+  await page.evaluate(([s, dx, dy]) => {
+    const el = document.querySelector(s), r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2;
+    const send = (type, k) => el.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerType: "touch", isPrimary: true, pointerId: 7, clientX: x + dx * k, clientY: y + (dy || 0) * k }));
+    send("pointerdown", 0);
+    for (let k = 0.1; k < 1.01; k += 0.1) send("pointermove", k);
+    send("pointerup", 1);
+  }, [sel, dx, dy || 0]);
+}
+
+async function touchFlow(kind, browser, base) {
+  const label = kind + " 手感";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const phone = { viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" };
+  const ctx = await browser.newContext(phone);
+  await ctx.addInitScript(() => {                                  // 假的 visualViewport：測試裡沒有真的鍵盤
+    const vv = new EventTarget();
+    Object.assign(vv, { height: 0, offsetTop: 0, scale: 1 });
+    window.__kb = (h) => { vv.height = innerHeight - h; vv.dispatchEvent(new Event("resize")); };
+    vv.height = 844;
+    Object.defineProperty(window, "visualViewport", { value: vv, configurable: true });
+  });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });
+  await page.goto(base);
+  await ready(page);
+  await addTodo(page, "滑動用的");
+  await addTodo(page, "留著的");
+
+  await drag(page, await row(page, "滑動用的"), 60);
+  await page.waitForTimeout(300);
+  eq(label + "：滑一點點就放開，什麼都不會發生", (await texts(page, ".row.todo .text")).length, 2);
+  await drag(page, await row(page, "滑動用的"), 130, 200);
+  eq(label + "：上下捲動不算滑", (await texts(page, ".row.todo .text")).length, 2);
+  await drag(page, await row(page, "滑動用的"), 130);
+  await until(page, () => document.querySelectorAll(".row.todo").length === 1);
+  ok(label + "：往右滑排到明天", (await page.textContent("#toast")).includes("已排到明天"));
+  await page.click('#toast button:has-text("復原")');
+  await until(page, () => document.querySelectorAll(".row.todo").length === 2);
+  await drag(page, await row(page, "滑動用的"), -130);
+  await until(page, () => document.querySelectorAll(".row.todo").length === 1);
+  await page.click('#toast button:has-text("復原")');
+  await until(page, () => document.querySelectorAll(".row.todo").length === 2);
+  ok(label + "：往左滑刪除、可以復原", true);
+  eq(label + "：滑完不會順便打開修改視窗", await page.locator(".dialog").count(), 0);
+
+  await drag(page, ".sheet-head", -120);
+  await until(page, () => document.querySelector(".date-num").textContent === "3/13");
+  await drag(page, ".sheet-head", 120);
+  await until(page, () => document.querySelector(".date-num").textContent === "3/12");
+  ok(label + "：日期左右滑換一天", true);
+
+  // ＋：在哪一頁都能記；關掉再開，打到一半的字還在
+  await goto(page, base, "#/journal");
+  await page.waitForSelector(".title");
+  await page.click("#fab");
+  await page.waitForSelector(".dialog");
+  await page.fill(".dialog textarea", "從加號記的");
+  await page.keyboard.press("Escape");
+  await page.click("#fab");
+  eq(label + "：關掉再打開，打到一半的字還在", await page.inputValue(".dialog textarea"), "從加號記的");
+
+  // 鍵盤打開
+  await page.evaluate(() => window.__kb(320));
+  await until(page, () => document.documentElement.classList.contains("kb-open"));
+  const place = await page.evaluate(() => ({ nav: getComputedStyle(document.getElementById("nav")).display, bottom: Math.round(document.querySelector(".dialog").getBoundingClientRect().bottom),
+                                             top: Math.round(document.querySelector(".dialog").getBoundingClientRect().top), h: innerHeight }));
+  eq(label + "：打字時下面的選單讓開", place.nav, "none");
+  await until(page, () => Math.round(document.querySelector(".dialog").getBoundingClientRect().bottom) <= innerHeight - 320 + 1);
+  ok(label + "：小視窗站在鍵盤上面、上面也沒有被切掉", place.top >= 0, place);
+  await shot(page, kind + "-手感-鍵盤");
+  await page.click('.dialog .seg button:has-text("日誌")');
+  await page.click('.dialog button:has-text("記下來")');
+  await page.waitForSelector(".dialog", { state: "detached" });
+  await page.evaluate(() => { document.activeElement.blur(); window.__kb(0); });
+  await until(page, () => !document.documentElement.classList.contains("kb-open"));
+  ok(label + "：用＋記的日誌出現在日誌頁", (await texts(page, ".row.note .text")).includes("從加號記的"));
+
+  // 小視窗往下拉就關（改過字就不會）
+  if (kind === "chromium") {
+    const pull = () => page.evaluate(() => {
+      const el = document.querySelector(".dialog h2"), r = el.getBoundingClientRect();
+      const send = (type, y) => { const t = new Touch({ identifier: 1, target: el, clientX: 200, clientY: r.top + y }); el.dispatchEvent(new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === "touchend" ? [] : [t], changedTouches: [t] })); };
+      send("touchstart", 0); for (let y = 10; y <= 180; y += 10) send("touchmove", y); send("touchend", 180);
+    });
+    await goto(page, base, "#/day");
+    await page.click((await row(page, "留著的")) + " .body");
+    await page.waitForSelector(".dialog");
+    await page.fill(".dialog textarea", "改過的");
+    await pull();
+    await page.waitForTimeout(400);
+    eq(label + "：改過字的視窗不會一拉就不見", await page.inputValue(".dialog textarea"), "改過的");
+    await page.click('.dialog button:has-text("取消")');
+    await page.click((await row(page, "留著的")) + " .body");
+    await pull();
+    await page.waitForSelector(".dialog", { state: "detached" });
+    ok(label + "：小視窗往下拉就關掉", true);
+  }
+
+  // 外觀：每種風格、顏色、深淺、字級都不能有東西超出畫面
+  await goto(page, base, "#/settings");
+  await page.waitForSelector(".set");
+  await page.click('.chip:text-is("可愛風")');
+  eq(label + "：可愛風", await page.getAttribute("html", "data-look"), "cute");
+  for (const tone of ["櫻花", "薄荷", "天空", "薰衣草", "蜂蜜"]) {
+    await page.click('.chip:text-is("' + tone + '")');
+    await goto(page, base, "#/day");
+    await page.waitForSelector(".date-num");
+    eq(label + "：可愛風 " + tone + " 沒有超出畫面", await overflow(page), []);
+    if (tone === "櫻花" || tone === "天空") await shot(page, kind + "-可愛風-" + tone);
+    await goto(page, base, "#/settings");
+    await page.waitForSelector(".set");
+  }
+  await shot(page, kind + "-可愛風-設定");
+  await page.click('.chip:text-is("深色")');
+  await page.click('.chip:text-is("櫻花")');
+  await goto(page, base, "#/todos");
+  await page.waitForSelector(".title");
+  await shot(page, kind + "-可愛風-深色");
+  await goto(page, base, "#/settings");
+  await page.click('.chip:text-is("特大")');
+  await until(page, () => /width=312/.test(document.querySelector('meta[name="viewport"]').content));
+  for (const hash of PAGES) {
+    await goto(page, base, hash);
+    await page.waitForTimeout(40);
+    eq(label + "：字級特大的 " + hash + " 沒有超出畫面", await overflow(page), []);
+  }
+  await goto(page, base, "#/day");
+  await shot(page, kind + "-字級特大");
+  await page.reload();
+  await ready(page);
+  ok(label + "：字級、風格下次打開還在", await page.evaluate(() => /width=312/.test(document.querySelector('meta[name="viewport"]').content) && document.documentElement.dataset.look === "cute"));
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
+
+  // 在別的 App 裡面打開、在 Safari 打開、一般瀏覽器
+  const ios = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ";
+  for (const [name, ua, want] of [["Google App", ios + "GSA/340.0 Mobile/15E148 Safari/604.1", "請改用 Safari 開"], ["Safari", ios + "Version/18.1 Mobile/15E148 Safari/604.1", "先加到主畫面再開始記"]]) {
+    const c = await browser.newContext(Object.assign({}, phone, { userAgent: ua }));
+    const p = await c.newPage();
+    await p.goto(base);
+    await ready(p);
+    ok(label + "：在 " + name + " 打開", (await p.textContent("#tip")).includes(want), await p.textContent("#tip"));
+    eq(label + "：" + name + " 的提醒沒有超出畫面", await overflow(p), []);
+    await shot(p, kind + "-提醒-" + name.replace(" ", ""));
+    await p.click("#tip .icon-btn");
+    await p.reload();
+    await ready(p);
+    eq(label + "：" + name + " 關掉提醒就不再出現", await p.isVisible("#tip"), false);
+    await c.close();
+  }
+}
+
+/** 電腦：快捷鍵、找東西、捲到哪、更新後的新功能。 */
+async function keysFlow(kind, browser, base) {
+  const label = kind + " 快捷鍵";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 700 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });
+  await page.goto(base);
+  await ready(page);
+  eq(label + "：第一次用不會跳「已更新」", await page.isVisible("#toast"), false);
+  await page.keyboard.press("n");
+  await page.waitForSelector(".dialog");
+  await page.fill(".dialog textarea", "量 #B034 的 IV");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".dialog", { state: "detached" });
+  eq(label + "：N 新增待辦", await texts(page, ".row.todo .text"), ["量 #B034 的 IV"]);
+  await page.keyboard.press("ArrowRight");
+  await until(page, () => document.querySelector(".date-num").textContent === "3/13");
+  await page.keyboard.press("t");
+  await until(page, () => document.querySelector(".date-num").textContent === "3/12");
+  await page.keyboard.press("Control+k");
+  await page.waitForSelector(".finder");
+  await page.fill(".finder input", "b034");
+  await shot(page, kind + "-找東西");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".dialog textarea");
+  eq(label + "：找得到就打開那一項", await page.inputValue(".dialog textarea"), "量 #B034 的 IV");
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Control+k");
+  await page.fill(".finder input", "12/25");
+  await page.keyboard.press("Enter");
+  await until(page, () => location.hash === "#/day/2036-12-25");
+  ok(label + "：打日期就跳到那天", true);
+  await page.click('[data-keep="day-todo"]');
+  await page.keyboard.type("nt1");
+  eq(label + "：正在打字時快捷鍵不會搶走", [await page.inputValue('[data-keep="day-todo"]'), await page.evaluate(() => location.hash)], ["nt1", "#/day/2036-12-25"]);
+
+  // 自己把游標移到前面：不會被拉回最後
+  await page.keyboard.press("Home");
+  await page.waitForTimeout(500);
+  eq(label + "：自己移動的游標不會被拉走", await page.$eval('[data-keep="day-todo"]', (el) => el.selectionStart), 0);
+  await page.fill('[data-keep="day-todo"]', "");
+
+  // 很多資料：重畫要快；切去別頁再回來還在原來的地方
+  await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, out = []; for (let i = 0; i < 3000; i++) out.push(C.makeNote({ text: "第 " + i + " 筆 #A" + (i % 20), kind: "exp", date: C.addDays("2036-03-12", -(i % 400)) }, S.ctx())); return S.save(out).then(() => 0); });
+  await goto(page, base, "#/journal");
+  await page.waitForSelector(".row.note");
+  const began = Date.now();                                        // 頁面裡的時鐘是固定的，要在外面量
+  await page.evaluate(() => { for (let i = 0; i < 10; i++) { dispatchEvent(new HashChangeEvent("hashchange")); document.body.offsetHeight; } });
+  const ms = Math.round((Date.now() - began) / 10);
+  console.log("  3000 筆日誌，日誌頁重畫 " + ms + " ms");
+  ok(label + "：3000 筆日誌重畫不到 400 ms", ms < 400, ms);
+  await page.evaluate(() => scrollTo(0, 900));
+  await goto(page, base, "#/todos");
+  await page.waitForSelector(".title");
+  await goto(page, base, "#/journal");
+  await until(page, () => Math.abs(scrollY - 900) < 3);
+  ok(label + "：切去別頁再回來，還在原來的地方", true);
+
+  // 從舊版更新上來
+  await page.evaluate(() => localStorage.setItem("daybook.seen", "0.0.1"));
+  await page.reload();
+  await ready(page);
+  await page.click('#toast button:has-text("看新功能")');
+  ok(label + "：更新後看得到這版的新功能", (await page.textContent(".dialog")).includes("v" + (await page.evaluate(() => DAYBOOK_VERSION))));
+  eq(label + "：新功能視窗沒有超出畫面", await overflow(page), []);
+  await page.keyboard.press("Escape");
+  await goto(page, base, "#/settings");
+  await page.click('.chip:text-is("可愛風")');
+  await page.click('.chip:text-is("薰衣草")');
+  await goto(page, base, "#/day");
+  await shot(page, kind + "-可愛風-電腦");
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
 // ------------------------------------------------------------------------------------------------ 電腦版
 function py(code, env) {
   const r = spawnSync(PYTHON, ["-c", code], { cwd: ROOT, env, encoding: "utf8" });
@@ -478,6 +713,10 @@ async function pcFlow(browser) {
     await page.waitForSelector(".set");
     ok("電腦版：設定頁寫出資料放在哪", (await page.textContent("#main")).includes(dataDir));
     eq("電腦版：設定頁沒有超出畫面", await overflow(page), []);
+    const site = JSON.parse(fs.readFileSync(path.join(ROOT, "yeep.json"), "utf8")).actions.find((a) => a.label === "手機版").url;
+    ok("電腦版：設定頁有手機版的網址", (await page.textContent("#main")).includes(site));
+    const drawn = await page.evaluate((u) => document.querySelector("svg.qr path").getAttribute("d") === DaybookQR.path(DaybookQR.matrix(u)).d, site);
+    ok("電腦版：QR code 是那個網址", drawn);
     await shot(page, "pc-settings");
     await goto(page, base, "#/day");
     await page.waitForSelector(".date-num");
@@ -508,6 +747,8 @@ async function pcFlow(browser) {
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
         await pwaFlow(kind, browser, base, { name: "電腦", w: 1280, h: 860, touch: false });
         await phoneWidths(kind, browser, base);
+        await touchFlow(kind, browser, base);
+        await keysFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
       } finally {
         await browser.close();

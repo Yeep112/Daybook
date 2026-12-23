@@ -85,3 +85,12 @@ def device_id(settings: dict) -> str:
         dev = make_device_id()
         settings["device"] = dev
     return dev
+
+
+def phone_url() -> str:
+    """手機版的網址：yeep.json 的「手機版」那一個（只寫在那裡；畫面的檔案裡不放任何網址）。"""
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for a in (read_json(os.path.join(root, "yeep.json"), {}) or {}).get("actions", []):
+        if a.get("label") == "手機版":
+            return str(a.get("url") or "")
+    return ""

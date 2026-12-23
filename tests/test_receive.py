@@ -106,6 +106,12 @@ class ReceiveTest(GitCase):
         self.assertEqual(git(mine, "rev-parse", "--abbrev-ref", "HEAD"), "main")
         self.assertEqual(git(mine, "status", "--porcelain"), "")
 
+    def test_prints_the_phone_address_after_publishing(self):
+        self.assertEqual(self.r.phone_url(ROOT), "https://yeep112.github.io/Daybook/")
+        self.assertEqual(self.r.phone_url(os.path.join(ROOT, "tests")), "")          # 讀不到就不印，不影響發佈
+        with open(os.path.join(ROOT, "tools", "receive.py"), encoding="utf-8") as f:
+            self.assertIn("手機版網址：{url}", f.read())
+
     def test_works_when_the_folder_is_on_the_pending_branch(self):
         """第一次：使用者在 GitHub Desktop 切到 pending 才看得到收更新.bat。"""
         origin, work, mine = self.world()

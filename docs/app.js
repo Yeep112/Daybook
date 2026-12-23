@@ -2,18 +2,21 @@
  *
  * 頁面：#/day[/日期] 那一天（待辦＋日誌）、#/todos 待辦、#/journal 日誌、#/book[/id] 記事本、#/settings 設定。
  * 畫面每次整頁重畫（資料不大）；打到一半的字放在 draft，重畫後放回去。
+ * 手感（鍵盤、滑動、往下拉關掉）在 touch.js；QR code 在 qr.js。
  * 規則：文字框點進去游標在最後；「展開／收起」點整列；中文輸入法選字時按 Enter 不算送出。
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, doc = root.document;
-  var $main, $side, $layer, $toast, $banner;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, doc = root.document;
+  var $main, $side, $layer, $toast, $banner, $tip, $fab;
   var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", jlimit: 60, bq: "", fold: {}, calMonth: "" };
-  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "" };
+  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "" };
   var lastToday = "";
+  var scrolls = {};                     // 每一頁捲到哪（切去別頁再回來，還在原來的地方）
+  var installer = null;                 // Android 的「安裝」：瀏覽器準備好了才有
   var opener = null;
   var editor = null;                    // 記事本編輯中的那一頁：{ id, timer, title, text }
-  var reduced = root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  var reduced = T.still();
 
   // ------------------------------------------------------------ 小工具
   function add(el, c) {
@@ -55,7 +58,8 @@
     trash: ["M5 7h14", "M9 7V4h6v3", "M7 7l1 13h8l1-13"],
     repeat: ["M4 12a8 8 0 0 1 14-5", "M18 3v4h-4", "M20 12a8 8 0 0 1-14 5", "M6 21v-4h4"],
     search: ["c11,11,6", "M16 16l4 4"],
-    check: ["M4 12l5 5L20 6"]
+    check: ["M4 12l5 5L20 6"],
+    close: ["M6 6l12 12", "M18 6L6 18"]
   };
   var SVG = "http://www.w3.org/2000/svg";
 
@@ -157,10 +161,11 @@
     closeDialog();
     opener = keepOpener;
     var dirty = false;
-    var dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title }, h("h2", { text: title }));
+    var dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title }, h("div", { class: "grab", "aria-hidden": "true" }), h("h2", { text: title }));
     build(dlg, { dirty: function () { dirty = true; } });
     var scrim = h("div", { class: "scrim" }, dlg);
     scrim.addEventListener("mousedown", function (e) { if (e.target === scrim && !dirty) closeDialog(); });
+    T.pullClose(dlg, function () { return !dirty; }, function () { if (doc.contains(dlg)) closeDialog(); });   // 改過了就不能一拉就丟掉
     $layer.appendChild(scrim);
     doc.body.style.overflow = "hidden";
     var first = dlg.querySelector("[data-first]") || dlg.querySelector("textarea, input, button");
@@ -181,17 +186,29 @@
   /** 刪掉以後可以「復原」：把刪掉前的那一版放回來（時間要比刪除那一筆新）。 */
   function removeWithUndo(item, what) {
     save([C.remove(item, S.ctx())]);
-    toast("已刪除" + what, "復原", function () {
-      var back = C.edit(item, {}, S.ctx()), cur = S.map[item.id];
-      if (back && cur && back.u <= cur.u) back.u = cur.u + 1;
-      save([back]);
-    });
+    toast("已刪除" + what, "復原", function () { putBack(item); });
+  }
+
+  function putBack(item) {
+    var back = C.edit(item, {}, S.ctx()), cur = S.map[item.id];
+    if (back && cur && back.u <= cur.u) back.u = cur.u + 1;
+    save([back]);
+  }
+
+  /** 往右滑：還沒到的排到明天；已經排在之後的改成今天。 */
+  function moveTodo(it) {
+    var today = S.today(), to = it.date > today ? today : C.addDays(today, 1);
+    var next = C.edit(it, { date: to }, S.ctx());
+    if (!next) return;
+    save([next]);
+    toast(to === today ? "已改到今天" : "已排到明天", "復原", function () { putBack(it); });
   }
 
   // ------------------------------------------------------------ 待辦
   function toggle(id, rowEl) {
     var changes = C.toggleTodo(S.map, id, S.ctx());
     if (!changes.length) return;
+    T.tick();
     if (rowEl && !reduced) {                                  // 先讓勾畫出來，再重畫整頁
       if (rowEl.getAttribute("data-busy")) return;
       rowEl.setAttribute("data-busy", "1");
@@ -222,6 +239,10 @@
                      h("div", { class: "text" }, rich(it.text)), meta.length ? h("div", { class: "meta" }, meta) : null),
                    function () { openTodo(it.id); });
     row = h("div", { class: "row todo" + (it.done ? " done" : ""), "data-id": it.id }, checkBox(it, function () { return row; }), body);
+    if (T.coarse()) {
+      T.swipe(row, { left: { label: "刪除", cls: "del", run: function () { removeWithUndo(it, "這項待辦"); } },
+                     right: it.done ? null : { label: it.date > today ? "今天" : "明天", cls: "move", run: function () { moveTodo(it); } } });
+    }
     return row;
   }
 
@@ -291,7 +312,9 @@
     var body = tap(h("div", { class: "body", "aria-label": "修改這筆日誌" },
                      h("div", { class: "text" }, n.kind !== "log" ? h("span", { class: "kind " + n.kind, text: C.kindName(n.kind) }) : null, rich(n.text))),
                    function () { openNote(n.id); });
-    return h("div", { class: "row note", "data-id": n.id }, h("div", { class: "gut", text: n.time }), body);
+    var row = h("div", { class: "row note", "data-id": n.id }, h("div", { class: "gut", text: n.time }), body);
+    if (T.coarse()) T.swipe(row, { left: { label: "刪除", cls: "del", run: function () { removeWithUndo(n, "這筆日誌"); } }, right: null });
+    return row;
   }
 
   function kindChips(get, set) {
@@ -369,7 +392,9 @@
         rel !== 0 ? h("button", { class: "btn small", type: "button", text: "回到今天", onclick: function () { go("#/day"); } }) : null,
         iconBtn("left", "前一天", function () { go("#/day/" + C.addDays(day, -1)); }),
         iconBtn("right", "後一天", function () { go("#/day/" + C.addDays(day, 1)); }),
-        iconBtn("cal", "月曆", openCalendar, "only-narrow")));
+        iconBtn("cal", "月曆", openCalendar, "only-narrow"),
+        iconBtn("search", "找東西", openFind, "only-phone")));
+    T.flick(head, function () { go("#/day/" + C.addDays(day, -1)); }, function () { go("#/day/" + C.addDays(day, 1)); });
 
     var rows = h("div", { class: "rows" });
     var left = t.open.length + t.late.length;
@@ -724,14 +749,213 @@
 
   // ------------------------------------------------------------ 設定
   function applyTheme() {
-    var t = S.getPref("theme", "auto");
+    var el = doc.documentElement, t = S.getPref("theme", "auto");
     var hub = S.info && S.info.hubTheme;                       // 電腦版：Yeep Hub 開了「其他軟體跟著 Yeep Hub 的深淺色」
     if (t === "auto" && (hub === "light" || hub === "dark")) t = hub;
-    if (t === "light" || t === "dark") doc.documentElement.setAttribute("data-theme", t);
-    else doc.documentElement.removeAttribute("data-theme");
+    if (t !== "light" && t !== "dark") t = root.matchMedia && root.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+    el.setAttribute("data-theme", t);
+    el.setAttribute("data-look", pick(LOOKS, S.getPref("look", "")));
+    el.setAttribute("data-tone", pick(TONES, S.getPref("tone", "")));
     var meta = doc.querySelector('meta[name="theme-color"]');
-    var dark = t === "dark" || (t !== "light" && root.matchMedia && root.matchMedia("(prefers-color-scheme: dark)").matches);
-    if (meta) meta.setAttribute("content", dark ? "#182026" : "#ffffff");
+    if (meta) meta.setAttribute("content", root.getComputedStyle(el).getPropertyValue("--top").trim() || "#ffffff");
+  }
+
+  // 名字給人看、代號寫在 style.css（data-look、data-tone）；第一個是預設
+  var LOOKS = [["book", "筆記本"], ["cute", "可愛風"]];
+  var TONES = [["red", "胭脂"], ["sakura", "櫻花"], ["mint", "薄荷"], ["sky", "天空"], ["lavender", "薰衣草"], ["honey", "蜂蜜"]];
+  var SIZES = [["s", "小", .9], ["m", "標準", 1], ["l", "大", 1.12], ["xl", "特大", 1.25]];
+  function pick(list, v) { return list.some(function (x) { return x[0] === v; }) ? v : list[0][0]; }
+
+  /** 手機的字級：整個畫面一起放大縮小（電腦用 Ctrl ＋／－）。再大也留 300 的寬度，不會有東西被擠出去。 */
+  function applySize() {
+    var meta = doc.querySelector('meta[name="viewport"]'), z = 1, w = 0;
+    if (!meta || !T.coarse()) return;
+    SIZES.forEach(function (x) { if (x[0] === S.getPref("text", "m")) z = x[2]; });
+    var a = root.screen.width, b = root.screen.height, wide = root.matchMedia("(orientation: landscape)").matches;
+    w = wide ? Math.max(a, b) : Math.min(a, b);
+    z = Math.max(.5, Math.min(z, w / 300));
+    T.scale = z;
+    meta.setAttribute("content", (z === 1 ? "width=device-width, initial-scale=1" : "width=" + Math.round(w / z) + ", initial-scale=" + z.toFixed(4)) + ", viewport-fit=cover");
+  }
+
+  function pickRow(title, list, cur, set, extra) {
+    var chips = h("div", { class: "chips" });
+    list.forEach(function (p) {
+      add(chips, h("button", { class: "chip" + (extra ? " " + extra : ""), "data-v": p[0], type: "button", "aria-pressed": cur === p[0] ? "true" : "false", text: p[1],
+                               onclick: function () { set(p[0]); render(true); } }));
+    });
+    return h("div", { class: "pick-row" }, h("span", { class: "lab", text: title }), chips);
+  }
+
+  function qr(text) {
+    var m = Q.matrix(text);
+    if (!m) return null;
+    var p = Q.path(m), s = doc.createElementNS(SVG, "svg"), bg = doc.createElementNS(SVG, "rect"), d = doc.createElementNS(SVG, "path");
+    s.setAttribute("viewBox", "0 0 " + p.size + " " + p.size);
+    s.setAttribute("class", "qr");
+    s.setAttribute("role", "img");
+    s.setAttribute("aria-label", "手機版網址的 QR code");
+    s.setAttribute("shape-rendering", "crispEdges");
+    bg.setAttribute("width", p.size); bg.setAttribute("height", p.size); bg.setAttribute("fill", "#fff");
+    d.setAttribute("d", p.d); d.setAttribute("fill", "#000");
+    s.appendChild(bg); s.appendChild(d);
+    return s;
+  }
+
+  function copy(text, said) {
+    function old() {                                           // 舊的瀏覽器、沒有 https 的頁面
+      var ta = h("textarea", { class: "off", readonly: true, value: text }), done = false;
+      doc.body.appendChild(ta);
+      ta.select();
+      try { done = doc.execCommand("copy"); } catch (e) { /* 不給複製 */ }
+      ta.remove();
+      toast(done ? said : "複製不了，請自己選起來複製：" + text);
+    }
+    if (root.navigator.clipboard && root.navigator.clipboard.writeText) root.navigator.clipboard.writeText(text).then(function () { toast(said); }, old);
+    else old();
+  }
+
+  // ------------------------------------------------------------ 這版有哪些新功能（version.js，由 release.json 產生）
+  function openNews() {
+    openDialog("這版有哪些新功能", function (dlg) {
+      (root.DAYBOOK_NEWS || []).slice(0, 5).forEach(function (v) {
+        add(dlg, h("h3", { class: "news-v", text: "v" + v.version + "　" + v.date }));
+        add(dlg, h("ul", { class: "news" }, v.notes.map(function (n) { return h("li", { text: n }); })));
+      });
+      add(dlg, h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", "data-first": true, text: "關閉", onclick: closeDialog })));
+    });
+  }
+
+  function newsToast() {
+    var ver = root.DAYBOOK_VERSION || "", seen = S.getPref("seen", "");
+    if (seen === ver) return;
+    S.setPref("seen", ver);
+    if (seen || S.items().length) toast("已更新到 v" + ver, "看新功能", openNews);        // 第一次用的人不用看
+  }
+
+  // ------------------------------------------------------------ 手機：怎麼加到主畫面（在 App 內建的瀏覽器裡會提醒換 Safari）
+  function where() {
+    var alone = (root.matchMedia && root.matchMedia("(display-mode: standalone)").matches) || root.navigator.standalone === true;
+    return C.openedIn(root.navigator.userAgent, alone, root.navigator.maxTouchPoints || 0);
+  }
+
+  function renderTip() {
+    var at = S.mode === "pwa" ? where() : "other";
+    $tip.textContent = "";
+    $tip.hidden = true;
+    if (at === "app" || at === "other" || S.getPref("tip-" + at, "")) return;
+    var ios = !/Android/.test(root.navigator.userAgent), url = root.location.origin + root.location.pathname;
+    var say = at === "inapp" ? ["請改用 " + (ios ? "Safari" : "Chrome") + " 開", "現在是在別的 App 裡面打開的，這裡沒有「加入主畫面」。按「複製網址」，到 " + (ios ? "Safari" : "Chrome") + " 貼上打開。"]
+      : at === "ios" ? ["先加到主畫面再開始記", "按瀏覽器的「分享」（方框往上的箭頭），選「加入主畫面」，以後從那個圖示打開。在這裡記的不會自己搬到主畫面那一個。"]
+      : ["加到主畫面", "像 App 一樣打開，沒有網路也能用。按瀏覽器右上角的選單，選「安裝應用程式」或「加到主畫面」。"];
+    add($tip, h("div", { class: "tip-body" }, h("b", { text: say[0] }), h("p", { text: say[1] }),
+      at === "inapp" ? h("button", { class: "btn small primary", type: "button", text: "複製網址", onclick: function () { copy(url, "已複製，到 " + (ios ? "Safari" : "Chrome") + " 貼上"); } }) : null,
+      at === "android" && installer ? h("button", { class: "btn small primary", type: "button", text: "安裝", onclick: function () { var x = installer; installer = null; x.prompt(); renderTip(); } }) : null));
+    add($tip, iconBtn("close", "不用再提醒", function () { S.setPref("tip-" + at, "1"); renderTip(); }));
+    $tip.hidden = false;
+  }
+
+  // ------------------------------------------------------------ 「＋」快速記一筆：在哪一頁都能記
+  function openQuick(kind) {
+    if (kind) draft.quick = kind;
+    var day = state.view === "day" ? state.day : S.today(), date = day, dayText = C.fmtRel(day, S.today());
+    openDialog("記一筆", function (dlg, api) {
+      var ta = h("textarea", { class: "box-input", rows: "2", "data-first": true, "aria-label": "內容", value: draft.quickText });
+      var tabs = h("div", { class: "seg", role: "group", "aria-label": "記成什麼" }), more = h("div"), saveBtn;
+      function paint() {
+        var todo = draft.quick === "todo";
+        tabs.textContent = ""; more.textContent = "";
+        [["todo", "待辦"], ["note", "日誌"]].forEach(function (p) {
+          add(tabs, h("button", { type: "button", "aria-pressed": draft.quick === p[0] ? "true" : "false", text: p[1], onclick: function () { draft.quick = p[0]; paint(); ta.focus(); } }));
+        });
+        ta.setAttribute("placeholder", todo ? "要做什麼" : "做了什麼、看到什麼");
+        ta.setAttribute("maxlength", String(todo ? C.MAX.todo : C.MAX.text));
+        ta.setAttribute("enterkeyhint", todo ? "done" : "enter");
+        if (todo) add(more, [h("label", { class: "lab", text: "哪一天" }), whenChips(function () { return date; }, function (v) { date = v; }, null)]);
+        else add(more, [h("label", { class: "lab", text: "種類（記在" + dayText + "）" }), kindChips(function () { return draft.noteKind; }, function (v) { draft.noteKind = v; })]);
+      }
+      function submit() {
+        var text = ta.value, it = draft.quick === "todo" ? C.makeTodo({ text: text, date: date }, S.ctx()) : C.makeNote({ text: text, kind: draft.noteKind, date: day }, S.ctx());
+        if (!it) { ta.focus(); return; }
+        draft.quickText = "";
+        closeDialog();
+        save([it]);
+        T.tick();
+        toast(it.t === "todo" ? "已加到" + (it.date ? C.fmtRel(it.date, S.today()) : "沒排日期") + "的待辦" : "已記到" + dayText + "的日誌");
+      }
+      ta.addEventListener("input", function () { draft.quickText = ta.value; grow(ta); });      // 關掉再打開，打到一半的字還在
+      ta.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !composing(e) && (draft.quick === "todo" ? !e.shiftKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
+      });
+      saveBtn = h("button", { class: "btn primary", type: "button", text: "記下來", onclick: submit });
+      add(dlg, [tabs, ta, more, h("div", { class: "acts" }, saveBtn, h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+      paint();
+    });
+  }
+
+  // ------------------------------------------------------------ 找東西（Ctrl K）：頁面、動作、日期、全部的內容
+  function openFind() {
+    openDialog("找東西", function (dlg) {
+      var q = h("input", { class: "box-input", type: "search", "data-first": true, enterkeyhint: "go", autocomplete: "off",
+                           placeholder: "內容、標籤，或日期（12/25、明天）", "aria-label": "找東西" });
+      var list = h("div", { class: "find", role: "listbox", "aria-label": "結果" }), hits = [], at = 0;
+      dlg.classList.add("finder");
+      var fixed = [
+        ["plus", "新的待辦", function () { openQuick("todo"); }], ["plus", "新的日誌", function () { openQuick("note"); }], ["plus", "新的一頁記事", function () { go("#/book/new"); }],
+        ["day", "今天", function () { go("#/day"); }], ["todos", "待辦", function () { go("#/todos"); }], ["journal", "日誌", function () { go("#/journal"); }],
+        ["book", "記事本", function () { go("#/book"); }], ["gear", "設定、備份", function () { go("#/settings"); }], ["gear", "這版有哪些新功能", openNews]];
+      function results(text) {
+        var s = text.trim(), today = S.today(), out = [], d = C.readDate(s, today);
+        if (d) out.push(["cal", C.fmtLong(d), function () { go("#/day/" + d); }]);
+        fixed.forEach(function (f) { if (!s || f[1].indexOf(s) >= 0) out.push(f); });
+        if (s) {
+          C.search(S.items(), s).slice(0, 30).forEach(function (it) {
+            var line = (it.title || it.text).trim().split("\n")[0];
+            if (it.t === "page") out.push(["book", line, function () { go("#/book/" + it.id); }, "記事本"]);
+            else if (it.t === "note") out.push(["journal", line, function () { go("#/day/" + it.date); }, C.fmtRel(it.date, today)]);
+            else out.push([it.done ? "check" : "todos", line, function () { openTodo(it.id); }, it.date ? C.fmtRel(it.date, today) : "沒排日期"]);
+          });
+        }
+        return out;
+      }
+      function mark() {
+        for (var i = 0; i < list.children.length; i++) list.children[i].setAttribute("aria-selected", i === at ? "true" : "false");
+        if (list.children[at] && list.children[at].scrollIntoView) list.children[at].scrollIntoView({ block: "nearest" });
+      }
+      function paint() {
+        hits = results(q.value); at = 0;
+        list.textContent = "";
+        hits.forEach(function (x) {
+          add(list, h("button", { type: "button", role: "option", onclick: function () { closeDialog(); x[2](); } }, icon(x[0]), h("span", { class: "t", text: x[1] }), x[3] ? h("span", { class: "s", text: x[3] }) : null));
+        });
+        if (!hits.length) add(list, h("p", { class: "empty", text: "找不到。換個字試試。" }));
+        mark();
+      }
+      q.addEventListener("input", paint);
+      q.addEventListener("keydown", function (e) {
+        if (composing(e)) return;
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (hits.length) at = (at + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; mark(); }
+        else if (e.key === "Enter" && hits[at]) { e.preventDefault(); var run = hits[at][2]; closeDialog(); run(); }
+      });
+      add(dlg, [q, list]);
+      paint();
+    });
+  }
+
+  function keys(e) {                                           // 電腦的快捷鍵；正在打字、有小視窗時不管
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && String(e.key).toLowerCase() === "k") { e.preventDefault(); if (!$layer.firstChild) openFind(); return; }
+    if (e.ctrlKey || e.metaKey || e.altKey || composing(e) || $layer.firstChild) return;
+    var a = doc.activeElement;
+    if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+    var k = String(e.key).toLowerCase(), pages = { "1": "#/day", "2": "#/todos", "3": "#/journal", "4": "#/book", "5": "#/settings", t: "#/day" };
+    if (pages[k]) go(pages[k]);
+    else if (k === "n") openQuick("todo");
+    else if (k === "j") openQuick("note");
+    else if (k === "/") openFind();
+    else if (state.view === "day" && k === "arrowleft") go("#/day/" + C.addDays(state.day, -1));
+    else if (state.view === "day" && k === "arrowright") go("#/day/" + C.addDays(state.day, 1));
+    else return;
+    e.preventDefault();
   }
 
   function giveFile(name, text, mime) {
@@ -775,12 +999,12 @@
     var head = h("header", { class: "sheet-head" }, h("div", { class: "head-main" }, h("h1", { class: "title", text: "設定" })));
     var box = h("div");
 
-    var theme = S.getPref("theme", "auto"), tchips = h("div", { class: "chips" });
-    [["auto", "跟著系統"], ["light", "淺色"], ["dark", "深色"]].forEach(function (p) {
-      add(tchips, h("button", { class: "chip", type: "button", "aria-pressed": theme === p[0] ? "true" : "false", text: p[1],
-                                onclick: function () { S.setPref("theme", p[0]); applyTheme(); render(true); } }));
-    });
-    add(box, h("div", { class: "set" }, h("h2", { text: "外觀" }), tchips));
+    function look(key) { return function (v) { S.setPref(key, v); applyTheme(); }; }
+    add(box, h("div", { class: "set" }, h("h2", { text: "外觀" }),
+      pickRow("深淺", [["auto", "跟著系統"], ["light", "淺色"], ["dark", "深色"]], S.getPref("theme", "auto"), look("theme")),
+      pickRow("風格", LOOKS, pick(LOOKS, S.getPref("look", "")), look("look")),
+      pickRow("顏色", TONES, pick(TONES, S.getPref("tone", "")), look("tone"), "tone"),
+      T.coarse() ? pickRow("字級", SIZES, S.getPref("text", "m"), function (v) { S.setPref("text", v); applySize(); }) : null));
 
     if (S.mode === "pc") {
       var info = S.info || {};
@@ -800,8 +1024,16 @@
             S.pc.resetFolder().then(function (r) { if (r.changed) { toast("已放回預設位置"); S.refresh().then(function () { render(true); }); } else if (r.error) toast(r.error); })
               .catch(function () { toast("沒有換成功"); });
           } }))));
+      if (info.phoneUrl) {
+        add(box, h("div", { class: "set" }, h("h2", { text: "手機版" }),
+          h("div", { class: "qr-row" }, qr(info.phoneUrl), h("div", null,
+            h("p", { text: "用手機的相機掃這個 QR code，在 Safari（iPhone）或 Chrome（Android）打開，再加到主畫面。" }),
+            h("p", { class: "path", text: info.phoneUrl }),
+            h("p", { text: "手機和這台電腦的資料是分開的，用下面的備份檔互傳。" }),
+            h("button", { class: "btn", type: "button", text: "複製網址", onclick: function () { copy(info.phoneUrl, "已複製手機版的網址"); } })))));
+      }
     } else {
-      var standalone = (root.matchMedia && root.matchMedia("(display-mode: standalone)").matches) || root.navigator.standalone === true;
+      var standalone = where() === "app";
       var keep = h("p", { text: "" });
       S.persisted().then(function (ok) {
         if (ok === true) keep.textContent = "這個瀏覽器已經答應不會自己清掉這些資料。";
@@ -830,7 +1062,14 @@
     add(box, h("div", { class: "set" }, h("h2", { text: "關於" }),
       h("p", { text: "Daybook v" + ver + (S.mode === "pc" ? "（電腦版）" : "（手機／瀏覽器版）") }),
       h("p", { text: "這個程式不會連到任何伺服器：沒有帳號、沒有統計、沒有廣告。每個人的 Daybook 都是各自獨立的。" }),
-      S.mode === "pc" ? h("p", { text: "更新：從 Yeep Hub 更新，或重新下載。手機版在有網路時會自己換成新版。" }) : null));
+      S.mode === "pc" ? h("p", { text: "更新：從 Yeep Hub 更新，或重新下載。手機版在有網路時會自己換成新版。" }) : null,
+      h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "這版有哪些新功能", onclick: openNews }))));
+    if (!T.coarse()) {
+      add(box, h("div", { class: "set" }, h("h2", { text: "鍵盤快捷鍵" }), h("dl", { class: "keys" },
+        [["Ctrl K", "找東西、跳到某一天"], ["N", "新的待辦"], ["J", "新的日誌"], ["T", "回到今天"], ["← →", "前一天、後一天"], ["1 – 5", "切換頁面"], ["Ctrl ＋ －", "放大、縮小"]].map(function (k) {
+          return h("div", null, h("dt", { text: k[0] }), h("dd", { text: k[1] }));
+        }))));
+    }
     return h("section", { class: "sheet" }, head, box);
   }
 
@@ -864,18 +1103,24 @@
     if (keep && act && act.getAttribute) key = act.getAttribute("data-keep");
     var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "book" ? viewBook()
       : state.view === "settings" ? viewSettings() : viewDay();
+    if (!keep) view.classList.add("enter");
     $main.textContent = "";
     $main.appendChild(view);
     renderNav();
     renderBanner();
+    $fab.hidden = state.view === "settings" || !!(state.view === "book" && state.pageId);
     renderSide();
     if (keep) {
       root.scrollTo(0, y);
       if (key) { var el = $main.querySelector('[data-keep="' + key + '"]'); if (el) { el.focus(); caretEnd(el); } }
-    } else root.scrollTo(0, 0);
+    } else {
+      root.scrollTo(0, state.view === "day" || state.pageId ? 0 : scrolls[state.view] || 0);
+      doc.documentElement.classList.remove("fab-away");
+    }
   }
 
   function onRoute() {
+    if (!state.pageId) scrolls[state.view] = root.scrollY;
     flushEditor();
     editor = null;
     closeDialog();
@@ -910,10 +1155,23 @@
 
   function start() {
     $main = doc.getElementById("main"); $side = doc.getElementById("side"); $layer = doc.getElementById("layer");
-    $toast = doc.getElementById("toast"); $banner = doc.getElementById("banner");
+    $toast = doc.getElementById("toast"); $banner = doc.getElementById("banner"); $tip = doc.getElementById("tip"); $fab = doc.getElementById("fab");
     var icons = doc.querySelectorAll("[data-ico]");
     for (var i = 0; i < icons.length; i++) icons[i].appendChild(svg(icons[i].getAttribute("data-ico")));
     applyTheme();
+    applySize();
+    try { root.history.scrollRestoration = "manual"; } catch (e) { /* 舊的瀏覽器 */ }
+    T.keyboard();
+    T.scrollAway();
+    $fab.addEventListener("click", function () { openQuick(); });
+    doc.getElementById("find").addEventListener("click", openFind);
+    doc.getElementById("nav").addEventListener("click", function (e) {       // 再點一次現在這一頁：捲回最上面
+      var a = e.target.closest && e.target.closest("a[data-nav]");
+      if (a && a.getAttribute("href") === root.location.hash) { e.preventDefault(); root.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" }); }
+      else if (a) T.tick();
+    });
+    root.addEventListener("beforeinstallprompt", function (e) { e.preventDefault(); installer = e; renderTip(); });
+    root.addEventListener("orientationchange", function () { root.setTimeout(applySize, 120); });
     if (root.matchMedia) {
       var mq = root.matchMedia("(prefers-color-scheme: dark)");
       if (mq.addEventListener) mq.addEventListener("change", applyTheme);
@@ -924,9 +1182,16 @@
       if (!el || (el.tagName !== "TEXTAREA" && el.tagName !== "INPUT")) return;
       var type = (el.getAttribute("type") || "text").toLowerCase();
       if (el.tagName === "INPUT" && type !== "text" && type !== "search") return;
-      root.setTimeout(function () { if (doc.activeElement === el) caretEnd(el); }, 0);
+      var at = Date.now();                                     // iPhone 會在手指放開以後才放游標，所以多看幾次；自己選了一段字就不動
+      [0, 40, 120, 250, 400].forEach(function (ms) {
+        root.setTimeout(function () { if (doc.activeElement === el && Date.now() - at < 700 && el.selectionStart === el.selectionEnd && !el.getAttribute("data-moved")) caretEnd(el); }, ms);
+      });
     });
-    doc.addEventListener("keydown", function (e) { if (e.key === "Escape" && $layer.firstChild) closeDialog(); });
+    doc.addEventListener("focusout", function (e) { if (e.target.removeAttribute) e.target.removeAttribute("data-moved"); });
+    doc.addEventListener("keydown", function (e) {
+      if (T.typing(e.target)) e.target.setAttribute("data-moved", "1");       // 已經開始打字或移動游標：不要再搬
+      if (e.key === "Escape" && $layer.firstChild) closeDialog(); else keys(e);
+    });
     root.addEventListener("hashchange", onRoute);
     root.addEventListener("resize", function () { renderSide(); });
     root.addEventListener("pagehide", function () { flushEditor(); if (S.mode === "pc") S.pc.bye(); });
@@ -943,6 +1208,8 @@
       S.onChange(onData);
       route();
       render(false);
+      renderTip();
+      newsToast();
       root.setInterval(tick, 30000);
       if (S.mode === "pc") {
         S.pc.alive();

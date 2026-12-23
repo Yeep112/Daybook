@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const C = require("../docs/core.js");
+const QR = require("../docs/qr.js");
 
 const T0 = Date.UTC(2026, 11, 23, 3, 0, 0);          // 固定的時間（遠離「現在」也沒關係：日期都用字串）
 const ctx = (over) => Object.assign({ now: T0, dev: "pc-a", today: "2026-12-23" }, over || {});
@@ -261,4 +262,37 @@ test("和電腦版對同一組資料有一樣的結果（tests/fixtures/parity.j
     if ("lastApplied" in m) assert.strictEqual(last.length, m.lastApplied, m.name);
     if ("pulled" in m) assert.strictEqual(pulled.length, m.pulled, m.name);
   }
+});
+
+test("QR code：和真的解碼器驗過的一樣（fixtures/qr.json 每一張都用 OpenCV 讀回來過）", () => {
+  const list = require("./fixtures/qr.json");
+  assert.equal(list.length, 8);
+  for (const q of list) assert.deepEqual(QR.matrix(q.text).map((r) => r.join("")), q.rows, q.text);
+  assert.equal(QR.matrix("w".repeat(107)), null);            // 太長：畫面就不畫
+  assert.equal(QR.path(QR.matrix("A")).size, 29);            // 21 格＋四周各 4 格白邊
+});
+
+test("手機版在哪裡打開：App 裡面的瀏覽器、Safari、主畫面", () => {
+  const ios = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) ";
+  const and = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36";
+  assert.equal(C.openedIn(ios + "Version/18.1 Mobile/15E148 Safari/604.1", false, 5), "ios");
+  assert.equal(C.openedIn(ios + "CriOS/140.0 Mobile/15E148 Safari/604.1", false, 5), "ios");       // iPhone 的 Chrome 也能加到主畫面
+  assert.equal(C.openedIn(ios + "GSA/340.0 Mobile/15E148 Safari/604.1", false, 5), "inapp");
+  assert.equal(C.openedIn(ios + "Mobile/15E148", false, 5), "inapp");                              // 沒有 Safari/ = 某個 App 裡面
+  assert.equal(C.openedIn(ios + "Safari Line/14.0", false, 5), "inapp");
+  assert.equal(C.openedIn(ios + "Mobile/15E148", true, 5), "app");                                 // 主畫面打開的也沒有 Safari/
+  assert.equal(C.openedIn(and, false, 5), "android");
+  assert.equal(C.openedIn(and.replace("Pixel 9)", "Pixel 9; wv)"), false, 5), "inapp");
+  assert.equal(C.openedIn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18 Safari/605", false, 0), "other");
+  assert.equal(C.openedIn("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18 Safari/605", false, 5), "ios");   // iPad
+});
+
+test("找東西：看得懂日期", () => {
+  const t = "2036-03-12";
+  assert.equal(C.readDate("12/25", t), "2036-12-25");
+  assert.equal(C.readDate(" 2037-1-5 ", t), "2037-01-05");
+  assert.equal(C.readDate("明天", t), "2036-03-13");
+  assert.equal(C.readDate("2/30", t), "");
+  assert.equal(C.readDate("constructor", t), "");
+  assert.equal(C.readDate("量測", t), "");
 });

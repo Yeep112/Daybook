@@ -313,11 +313,23 @@ def _receive(log, wait, root, ci, tests, out):
     log(f"\n✓ 已發佈 Daybook v{new_ver}。")
     log("  電腦：這個資料夾已經是新版，下次打開 Daybook 就是這一版。")
     log("  手機：網站（GitHub Pages）幾分鐘內更新；手機上的 Daybook 下次有網路打開時會自己換成新版。")
+    url = phone_url(root)
+    if url:
+        log(f"  手機版網址：{url}")
     if not deleted:
         log("\n! GitHub 上的 pending 分支刪不掉：第一次發佈時 GitHub 把 pending 當成「預設分支」。")
         log("  請到 GitHub → Daybook → Settings → General → Default branch，按旁邊的 ⇄ 改成 main → Update。")
         log("  改好之後再雙擊一次 收更新.bat（會說「main 已經是這一版」），pending 就會被清掉。")
     return 0
+
+
+def phone_url(root) -> str:
+    """yeep.json 裡「手機版」的網址；讀不到就不印。"""
+    try:
+        actions = json.loads((Path(root) / "yeep.json").read_text(encoding="utf-8")).get("actions", [])
+        return next((a["url"] for a in actions if a.get("label") == "手機版" and a.get("url")), "")
+    except (OSError, ValueError, AttributeError, KeyError):
+        return ""
 
 
 def main():

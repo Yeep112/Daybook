@@ -1,6 +1,7 @@
 """整個 repo 的固定規則：Python 3.9 能跑、只用標準函式庫、文字檔 UTF-8、版本號一致、
 畫面連不到別的網站、離線要用的檔都在、複製來的共用程式沒被直接改、你的資料不會進 repo。"""
 import ast
+import importlib.util
 import json
 import os
 import re
@@ -157,6 +158,12 @@ class VersionTest(unittest.TestCase):
         from daybook import __version__
         self.assertEqual(__version__, v)
 
+    def test_whats_new_comes_from_the_release_notes(self):
+        spec = importlib.util.spec_from_file_location("gen_news", os.path.join(ROOT, "tools", "gen_news.py"))
+        gen = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gen)
+        self.assertEqual(read("docs/version.js"), gen.version_js(json.loads(read("release.json"))), "跑 python tools/gen_news.py")
+
     def test_release_notes_are_there(self):
         release = json.loads(read("release.json"))
         self.assertEqual(release["repo"], "Yeep112/Daybook")
@@ -210,7 +217,7 @@ class PageTest(unittest.TestCase):
 
     def test_page_never_builds_html_from_text(self):
         """日誌、待辦的字一律當純文字放進畫面（匯入別人給的備份檔也不會被塞進程式碼）。"""
-        for name in ("app.js", "store.js", "core.js"):
+        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js"):
             src = read("docs/" + name)
             for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
                 self.assertNotIn(bad, src, f"docs/{name} 用了 {bad}")
@@ -243,6 +250,34 @@ class PageTest(unittest.TestCase):
 
     def test_github_pages_serves_the_folder_as_is(self):
         self.assertTrue(os.path.isfile(os.path.join(ROOT, "docs", ".nojekyll")))
+
+    def test_every_colour_choice_is_readable(self):
+        """每種顏色、深淺：字和底的對比至少 4.5（逾期、標籤、按下去的鈕）。"""
+        css = read("docs/style.css")
+        rules = {}
+        for theme, tone, body in re.findall(r':root(\[data-theme="dark"\])?(\[data-tone="\w+"\])? \{(.*?)\}', css, re.S):
+            rules.setdefault((bool(theme), tone), dict(re.findall(r"(--[\w-]+): (#[0-9a-f]{6})", body)))
+        tones = [t for d, t in rules if t and not d]
+        self.assertEqual(len(tones), 5)
+
+        def light(c):
+            v = [int(c[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            v = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in v]
+            return .2126 * v[0] + .7152 * v[1] + .0722 * v[2]
+
+        for dark in (False, True):
+            for tone in [""] + tones:
+                c = dict(rules[(False, "")])
+                if dark:
+                    c.update(rules[(True, "")])
+                c.update(rules.get((dark, tone), {}))
+                for fg, bg, least in (("--ink", "--sheet", 7), ("--ink-2", "--paper", 4.5), ("--margin", "--sheet", 4), ("--margin", "--margin-wash", 3.5), ("--late", "--sheet", 4.5)):
+                    a, b = sorted((light(c[fg]), light(c[bg])), reverse=True)
+                    self.assertGreaterEqual((a + .05) / (b + .05), least, f"{'深' if dark else '淺'} {tone} {fg} 在 {bg} 上")
+
+    def test_phone_address_comes_from_yeep_json(self):
+        from daybook import paths
+        self.assertEqual(paths.phone_url(), "https://yeep112.github.io/Daybook/")
 
     def test_caret_goes_to_the_end_of_every_text_box(self):
         self.assertIn('"focusin"', read("docs/app.js"))         # 真的行為在 tests/e2e.js 量

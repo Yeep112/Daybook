@@ -517,7 +517,33 @@
     return out.join("\n");
   }
 
+  // ------------------------------------------------------------ 其他
+  /** 手機版是在哪裡打開的：app 主畫面上的、inapp App 裡面的瀏覽器（沒有「加入主畫面」）、ios／android 一般瀏覽器、other 電腦。 */
+  function openedIn(ua, standalone, touches) {
+    if (standalone) return "app";
+    ua = String(ua || "");
+    var ios = /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && touches > 1), android = /Android/.test(ua);
+    if (!ios && !android) return "other";
+    if (/GSA\/|FBAN|FBAV|Instagram|Line\/|MicroMessenger|Barcelona|Twitter|Snapchat|Discord|Slack/i.test(ua)) return "inapp";
+    if (ios && !/Safari\//.test(ua)) return "inapp";
+    if (android && /; ?wv\)/.test(ua)) return "inapp";
+    return ios ? "ios" : "android";
+  }
+
+  /** 找東西的框裡打的字是不是日期：「12/25」「2026-12-25」「明天」。看不懂回傳 ""。 */
+  function readDate(text, today) {
+    var s = String(text || "").trim(), m, y, d;
+    var words = { "今天": 0, "明天": 1, "後天": 2, "昨天": -1, "前天": -2 };
+    if (Object.prototype.hasOwnProperty.call(words, s)) return addDays(today, words[s]);
+    m = /^(?:(\d{4})[\/\-.])?(\d{1,2})[\/\-.](\d{1,2})$/.exec(s);
+    if (!m) return "";
+    y = m[1] || today.slice(0, 4);
+    d = y + "-" + ("0" + m[2]).slice(-2) + "-" + ("0" + m[3]).slice(-2);
+    return isYmd(d) ? d : "";
+  }
+
   return {
+    openedIn: openedIn, readDate: readDate,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,

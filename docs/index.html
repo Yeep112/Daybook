@@ -26,6 +26,7 @@
 <div class="shell" id="shell">
   <nav class="nav" id="nav" aria-label="主選單">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Daybook</span></div>
+    <button class="find-btn" id="find" type="button"><span class="ico" data-ico="search"></span>找東西<kbd>Ctrl K</kbd></button>
     <a href="#/day" data-nav="day"><span class="nav-ico" data-ico="day"></span><span class="nav-txt">今天</span></a>
     <a href="#/todos" data-nav="todos"><span class="nav-ico" data-ico="todos"></span><span class="nav-txt">待辦</span></a>
     <a href="#/journal" data-nav="journal"><span class="nav-ico" data-ico="journal"></span><span class="nav-txt">日誌</span></a>
@@ -34,16 +35,20 @@
   </nav>
   <div class="stage">
     <div class="banner" id="banner" role="alert" hidden></div>
+    <div class="tip" id="tip" role="note" hidden></div>
     <main id="main" tabindex="-1"></main>
   </div>
   <aside class="side" id="side" aria-label="月曆和標籤"></aside>
 </div>
+<button class="fab" id="fab" type="button" aria-label="記一筆" title="記一筆（N）" hidden><span class="nav-ico" data-ico="plus"></span></button>
 <div id="layer"></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <noscript><p class="noscript">Daybook 需要 JavaScript 才能用。</p></noscript>
 <script src="version.js"></script>
 <script src="core.js"></script>
 <script src="store.js"></script>
+<script src="touch.js"></script>
+<script src="qr.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

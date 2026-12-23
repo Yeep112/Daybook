@@ -73,6 +73,7 @@ class State:
     def info(self) -> dict:
         folder = self.store.folder
         return {"version": __version__, "device": self.store.device, "dataDir": folder, "hubTheme": hub.theme(),
+                "phoneUrl": paths.phone_url(),
                 "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
 
     def changed(self):
