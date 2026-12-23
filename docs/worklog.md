@@ -56,6 +56,11 @@
 - Mac 的瀏覽器路徑在 Windows 上會被接成反斜線（只影響測試）→ 用 `posixpath`。
 - 雲端的 Playwright 1.49 的 `waitForFunction` 會在頁面裡用 `eval`，被這一頁的 CSP 擋掉（我本機的 1.63 不會）→ `tests/e2e.js` 自己寫 `until()` 一直問到好。
   **CSP 不放寬、測試也不繞過 CSP**（`bypassCSP` 不要開：開了就測不到「連不到別的地方」）。之後本機用 `npm install playwright@1.49.1` 那一版跑，和雲端一樣。
+- 雲端的 WebKit 第一次跑：功能全過；沒過的三類都是測試的寫法，不是畫面的問題——
+  （1）Playwright 截圖時塞一段樣式藏游標，被 CSP 擋 → 截圖加 `caret: "initial"`；
+  （2）手機模式（`isMobile`）中途改視窗寬度，WebKit 的版面寬度會亂掉（同一頁在一開始就是那個寬度時沒問題）→ 手機改成每種寬度各開一次
+  （`phoneWidths`：320、360、430，順便放很長、不能斷的字）；視窗拉寬拉窄只在電腦模式測（多測 759／760、1159／1160 兩個換版面的邊界）；
+  （3）Playwright 關頁面時不一定會讓頁面「說再見」→ 先離開那一頁再關。
 - 雲端 Windows「真的開一次視窗」第一次就全過：Edge 的 App 視窗開得起來、畫面有回報、視窗的工作列身分是 `Yeep112.Daybook`、關掉後程式自己結束。
 
 ### 檔案
@@ -65,12 +70,12 @@
   `daybook/yeep_core/`（從 yeep-core 1.14.0 複製：hubstatus、yeepmsg、receivemark、prepush、testguard、vendor、ghauth）
 - 啟動：`Daybook.pyw`、`開啟 Daybook.bat`、`Daybook.command`、`安裝捷徑.bat`、`收更新.bat`、`收更新.command`
 - 工具：`tools/receive.py`、`prepush.py`、`window_check.py`（真的開一次視窗）、`make_icons.py`（重做圖示才用）
-- 測試：`tests/core.test.js`（15）、`tests/test_*.py`（139）、`tests/e2e.js`（瀏覽器走一遍，185 項）、`tests/fixtures/parity.json`
+- 測試：`tests/core.test.js`（15）、`tests/test_*.py`（139）、`tests/e2e.js`（瀏覽器走一遍：Chromium 184 項，雲端再加 WebKit）、`tests/fixtures/parity.json`
 - 其他：`yeep.json`、`release.json`、`README.md`、`CLAUDE.md`、`AGENTS.md`、`發佈與更新.md`、`LICENSE`（MIT）、`.github/`（測試、清 claim 分支）
 
 ### 測試
 
-- 本機（Linux、Python 3.13）：電腦版 139 項（其中 5 項只在 Windows／雲端跑）、畫面邏輯 15 項、自我檢查 12 項、瀏覽器（Chromium）走一遍 185 項、真的開一次視窗（虛擬螢幕）全過。
+- 本機（Linux、Python 3.13）：電腦版 139 項（其中 5 項只在 Windows／雲端跑）、畫面邏輯 15 項、自我檢查 12 項、瀏覽器（Chromium）走一遍 184 項、真的開一次視窗（虛擬螢幕）全過。
 - 雲端：見 commit 的 check。WebKit（≈ iPhone 的 Safari）和真的 Windows 視窗只有雲端測得到。
 
 ### 還沒做完的

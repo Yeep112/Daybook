@@ -20,6 +20,7 @@ const BROWSERS = (process.env.E2E_BROWSERS || "chromium").split(",").map((s) => 
 const PYTHON = process.env.E2E_PYTHON || (process.platform === "win32" ? "python" : "python3");
 const NOW = new Date("2036-03-12T10:00:00+08:00");
 const TODAY = "2036-03-12";
+const PAGES = ["#/day", "#/todos", "#/journal", "#/book", "#/settings"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".png": "image/png", ".webmanifest": "application/manifest+json" };
 
@@ -62,7 +63,7 @@ function watch(page, label, base, problems) {
 async function shot(page, name) {
   if (!SHOTS) return;
   fs.mkdirSync(SHOTS, { recursive: true });
-  await page.screenshot({ path: path.join(SHOTS, name + ".png") });
+  await page.screenshot({ path: path.join(SHOTS, name + ".png"), caret: "initial" });      // 預設會塞一段樣式把游標藏起來，WebKit 上會被這一頁的 CSP 擋掉、印出錯誤
 }
 
 /** 這一頁有沒有東西超出畫面（左右）。 */
@@ -291,16 +292,18 @@ async function pwaFlow(kind, browser, base, size) {
   eq(label + "：重新整理後待辦還在（今天做完的也列在今天）", await texts(page, ".row.todo .text"), ["量 #A012 降溫到 4 K", "訂 Cr 靶", "換液氮（兩桶）"]);
   eq(label + "：重新整理後日誌還在", (await texts(page, ".row.note")).length, 2);
 
-  // 各種寬度都不能有東西超出畫面
-  for (const w of [320, 360, 414, 600, 768, 1024, 1366, 1920]) {
-    await page.setViewportSize({ width: w, height: 800 });
-    for (const hash of ["#/day", "#/todos", "#/journal", "#/book", "#/settings"]) {
-      await goto(page, base, hash);
-      await page.waitForTimeout(30);
-      eq(label + "：寬 " + w + " 的 " + hash + " 沒有超出畫面", await overflow(page), []);
+  // 視窗拉寬拉窄：各種寬度都不能有東西超出畫面（手機的寬度不會變，另外在 phoneWidths 一種一種開）
+  if (!size.touch) {
+    for (const w of [320, 360, 414, 600, 759, 760, 1024, 1159, 1160, 1366, 1920]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      for (const hash of PAGES) {
+        await goto(page, base, hash);
+        await page.waitForTimeout(30);
+        eq(label + "：寬 " + w + " 的 " + hash + " 沒有超出畫面", await overflow(page), []);
+      }
     }
+    await page.setViewportSize({ width: size.w, height: size.h });
   }
-  await page.setViewportSize({ width: size.w, height: size.h });
 
   // 沒有網路：打得開、資料在、還能記
   if (kind === "chromium") {
@@ -345,6 +348,45 @@ async function pwaFlow(kind, browser, base, size) {
     await ctx2.close();
   }
   eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+}
+
+/** 不同寬度的手機各開一次（小的 iPhone SE 320、一般 Android 360、大的 430）：有很長的字、連在一起不能斷的字也不能超出畫面。 */
+async function phoneWidths(kind, browser, base) {
+  const long = "這是一項寫得很長很長的待辦，長到一行放不下要換行，後面還有一串不能斷的字 " + "A0123456789".repeat(8) + " #很長的標籤名稱超過十個字";
+  for (const w of [320, 360, 430]) {
+    const label = kind + " 手機寬 " + w;
+    console.log("手機版（網站）：" + label);
+    const problems = [];
+    const ctx = await browser.newContext({ viewport: { width: w, height: 740 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true,
+                                           locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    await addTodo(page, long);
+    await addTodo(page, "短的");
+    await toggle(page, "短的");
+    await addNote(page, long, "文獻");
+    await goto(page, base, "#/book/new");
+    await page.waitForSelector(".page-title");
+    await page.fill(".page-title", long.slice(0, 100));
+    await page.fill(".page-text", long + "\n" + long);
+    await until(page, () => /已儲存/.test(document.querySelector(".saved").textContent));
+    eq(label + "：記事的編輯頁沒有超出畫面", await overflow(page), []);
+    for (const hash of PAGES) {
+      await goto(page, base, hash);
+      await page.waitForTimeout(30);
+      eq(label + " 的 " + hash + " 沒有超出畫面", await overflow(page), []);
+    }
+    await goto(page, base, "#/day");
+    await page.click((await row(page, long)) + " .body");
+    await page.waitForSelector(".dialog");
+    eq(label + "：修改視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-手機寬" + w + "-長字");
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
 }
 
 // ------------------------------------------------------------------------------------------------ 電腦版
@@ -429,7 +471,8 @@ async function pcFlow(browser) {
     await page.waitForSelector(".date-num");
     await shot(page, "pc-day");
 
-    // 關掉頁面 → 程式自己結束
+    // 關掉視窗（頁面離開時會說再見）→ 程式自己結束
+    await page.goto("about:blank");
     await ctx.close();
     const t0 = Date.now();
     while (exited === null && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 100));
@@ -452,6 +495,7 @@ async function pcFlow(browser) {
       try {
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
         await pwaFlow(kind, browser, base, { name: "電腦", w: 1280, h: 860, touch: false });
+        await phoneWidths(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
       } finally {
         await browser.close();
