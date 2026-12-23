@@ -1046,7 +1046,12 @@
     if (n > state.jlimit) {
       add(rows, tap(h("div", { class: "row fold tap" }, h("div", { class: "gut" }, icon("down")), h("div", { class: "body", text: "再顯示更早的" })), function () { state.jlimit += 60; render(true); }));
     }
-    if (!bits.length) add(rows, hint("在日誌、待辦、記事本裡寫 #" + L.name + "，就會排到這裡。"));
+    if (L.weeks.length) {                                      // 每週回顧裡提到的：收在最下面，不要擠掉時間軸
+      var wk = !!state.fold.tagWeeks;
+      add(rows, foldRow("tagWeeks", wk, "每週回顧裡也寫到，" + L.weeks.length + " 週"));
+      if (wk) L.weeks.forEach(function (it) { add(rows, one(it)); });
+    }
+    if (!bits.length && !L.weeks.length) add(rows, hint("在日誌、待辦、記事本裡寫 #" + L.name + "，就會排到這裡。"));
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
   }

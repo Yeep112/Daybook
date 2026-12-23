@@ -605,12 +605,12 @@
   /** more：Magic Tool 的步驟（{ t: "magic", date, time… }），排進同一條時間軸；沒有日期的放 undated。
    *  有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
   function tagLine(items, tag, more) {
-    var out = { name: tag, days: [], someday: [], pages: [], pics: [], undated: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase(), forms = {};
+    var out = { name: tag, days: [], someday: [], pages: [], weeks: [], pics: [], undated: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase(), forms = {};
     function put(date, it) { (slots[date] = slots[date] || []).push(it); }
     items.forEach(function (it) {
       if (!hasTag(it, tag)) return;
       if (it.t === "note") { out.notes++; put(it.date, it); }
-      else if (it.t === "page") out.pages.push(it);
+      else if (it.t === "page") (planWeek(it.id) ? out.weeks : out.pages).push(it);
       else { out.todos++; if (!it.done) out.open++; var d = it.done ? it.doneOn : it.date; if (d) put(d, it); else out.someday.push(it); }
       (it.tags || []).forEach(function (x) { if (x.toLowerCase() === key) forms[x] = (forms[x] || 0) + 1; });
     });
@@ -620,7 +620,8 @@
       return { date: d, items: slots[d].sort(function (a, b) { return (a.t === "todo" ? 0 : 1) - (b.t === "todo" ? 0 : 1) || (a.t === "todo" ? byCreated(a, b) : a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b)); }) };
     });
     out.days.forEach(function (d) { d.items.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); }); });
-    out.pages.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); });
+    out.weeks.sort(function (a, b) { return a.id < b.id ? 1 : -1; });
+    out.pages.concat(out.weeks).forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); });
     return out;
   }
 

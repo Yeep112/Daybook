@@ -1042,7 +1042,7 @@ async function newcomerFlow(kind, browser, base) {
   await page.click('button:has-text("記下來")');
   await until(page, () => document.querySelectorAll(".starter li.done").length === 2);
   await page.click(".starter li:nth-child(3) button");
-  await until(page, () => location.hash === "#/tag/A012");
+  await until(page, () => location.hash === "#/tag/A012" && (document.querySelector("#main h1") || {}).textContent === "#A012");   // 等樣品頁真的畫出來，不只是網址變了
   await goto(page, base, "#/day");
   eq(label + "：做完就不再出現", await page.locator(".starter").count(), 0);
 

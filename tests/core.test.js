@@ -447,3 +447,9 @@ test("每週回顧：看得到上週寫的計畫", () => {
   assert.equal(C.week([p], "2036-03-12", "2036-03-12").before, "量磁場");
   assert.equal(C.week([p], "2036-03-05", "2036-03-12").before, "");
 });
+
+test("樣品頁：每週回顧裡提到的另外放，不混在記事本裡", () => {
+  const map = {}, a = C.planWrite(map, "2036-03-03", { now: "#A012 a", next: "" }, ctx()), b = C.planWrite(map, "2036-03-10", { now: "#A012 b", next: "" }, ctx());
+  const L = C.tagLine([a, b, C.makePage({ title: "盒 #A012", text: "" }, ctx())], "A012");
+  assert.deepEqual([L.pages.length, L.weeks.map((w) => w.id)], [1, ["week20360310", "week20360303"]]);
+});
