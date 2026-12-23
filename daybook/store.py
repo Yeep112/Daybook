@@ -4,6 +4,7 @@
 
     daybook-<這台的代號>.jsonl      這台電腦改過的項目，一行一個 JSON，只往後加
     daybook-<別台的代號>.jsonl      別台電腦寫的（同步資料夾帶過來的），這台只讀不寫
+    photos/<代號>.jpg、<代號>-s.jpg  日誌的照片和縮圖；代號是亂數、內容寫了就不改，所以兩台也不會撞在一起。程式不會自己刪照片
 
 為什麼每台各寫各的：兩台電腦同時離線各自改，同步軟體只是把兩個不同的檔都帶到兩邊，不會有「衝突的副本」、不會互相蓋掉。
 畫面看到的 = 全部檔案合起來：同一個 id 留最後改的那一版（u 大的；u 一樣比 by）。刪除也是一行（x = 1）。
@@ -29,7 +30,9 @@ import shutil
 import threading
 import time
 
-FORMAT = 1
+FORMAT = 2                                  # 2：日誌有照片（pics）、記事有「日誌範本」（tpl）；1 的檔照讀
+PHOTOS = "photos"
+MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 PREFIX, SUFFIX = "daybook-", ".jsonl"
 TYPES = ("todo", "note", "page")
 KINDS = ("log", "exp", "idea", "meet", "lit")
@@ -85,15 +88,23 @@ def clean(raw):
         text = _s(raw.get("text"), MAX_TEXT).strip()
         date = _ymd(raw.get("date"))
         hm = raw.get("time")
-        if not text or not date or not (isinstance(hm, str) and _HM.match(hm)):
+        pics = []
+        for p in raw.get("pics") if isinstance(raw.get("pics"), list) else []:
+            if isinstance(p, str) and _ID.match(p) and p not in pics and len(pics) < MAX_PICS:
+                pics.append(p)
+        if not (text or pics) or not date or not (isinstance(hm, str) and _HM.match(hm)):
             return None
         out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
+        if pics:
+            out["pics"] = pics
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
         if not title and not text.strip():
             return None
         out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)
+        if raw.get("tpl"):
+            out["tpl"] = True
     return out
 
 
@@ -144,6 +155,17 @@ def read_lines(path) -> list:
     except OSError:
         pass
     return out
+
+
+def write_once(path, data: bytes, replace=False):
+    """先寫暫存檔再換名：不會留下寫到一半的檔。已經有的就不動（replace=True 才換掉）。"""
+    if os.path.exists(path) and not replace:
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        f.write(data)
+    os.replace(tmp, path)
 
 
 def _sig(path):
@@ -295,7 +317,30 @@ class Store:
         with self._lock:
             target = Store(new_folder, self.device, self.clock).load()
             target.put(self.all())
+            for src in glob.glob(os.path.join(glob.escape(self.folder), PHOTOS, "*.jpg")):
+                dst = os.path.join(target.folder, PHOTOS, os.path.basename(src))
+                if not os.path.exists(dst):
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copyfile(src, dst)
             return target
+
+    # ------------------------------------------------------------ 照片
+    def pic_path(self, pid, small=False) -> str:
+        """照片的路徑；代號不對 → ""（不會跑出 photos 資料夾）。"""
+        if not (isinstance(pid, str) and _ID.match(pid)):
+            return ""
+        return os.path.join(self.folder, PHOTOS, pid + ("-s" if small else "") + ".jpg")
+
+    def put_pic(self, pid, full: bytes, thumb: bytes) -> bool:
+        """存一張（已經有的不動）。不是 JPEG、太大、代號不對 → False。"""
+        for small, data in ((False, full), (True, thumb)):
+            path = self.pic_path(pid, small)
+            if not path or not data.startswith(b"\xff\xd8\xff") or len(data) > MAX_PIC_BYTES:
+                return False
+        os.makedirs(os.path.join(self.folder, PHOTOS), exist_ok=True)
+        for small, data in ((True, thumb), (False, full)):
+            write_once(self.pic_path(pid, small), data)
+        return True
 
     def stats(self, today) -> dict:
         out = {"today": 0, "late": 0, "done": 0, "someday": 0}

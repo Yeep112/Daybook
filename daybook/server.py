@@ -9,6 +9,9 @@
   ‧ 這個程式自己不連任何網站。
 
 API（都回 JSON）：
+  POST /api/prefs              外觀這類偏好（settings.json 的 ui）
+  GET／POST /api/pic           日誌的照片（JPEG；存在資料夾的 photos/）
+  GET／POST /api/background    自己選的背景圖片（只在這台電腦）
   GET  /api/items              全部項目、第幾版（rev）、這台的代號、info
   GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
   POST /api/put {items}        存（合併後寫進自己的檔）
@@ -20,24 +23,29 @@ API（都回 JSON）：
 """
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import os
+import re
 import secrets
 import socketserver
 import subprocess
 import sys
 import threading
 import time
+from html import escape
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import ROOT, __version__, hub, paths
-from .store import Store
+from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
 PLACEHOLDER = "__DAYBOOK_PC__"
+UI_PLACEHOLDER = "__DAYBOOK_UI__"
+UI_KEY = re.compile(r"^[a-z][a-z-]{0,23}$")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".png": "image/png", ".webmanifest": "application/manifest+json; charset=utf-8"}
 BLOCKED = ("sw.js",)
@@ -76,6 +84,23 @@ class State:
                 "phoneUrl": paths.phone_url(),
                 "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
 
+    def ui(self) -> dict:
+        """外觀這類偏好。電腦版每次打開的埠不一樣，瀏覽器會當成新的網站、記不住，所以存在 settings.json。"""
+        got = self.settings.get("ui")
+        return {k: v for k, v in got.items() if isinstance(k, str) and UI_KEY.match(k) and isinstance(v, str)} if isinstance(got, dict) else {}
+
+    def set_ui(self, key, value) -> bool:
+        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= 100):
+            return False
+        with self.lock:
+            cur = self.ui()
+            if key not in cur and len(cur) >= 50:
+                return False
+            cur[key] = value
+            self.settings["ui"] = cur
+            paths.save_settings(self.settings)
+        return True
+
     def changed(self):
         if self.on_change:
             try:
@@ -108,6 +133,11 @@ class State:
             paths.save_settings(self.settings)
         self.changed()
         return {"changed": True, "info": self.info()}
+
+
+def background_path() -> str:
+    """使用者自己選的背景：放在程式自己的資料夾（不在同步資料夾裡，別台電腦不會跟著換）。"""
+    return os.path.join(paths.home(), "background.jpg")
 
 
 def pick_folder(timeout=900):
@@ -224,7 +254,7 @@ class Handler(BaseHTTPRequestHandler):
                 html = f.read()
         except OSError:
             return self._send(500, "找不到 docs/index.html：Daybook 的資料夾不完整，請重新下載或更新。")
-        self._send(200, html.replace(PLACEHOLDER, self.st.key), TYPES[".html"],
+        self._send(200, html.replace(PLACEHOLDER, self.st.key).replace(UI_PLACEHOLDER, escape(json.dumps(self.st.ui(), ensure_ascii=False), quote=True)), TYPES[".html"],
                    {"Set-Cookie": f"dk={self.st.key}; Path=/; HttpOnly; SameSite=Strict"})
 
     def _static(self, path):
@@ -264,6 +294,16 @@ class Handler(BaseHTTPRequestHandler):
                     except Exception:  # noqa: BLE001
                         pass
                 return self._json({"items": st.store.since(rev), "rev": st.store.rev, "info": st.info(), "go": go or None})
+        if path in ("/api/pic", "/api/background"):
+            if path == "/api/pic":
+                full = st.store.pic_path((query.get("id") or [""])[0], bool(query.get("s")))
+            else:
+                full = background_path()
+            try:
+                with open(full, "rb") as f:
+                    return self._send(200, f.read(), "image/jpeg")
+            except OSError:
+                return self._json({"error": "none"}, 404)
         if path == "/api/ping":
             return self._json({"app": "daybook", "version": __version__})
         return self._json({"error": "not found"}, 404)
@@ -302,6 +342,26 @@ class Handler(BaseHTTPRequestHandler):
             if applied:
                 st.changed()
             return self._json({"rev": rev, "applied": len(applied)})
+        if path == "/api/prefs":
+            return self._json({}) if st.set_ui(body.get("k"), body.get("v")) else self._json({"error": "prefs"}, 400)
+        if path in ("/api/pic", "/api/background"):
+            try:
+                full = base64.b64decode(body.get("full") or "", validate=True)
+                if path == "/api/pic":
+                    ok = st.store.put_pic(body.get("id"), full, base64.b64decode(body.get("thumb") or "", validate=True))
+                elif not full:                                 # 拿掉背景
+                    ok = True
+                    if os.path.exists(background_path()):
+                        os.remove(background_path())
+                else:
+                    ok = full.startswith(b"\xff\xd8\xff")
+                    if ok:
+                        write_once(background_path(), full, replace=True)
+            except (ValueError, TypeError):
+                ok = False
+            except OSError as e:
+                return self._json({"error": f"寫不進資料夾：{e.strerror or e}"}, 500)
+            return self._json({}) if ok else self._json({"error": "pic"}, 400)
         win = body.get("w")
         win = win[:24] if isinstance(win, str) and win else "w"
         if path == "/api/alive":

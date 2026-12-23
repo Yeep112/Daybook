@@ -18,10 +18,27 @@
   手機版的網站是 https、電腦在區域網路是 http，瀏覽器會擋（mixed content）：要先想好（Tailscale 的 https 憑證、或電腦版自己也能送頁面給手機）。**先和使用者討論再做。**
 - **Yeep Hub 卡片上的截圖**：Yeep Hub v0.43.0（清單加了 Daybook）收完後，在雲端 Windows 重拍 `daybook,yeephub` 兩張（現在那張是在 Linux 拍的）。
 - GitHub 右邊 About 的網址：Claude 改不了 repo 設定，要使用者自己點（About 旁的齒輪 → 勾 Use your GitHub Pages website）。
-- 從 Tallomi 還沒搬的：長按多選、自己選背景圖片、密碼鎖（見 v0.2.0「沒有搬的」）。
+- 從 Tallomi 還沒搬的：密碼鎖（原因見 v0.2.0「沒有搬的」）。
 - 提醒（到時間跳通知）：手機的網站 App 要通知得靠推播伺服器，和「不連任何地方」衝突；電腦版可以在開著的時候提醒。先問使用者要不要。
-- 附圖片（顯微鏡照片、量測圖）：資料檔會變大，同步資料夾和備份檔都要重新設計；Magic Tool 的研究日誌已經有照片，先確認兩邊怎麼分工。
 - 和 Magic Tool 的研究日誌互通（同一個 `#樣品編號`）：現在只做到「別的軟體帶 `sample` 打開 Daybook → 篩出那個標籤」。
+
+## v0.3.0（2026-12-23）— 日誌照片、日誌範本、多選待辦、自己選背景、備份提醒；修電腦版外觀記不住｜狀態：已推 pending（接在還沒收的 v0.2.0 後面）
+
+使用者 2026-12-23 19:17 貼回八項。這版做其中五項；手機和電腦同步要先討論，Magic Tool 那項在 Magic Tool 的 repo，卡片截圖要等 Yeep Hub v0.43.0 收完。
+
+- **修掉的 bug**：電腦版每次打開的埠不一樣，瀏覽器當成新的網站，`localStorage` 是空的 → 外觀每次變回預設、v0.2.0 的「已更新」每次都跳。
+  改成存在 `settings.json` 的 `ui`（`State.ui／set_ui`、`POST /api/prefs`），送頁面時放進 `<meta name="daybook-ui">`。**電腦版的偏好一律用 `S.getPref／setPref`，不要直接用 `localStorage`。**
+- **照片**：`docs/pics.js` 在瀏覽器裡縮小（長邊 1600、縮圖 240、JPEG；重畫一次所以 EXIF 的拍攝地點也沒了）。日誌的 `pics` 是代號清單，內容另外存：
+  手機 IndexedDB 的 `pics`（`DB_VERSION` 2）、電腦 `資料夾/photos/<代號>.jpg`、`-s.jpg`（寫了就不改，所以同步資料夾不會有衝突）。先存照片、再存日誌。
+  手機：沒有日誌在用、超過 7 天的打開時清掉。**電腦不自動刪**：別台的日誌檔可能還沒同步到，看起來沒人用不代表真的沒人用。
+  備份檔多一格 `pics`（base64）；`FORMAT` 1 → 2，舊的檔照讀，舊版的 Daybook 匯入新的備份檔會請使用者先更新。
+- **日誌範本**：內建三個（`core.js` 的 `TEMPLATES`，欄位名是一般的，不放實驗室的東西），使用者自己的是記事本裡 `tpl` 的頁面（同名蓋掉內建的）；沒有新增資料種類，所以同步、備份都不用改。
+- **多選**：手機長按（`T.hold`）或待辦頁「選取」；`saveMany` 讓一次改很多項可以一次復原（重複待辦產生的下一次也會一起收回）。
+- **背景**：只在這台裝置（手機 IndexedDB 的 `meta`、電腦 `%LOCALAPPDATA%\Daybook\background.jpg`），不進同步資料夾和備份檔。
+- **備份提醒**：`core.backupDue`；只有手機版（電腦版每天有自動備份）。分享選單按取消不算匯出過。
+- 順便修：匯入不是 Daybook 的檔時，錯誤是同步丟出來的，畫面上沒有說明。照片多、準備太久時瀏覽器不給分享 → 請使用者再按一次「存起來」。
+- 檔案：`docs/`（新的 `pics.js`；`app.js`、`core.js`、`store.js`、`touch.js`、`style.css`、`index.html`、`sw.js`）、`daybook/store.py`、`daybook/server.py`、測試、`tests/fixtures/parity.json`。
+- 沒在真的 iPhone 上試過：長按、從相簿選 HEIC 照片（iPhone 的 Safari 會自己轉成 JPEG）、很多照片時的分享。
 
 ## v0.2.0（2026-12-23）— 手機手勢和鍵盤、可愛風和六種顏色、找東西、QR code、改用 Safari 的提醒｜狀態：已推 pending
 

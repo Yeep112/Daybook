@@ -54,7 +54,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -69,6 +69,9 @@
 16. 外觀：`app.js` 的 `LOOKS`（風格）、`TONES`（顏色）對應 `style.css` 的 `data-look`、`data-tone`。逾期、刪除用 `--late`（永遠是紅的），不要用會跟著顏色換的 `--margin`；
     新顏色淺色、深色都要寫，對比由 `test_every_colour_choice_is_readable` 量。改版面時筆記本、可愛風兩種都要看。不放圖片和字型檔。
 17. 手機版的網址只寫在 `yeep.json`（畫面由 `info.phoneUrl` 拿到）；`docs/` 的檔案裡不放網址。
+
+18. 電腦版的偏好用 `S.getPref`／`S.setPref`（存在 `settings.json`）：每次打開的埠不一樣，`localStorage` 留不住。
+19. 照片：日誌只放代號（`pics`），內容寫了就不改、先存照片再存日誌；電腦資料夾裡的照片**不自動刪**（別台的日誌可能還沒同步到）。只收 JPEG。
 
 ### 測試（交付前全部要過）
 

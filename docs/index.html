@@ -7,6 +7,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- 電腦版的程式送這一頁時會把下面的內容換成通行碼；在網站上（手機）它維持原樣，資料就存在這台裝置裡。 -->
 <meta name="daybook-pc" content="__DAYBOOK_PC__">
+<meta name="daybook-ui" content="__DAYBOOK_UI__">
 <meta name="theme-color" content="#f4f7f6">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -23,6 +24,7 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<div class="bg" id="bg" aria-hidden="true" hidden><img id="bg-img" alt=""></div>
 <div class="shell" id="shell">
   <nav class="nav" id="nav" aria-label="主選單">
     <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Daybook</span></div>
@@ -41,11 +43,13 @@
   <aside class="side" id="side" aria-label="月曆和標籤"></aside>
 </div>
 <button class="fab" id="fab" type="button" aria-label="記一筆" title="記一筆（N）" hidden><span class="nav-ico" data-ico="plus"></span></button>
+<div class="selbar" id="selbar" role="toolbar" aria-label="選取的待辦" hidden></div>
 <div id="layer"></div>
 <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 <noscript><p class="noscript">Daybook 需要 JavaScript 才能用。</p></noscript>
 <script src="version.js"></script>
 <script src="core.js"></script>
+<script src="pics.js"></script>
 <script src="store.js"></script>
 <script src="touch.js"></script>
 <script src="qr.js"></script>

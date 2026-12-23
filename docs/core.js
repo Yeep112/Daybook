@@ -19,7 +19,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 1;
+  var FORMAT = 2;                                                       // 2：日誌有照片（pics）、記事有「日誌範本」（tpl）；1 的檔照讀
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -35,7 +35,7 @@
     { id: "month", name: "每月" }
   ];
   var WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
-  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40 };
+  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12 };
   var DAY_MS = 86400000;
 
   // ---------------------------------------------------------------- 日期（一律用「YYYY-MM-DD」字串，不跨時區）
@@ -175,7 +175,10 @@
       o.tags = tagsOf(o.text);
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
-      if (!o.text) return null;
+      var pics = [];
+      (Array.isArray(raw.pics) ? raw.pics : []).forEach(function (p) { if (okId(p) && pics.indexOf(p) < 0 && pics.length < MAX.pics) pics.push(p); });
+      if (!o.text && !pics.length) return null;
+      if (pics.length) o.pics = pics;
       o.date = isYmd(raw.date) ? raw.date : ymd(new Date(o.c));
       o.time = isHm(raw.time) ? raw.time : hm(new Date(o.c));
       o.kind = kindName(raw.kind) === KINDS[0].name ? "log" : raw.kind;
@@ -185,6 +188,7 @@
       o.text = str(raw.text, MAX.text);
       if (!o.title && !o.text.trim()) return null;
       o.pin = !!raw.pin;
+      if (raw.tpl) o.tpl = true;
       o.tags = tagsOf(o.title + " " + o.text);
     }
     return o;
@@ -233,12 +237,12 @@
 
   function makeNote(f, ctx) {
     var d = new Date(ctx.now);
-    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, kind: f.kind || "log",
+    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, pics: f.pics, kind: f.kind || "log",
                          date: isYmd(f.date) ? f.date : ctx.today, time: isHm(f.time) ? f.time : hm(d) }, null, ctx));
   }
 
   function makePage(f, ctx) {
-    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin }, null, ctx));
+    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -467,6 +471,15 @@
     return { app: "daybook", format: FORMAT, exported: (meta && meta.when) || "", device: (meta && meta.device) || "", items: items };
   }
 
+  function isJpeg(v) { return typeof v === "string" && v.length < 6e6 && v.slice(0, 4) === "/9j/" && /^[A-Za-z0-9+\/]+=*$/.test(v); }
+
+  /** 還有日誌在用的照片。 */
+  function picsUsed(map) {
+    var out = {};
+    for (var k in map) if (!map[k].x && map[k].pics) map[k].pics.forEach(function (p) { out[p] = 1; });
+    return out;
+  }
+
   /** 備份檔的文字 → 整理好的項目。不是 Daybook 的檔 → 丟出說得清楚的錯誤。 */
   function parseImport(text) {
     var data;
@@ -475,7 +488,12 @@
     if (data.format > FORMAT) throw new Error("這個備份檔是比較新的 Daybook 做的，請先更新這台裝置上的 Daybook 再匯入");
     var items = [];
     data.items.forEach(function (raw) { var it = clean(raw); if (it) items.push(it); });
-    return { items: items, skipped: data.items.length - items.length, device: str(data.device, MAX.by) };
+    var pics = {};
+    for (var id in data.pics || {}) {                                   // 照片：JPEG 的 base64（"/9j/" 開頭），其他一律不收
+      var p = data.pics[id];
+      if (okId(id) && p && isJpeg(p.full) && isJpeg(p.thumb)) pics[id] = { full: p.full, thumb: p.thumb };
+    }
+    return { items: items, pics: pics, skipped: data.items.length - items.length, device: str(data.device, MAX.by) };
   }
 
   /** 匯出成 Markdown：一天一段（待辦、日誌），最後是記事本。f = { from, to }（可以不給）。 */
@@ -499,7 +517,7 @@
       days[d].notes.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b); })
         .forEach(function (n) {
           var lines = n.text.split("\n");
-          out.push("- " + n.time + "　" + (n.kind !== "log" ? "〔" + kindName(n.kind) + "〕" : "") + lines[0]);
+          out.push("- " + n.time + "　" + (n.kind !== "log" ? "〔" + kindName(n.kind) + "〕" : "") + lines[0] + (n.pics ? "（照片 " + n.pics.length + " 張）" : ""));
           lines.slice(1).forEach(function (l) { out.push("  " + l); });
         });
       out.push("");
@@ -515,6 +533,38 @@
       pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", p.text, ""); });
     }
     return out.join("\n");
+  }
+
+  // ------------------------------------------------------------ 日誌範本
+  // 內建三個；使用者自己的是記事本裡標成「日誌範本」的頁面，標題一樣的蓋掉內建的
+  var TEMPLATES = [
+    { title: "蒸鍍", kind: "exp", text: "蒸鍍 #\n材料：\n厚度：\n速率：\n底壓：\n備註：" },
+    { title: "RIE", kind: "exp", text: "RIE #\n氣體、流量：\n壓力：\n功率：\n時間：\n結果：" },
+    { title: "降溫", kind: "exp", text: "降溫 #\n機台：\n溫度（從 → 到）：\n接線：\n室溫電阻：\n備註：" }
+  ];
+
+  function templates(items) {
+    var mine = items.filter(function (p) { return p.t === "page" && p.tpl && p.text.trim(); })
+      .map(function (p) { return { id: p.id, title: p.title || p.text.trim().split("\n")[0], text: p.text }; })
+      .sort(function (a, b) { return a.title < b.title ? -1 : a.title > b.title ? 1 : 0; });
+    return TEMPLATES.filter(function (t) { return !mine.some(function (m) { return m.title === t.title; }); }).concat(mine);
+  }
+
+  /** 把範本接在已經打的字後面。回傳 { text, at }：at 是第一個要填的地方（# 或「：」後面）。 */
+  function useTemplate(before, tpl) {
+    var head = String(before || "").replace(/\s+$/, ""), text = head ? head + "\n" + tpl : tpl, from = text.length - tpl.length;
+    var m = /(#|：)(?=\n|$)/.exec(tpl);
+    return { text: text, at: m ? from + m.index + 1 : text.length };
+  }
+
+  /** 該不該提醒備份：上次匯出（沒有就從第一筆算）到今天超過 every 天，而且之後有改過東西。 */
+  function backupDue(map, last, today, every) {
+    if (!every) return 0;
+    var n = 0, first = 0, latest = 0;
+    for (var k in map) { var it = map[k]; if (it.x) continue; n++; if (!first || it.c < first) first = it.c; if (it.u > latest) latest = it.u; }
+    if (n < 5) return 0;
+    var from = isYmd(last) ? last : ymd(new Date(first)), days = diffDays(from, today);
+    return days >= every && ymd(new Date(latest)) >= from ? days : 0;
   }
 
   // ------------------------------------------------------------ 其他
@@ -543,7 +593,7 @@
   }
 
   return {
-    openedIn: openedIn, readDate: readDate,
+    openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,

@@ -345,6 +345,196 @@
    "name": "不是物件不收",
    "raw": "todo",
    "expect": null
+  },
+  {
+   "name": "日誌的照片：代號不對、重複的拿掉",
+   "raw": {
+    "id": "aaaaaaaapic1",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "text": "看照片",
+    "pics": [
+     "abcdefgh01",
+     "../x",
+     "abcdefgh01",
+     7,
+     "abcdefgh02"
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaapic1",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "tags": [],
+    "text": "看照片",
+    "pics": [
+     "abcdefgh01",
+     "abcdefgh02"
+    ]
+   }
+  },
+  {
+   "name": "只有照片沒有字也可以",
+   "raw": {
+    "id": "aaaaaaaapic2",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "text": "  ",
+    "pics": [
+     "abcdefgh01"
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaapic2",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "tags": [],
+    "text": "",
+    "pics": [
+     "abcdefgh01"
+    ]
+   }
+  },
+  {
+   "name": "沒有字、照片的代號都不對：不要",
+   "raw": {
+    "id": "aaaaaaaapic3",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "text": "",
+    "pics": [
+     "no"
+    ]
+   },
+   "expect": null
+  },
+  {
+   "name": "照片最多 12 張",
+   "raw": {
+    "id": "aaaaaaaapic4",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "text": "很多",
+    "pics": [
+     "photo00000",
+     "photo00001",
+     "photo00002",
+     "photo00003",
+     "photo00004",
+     "photo00005",
+     "photo00006",
+     "photo00007",
+     "photo00008",
+     "photo00009",
+     "photo00010",
+     "photo00011",
+     "photo00012",
+     "photo00013",
+     "photo00014"
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaapic4",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "tags": [],
+    "text": "很多",
+    "pics": [
+     "photo00000",
+     "photo00001",
+     "photo00002",
+     "photo00003",
+     "photo00004",
+     "photo00005",
+     "photo00006",
+     "photo00007",
+     "photo00008",
+     "photo00009",
+     "photo00010",
+     "photo00011"
+    ]
+   }
+  },
+  {
+   "name": "pics 不是清單",
+   "raw": {
+    "id": "aaaaaaaapic5",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "text": "字",
+    "pics": "abcdefgh01"
+   },
+   "expect": {
+    "id": "aaaaaaaapic5",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "exp",
+    "tags": [],
+    "text": "字"
+   }
+  },
+  {
+   "name": "日誌範本",
+   "raw": {
+    "id": "aaaaaaaatpl1",
+    "t": "page",
+    "u": 5000,
+    "by": "pc-1",
+    "title": "蒸鍍",
+    "text": "材料：",
+    "tpl": 1
+   },
+   "expect": {
+    "id": "aaaaaaaatpl1",
+    "t": "page",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "title": "蒸鍍",
+    "text": "材料：",
+    "pin": false,
+    "tpl": true,
+    "tags": []
+   }
   }
  ],
  "merges": [

@@ -296,3 +296,38 @@ test("找東西：看得懂日期", () => {
   assert.equal(C.readDate("constructor", t), "");
   assert.equal(C.readDate("量測", t), "");
 });
+
+test("範本：自己的蓋掉同名的內建；帶進來以後停在第一個要填的地方", () => {
+  const mine = C.makePage({ title: "RIE", text: "氣體：\n時間：", tpl: true }, ctx());
+  const plain = C.makePage({ title: "不是範本", text: "x" }, ctx());
+  const list = C.templates([mine, plain]);
+  assert.deepEqual(list.map((t) => t.title), ["蒸鍍", "降溫", "RIE"]);
+  assert.equal(list[2].id, mine.id);
+  const a = C.useTemplate("", "蒸鍍 #\n材料：");
+  assert.equal(a.text.slice(0, a.at), "蒸鍍 #");
+  const b = C.useTemplate("先寫的\n\n", "材料：\n厚度：");
+  assert.equal(b.text, "先寫的\n材料：\n厚度：");
+  assert.equal(b.text.slice(0, b.at), "先寫的\n材料：");
+  assert.equal(C.edit(mine, { tpl: false }, ctx()).tpl, undefined);
+});
+
+test("備份提醒：太久、有改過、東西夠多才提醒", () => {
+  const map = {}, day = (n) => T0 + n * 86400000;
+  for (let i = 0; i < 6; i++) put(map, [C.makeNote({ text: "n" + i }, ctx({ now: day(i - 30) }))]);
+  const today = C.ymd(new Date(T0));
+  assert.equal(C.backupDue(map, "", today, 14), 30);
+  assert.equal(C.backupDue(map, "", today, 0), 0);                          // 關掉
+  assert.equal(C.backupDue(map, C.addDays(today, -3), today, 14), 0);       // 剛匯出過
+  assert.equal(C.backupDue(map, C.addDays(today, -20), today, 14), 0);      // 匯出後沒有改過東西
+  assert.equal(C.backupDue({}, "", today, 14), 0);
+});
+
+test("備份檔的照片：不是 JPEG 的不收；舊格式照讀", () => {
+  const n = C.makeNote({ text: "", pics: ["abcdefgh01"] }, ctx());
+  const make = (over) => JSON.stringify(Object.assign({ app: "daybook", format: 2, items: [n] }, over));
+  const jpg = { full: "/9j/AAAA", thumb: "/9j/BBBB" };
+  assert.deepEqual(Object.keys(C.parseImport(make({ pics: { abcdefgh01: jpg, "../bad": jpg, abcdefgh02: { full: "PHN2Zz4=", thumb: "/9j/" }, abcdefgh03: null } })).pics), ["abcdefgh01"]);
+  assert.deepEqual(C.parseImport(make({ format: 1 })).pics, {});
+  assert.deepEqual(C.picsUsed({ a: n, b: { x: 1 } }), { abcdefgh01: 1 });
+  assert.match(C.toMarkdown([n]), /照片 1 張/);
+});

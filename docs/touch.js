@@ -112,6 +112,22 @@
     return row;
   };
 
+  /** 按住不放（觸控）。滑動、捲動就不算。 */
+  T.hold = function (row, run) {
+    var timer = 0, x = 0, y = 0;
+    function stop() { root.clearTimeout(timer); timer = 0; }
+    row.addEventListener("pointerdown", function (e) {
+      stop();
+      if (e.pointerType !== "touch" || !e.isPrimary) return;
+      x = e.clientX; y = e.clientY;
+      timer = root.setTimeout(function () { timer = 0; T.tick(); run(); }, 480);
+    });
+    row.addEventListener("pointermove", function (e) { if (timer && Math.abs(e.clientX - x) + Math.abs(e.clientY - y) > 10) stop(); });
+    ["pointerup", "pointercancel", "pointerleave"].forEach(function (k) { row.addEventListener(k, stop); });
+    row.addEventListener("contextmenu", function (e) { if (T.coarse()) e.preventDefault(); });     // Android 按住會跳選單
+    return row;
+  };
+
   /** 一塊地方左右滑（日期那一塊：前一天、後一天）。 */
   T.flick = function (el, prev, next) {
     var x = 0, y = 0, on = false;

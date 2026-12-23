@@ -7,8 +7,8 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore;
-  var DB_NAME = "daybook", DB_VERSION = 1;
+  var C = root.DaybookCore, P = root.DaybookPics;
+  var DB_NAME = "daybook", DB_VERSION = 2;                      // 2：多一格 pics（照片）
 
   var S = {
     mode: "pwa",
@@ -22,7 +22,9 @@
     _key: "",
     _win: "w" + Math.random().toString(36).slice(2, 10),      // 這個視窗的代號：開了兩個視窗時，關掉一個不會讓程式以為全部關了
     _rev: 0,
-    _channel: null
+    _channel: null,
+    _ui: null,               // 電腦版的偏好（外觀…）：程式存在 settings.json，送頁面時一起帶過來
+    _held: {}                // 選好、還沒按「記下來」的照片
   };
 
   // ------------------------------------------------------------ 共用
@@ -63,10 +65,19 @@
   function persist(applied) { return S.mode === "pc" ? pcPut(applied) : idbPut(applied); }
 
   // ------------------------------------------------------------ 偏好（外觀…）：只存在這台裝置，不進備份檔
+  function readUi() {                                         // 電腦版每次的埠不一樣，瀏覽器記不住，所以由程式記
+    var m = root.document && root.document.querySelector('meta[name="daybook-ui"]');
+    try { S._ui = JSON.parse(m.getAttribute("content")); } catch (e) { S._ui = null; }
+    if (!S._ui || typeof S._ui !== "object") S._ui = null;
+  }
+  readUi();
+
   S.getPref = function (key, def) {
+    if (S._ui) return Object.prototype.hasOwnProperty.call(S._ui, key) ? S._ui[key] : def;
     try { var v = root.localStorage.getItem("daybook." + key); return v === null ? def : v; } catch (e) { return def; }
   };
   S.setPref = function (key, value) {
+    if (S._ui) { S._ui[key] = String(value); api("/api/prefs", { k: key, v: String(value) }).catch(function () {}); return; }
     try { root.localStorage.setItem("daybook." + key, String(value)); } catch (e) { /* 存不了就算了：下次用預設 */ }
   };
 
@@ -80,8 +91,9 @@
         var db = req.result;
         if (!db.objectStoreNames.contains("items")) db.createObjectStore("items", { keyPath: "id" });
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
+        if (!db.objectStoreNames.contains("pics")) db.createObjectStore("pics", { keyPath: "id" });
       };
-      req.onsuccess = function () { resolve(req.result); };
+      req.onsuccess = function () { req.result.onversionchange = function () { req.result.close(); }; resolve(req.result); };
       req.onerror = function () { reject(req.error || new Error("打不開儲存空間")); };
       req.onblocked = function () { reject(new Error("另一個分頁正在用舊版的儲存空間，請把它關掉")); };
     });
@@ -152,6 +164,7 @@
       S.map = {};
       C.merge(S.map, rows, Date.now(), pulled);
       if (pulled.length) idbPut(pulled).catch(function () {});     // 時鐘快太多的：拉回來的版本存起來，下次讀到的就一樣
+      sweepPics().catch(function () {});
       if (root.BroadcastChannel) {
         S._channel = new root.BroadcastChannel("daybook");
         S._channel.onmessage = function () {                 // 另一個分頁改了：重讀
@@ -164,6 +177,72 @@
       S.problem = "這個瀏覽器現在不能存資料（" + (e && e.message ? e.message : "無痕模式？") + "）。寫的東西關掉就不見，請改用一般視窗，或加到主畫面再用。";
     });
   }
+
+  // ------------------------------------------------------------ 照片：{ id, full, thumb }，內容寫了就不改
+  S.holdPic = function (pic) { S._held[pic.id] = pic; };
+
+  /** 把選好的照片真的存起來（日誌存之前叫：先有照片、再有指到它的日誌）。 */
+  S.keepPics = function (ids) {
+    return ids.filter(function (id) { return S._held[id]; }).reduce(function (before, id) {
+      return before.then(function () { return putPic(S._held[id]); }).then(function () { delete S._held[id]; });
+    }, Promise.resolve());
+  };
+
+  function putPic(pic) {
+    if (S.mode === "pc") {
+      return Promise.all([P.base64(pic.full), P.base64(pic.thumb)]).then(function (b) { return api("/api/pic", { id: pic.id, full: b[0], thumb: b[1] }); });
+    }
+    if (!S._db) return Promise.reject(new Error("沒有儲存空間（無痕模式？）"));
+    return Promise.all([P.buffer(pic.full), P.buffer(pic.thumb)]).then(function (b) {
+      return idbRun(["pics"], "readwrite", function (tx) { tx.objectStore("pics").put({ id: pic.id, full: b[0], thumb: b[1], at: Date.now() }); });
+    });
+  }
+
+  function getPic(id) {                                       // 手機
+    return new Promise(function (resolve, reject) {
+      if (!S._db) { resolve(null); return; }
+      var req = S._db.transaction(["pics"], "readonly").objectStore("pics").get(id);
+      req.onsuccess = function () { resolve(req.result || null); };
+      req.onerror = function () { reject(req.error); };
+    });
+  }
+
+  function blobFrom(path) {
+    return root.fetch(path, { headers: { "X-Daybook-Key": S._key }, cache: "no-store" }).then(function (r) { return r.ok ? r.blob() : null; });
+  }
+
+  /** 照片（small：縮圖）→ Blob；這台裝置沒有（還沒同步到）→ null。 */
+  S.pic = function (id, small) {
+    var held = S._held[id];
+    if (held) return Promise.resolve(small ? held.thumb : held.full);
+    if (S.mode === "pc") return blobFrom("/api/pic?id=" + id + (small ? "&s=1" : ""));
+    return getPic(id).then(function (r) { return r ? new root.Blob([small ? r.thumb : r.full], { type: "image/jpeg" }) : null; });
+  };
+
+  /** 沒有日誌在用、超過 7 天的照片清掉（刪掉日誌後還能復原一陣子）。只有手機做；電腦的資料夾可能還在同步，不自動刪。 */
+  function sweepPics() {
+    var used = C.picsUsed(S.map), old = Date.now() - 7 * 86400000;
+    return idbRun(["pics"], "readwrite", function (tx) {
+      var req = tx.objectStore("pics").openCursor();
+      req.onsuccess = function () {
+        var cur = req.result;
+        if (!cur) return;
+        if (!used[cur.key] && cur.value.at < old) cur.delete();
+        cur.continue();
+      };
+    });
+  }
+
+  // ------------------------------------------------------------ 背景圖片：只在這台裝置，不進備份檔
+  S.background = function () {
+    if (S.mode === "pc") return blobFrom("/api/background");
+    return S._db ? idbMeta("background").then(function (b) { return b ? new root.Blob([b], { type: "image/jpeg" }) : null; }) : Promise.resolve(null);
+  };
+  S.setBackground = function (blob) {
+    if (S.mode === "pc") return (blob ? P.base64(blob) : Promise.resolve("")).then(function (b) { return api("/api/background", { full: b }); });
+    if (!S._db) return Promise.reject(new Error("沒有儲存空間（無痕模式？）"));
+    return (blob ? P.buffer(blob) : Promise.resolve(null)).then(function (b) { return idbMeta("background", b); });
+  };
 
   // ------------------------------------------------------------ 電腦版：同一台電腦上的 Daybook 程式
   function api(path, body) {
@@ -220,15 +299,36 @@
   };
 
   // ------------------------------------------------------------ 匯出、匯入
-  S.exportText = function () {
+  /** 備份檔（照片一起）。一張一張接上去，照片多的時候才不會一次佔掉太多記憶體。 */
+  S.exportBlob = function () {
     var now = new Date();
-    return JSON.stringify(C.exportData(S.map, { when: C.ymd(now) + "T" + C.hm(now) + ":00", device: S.device }));
+    var text = JSON.stringify(C.exportData(S.map, { when: C.ymd(now) + "T" + C.hm(now) + ":00", device: S.device }));
+    var parts = [text.slice(0, -1), ',"pics":{'], first = true;
+    return Object.keys(C.picsUsed(S.map)).reduce(function (before, id) {
+      return before.then(function () { return Promise.all([S.pic(id), S.pic(id, true)]); }).then(function (b) {
+        if (!b[0] || !b[1]) return null;
+        return Promise.all([P.base64(b[0]), P.base64(b[1])]).then(function (t) {
+          parts.push(new root.Blob([(first ? "" : ",") + JSON.stringify(id) + ":" + JSON.stringify({ full: t[0], thumb: t[1] })]));
+          first = false;
+        });
+      });
+    }, Promise.resolve()).then(function () {
+      parts.push("}}");
+      return new root.Blob(parts, { type: "application/json" });
+    });
   };
 
   /** 匯入備份檔（合併：兩邊都有的留比較新的那一版）。回傳 { added, skipped }。 */
   S.importText = function (text) {
-    var got = C.parseImport(text);
-    return S.save(got.items).then(function (applied) { return { added: applied.length, skipped: got.skipped, total: got.items.length }; });
+    var got;
+    try { got = C.parseImport(text); } catch (e) { return Promise.reject(e); }
+    return Object.keys(got.pics).reduce(function (before, id) {
+      return before.then(function () { return S.pic(id, true); }).then(function (have) {
+        if (have) return null;
+        var p = got.pics[id];
+        return putPic({ id: id, full: P.fromBase64(p.full), thumb: P.fromBase64(p.thumb) });
+      });
+    }, Promise.resolve()).then(function () { return S.save(got.items).then(function (applied) { return { added: applied.length, skipped: got.skipped, total: got.items.length }; }); });
   };
 
   // ------------------------------------------------------------ 開始

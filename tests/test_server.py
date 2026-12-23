@@ -1,4 +1,5 @@
 """電腦版的小伺服器：只給這台電腦上 Daybook 自己的視窗用；別的網頁、別的程式拿不到資料。"""
+import base64
 import http.client
 import json
 import os
@@ -300,6 +301,72 @@ class PickerTest(ServerCase):
         with mock.patch.object(subprocess, "run", side_effect=OSError("no")):
             self.assertIsNone(server.pick_folder())
         self.assertFalse(os.path.exists(os.path.join(paths.home(), "pick.tmp")))
+
+
+JPG = b"\xff\xd8\xff\xe0" + b"photo" * 20
+
+
+def b64(data):
+    return base64.b64encode(data).decode("ascii")
+
+
+class PhotoAndPrefsTest(ServerCase):
+    """照片、背景圖片、外觀的偏好。"""
+
+    def raw(self, path, key=True):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        try:
+            conn.request("GET", path, headers={"X-Daybook-Key": self.state.key} if key else {})
+            r = conn.getresponse()
+            return r.status, r.read()
+        finally:
+            conn.close()
+
+    def test_photo_round_trip(self):
+        code, _ = self.api("POST", "/api/pic", {"id": "photo00001", "full": b64(JPG), "thumb": b64(JPG + b"s")})
+        self.assertEqual(code, 200)
+        self.assertEqual(self.raw("/api/pic?id=photo00001"), (200, JPG))
+        self.assertEqual(self.raw("/api/pic?id=photo00001&s=1"), (200, JPG + b"s"))
+        self.assertEqual(sorted(os.listdir(os.path.join(self.state.store.folder, "photos"))), ["photo00001-s.jpg", "photo00001.jpg"])
+        self.api("POST", "/api/pic", {"id": "photo00001", "full": b64(JPG + b"other"), "thumb": b64(JPG)})
+        self.assertEqual(self.raw("/api/pic?id=photo00001")[1], JPG)                       # 寫了就不改
+
+    def test_photo_needs_the_key_and_a_real_jpeg(self):
+        self.api("POST", "/api/pic", {"id": "photo00001", "full": b64(JPG), "thumb": b64(JPG)})
+        self.assertEqual(self.raw("/api/pic?id=photo00001", key=False)[0], 403)
+        for bad in ({"id": "../../evil", "full": b64(JPG), "thumb": b64(JPG)}, {"id": "photo00002", "full": b64(b"<svg>"), "thumb": b64(JPG)},
+                    {"id": "photo00002", "full": "%%%", "thumb": ""}, {"id": "photo00002"}, {"id": 5, "full": b64(JPG), "thumb": b64(JPG)}):
+            self.assertEqual(self.api("POST", "/api/pic", bad)[0], 400, bad)
+        for q in ("id=../settings", "id=nothere0001", "", "id=" + "a" * 60):
+            self.assertEqual(self.raw("/api/pic?" + q)[0], 404, q)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.state.store.folder, "photos"))), ["photo00001-s.jpg", "photo00001.jpg"])
+
+    def test_photos_follow_when_the_folder_changes(self):
+        self.api("POST", "/api/pic", {"id": "photo00001", "full": b64(JPG), "thumb": b64(JPG)})
+        new = tmpdir(self, "other")
+        self.assertTrue(self.state.move_data(new)["changed"])
+        self.assertEqual(self.raw("/api/pic?id=photo00001"), (200, JPG))
+        self.assertTrue(os.path.isfile(os.path.join(new, "photos", "photo00001.jpg")))
+
+    def test_background_stays_out_of_the_shared_folder(self):
+        self.assertEqual(self.raw("/api/background")[0], 404)
+        self.assertEqual(self.api("POST", "/api/background", {"full": b64(JPG)})[0], 200)
+        self.assertEqual(self.raw("/api/background"), (200, JPG))
+        self.assertTrue(os.path.isfile(os.path.join(self.home, "background.jpg")))
+        self.assertEqual(self.api("POST", "/api/background", {"full": b64(b"GIF89a")})[0], 400)
+        self.assertEqual(self.api("POST", "/api/background", {"full": ""})[0], 200)
+        self.assertEqual(self.raw("/api/background")[0], 404)
+
+    def test_look_is_remembered_by_the_program(self):
+        """每次打開的埠不一樣，瀏覽器記不住：v0.2.0 每次打開外觀都變回預設。"""
+        self.assertEqual(self.api("POST", "/api/prefs", {"k": "look", "v": 'cute"><b>'})[0], 200)
+        self.assertEqual(paths.load_settings()["ui"], {"look": 'cute"><b>'})
+        code, page, _ = self.req("GET", "/?k=" + self.state.key)
+        self.assertIn('name="daybook-ui" content="{&quot;look&quot;: &quot;cute\\&quot;&gt;&lt;b&gt;&quot;}"', page)
+        self.assertNotIn("__DAYBOOK_UI__", page)
+        for bad in ({"k": "Bad key", "v": "x"}, {"k": "look", "v": 5}, {"k": "look", "v": "x" * 101}, {}):
+            self.assertEqual(self.api("POST", "/api/prefs", bad)[0], 400, bad)
+        self.assertEqual(self.api("POST", "/api/prefs", {"k": "look", "v": "x"}, key=False)[0], 403)
 
 
 if __name__ == "__main__":
