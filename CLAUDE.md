@@ -1,0 +1,88 @@
+# Daybook：給 Claude / AI 的專案說明
+
+每天的待辦、實驗日誌和記事本。電腦（自己的視窗）和手機（從網站加到主畫面）用同一份畫面；資料只留在使用者自己的裝置。
+2026-12-23 開始（v0.1.0）。公開 repo `Yeep112/Daybook`；使用者的要求：**「公開，但個人資料不要外流，每個使用者都是獨立的軟體」**。
+
+## 共用的固定規則（所有 Yeep 的軟體都一樣）
+
+- **開始改之前先讀 `docs/worklog.md`**（開發紀錄），再看 GitHub 上 `pending`、`claim/*` 分支有沒有還沒發佈的工作，新的工作接在它們後面；
+  改完把改了什麼、改哪些檔案、為什麼、還沒做完的記進 `docs/worklog.md`，讓其他對話看得到（使用者 2026-12-23：「所有改動都要寫進 repo，比照其他軟體」）。
+- 回覆用繁體中文、條列式（技術名詞可以保留英文）；每次回答最後附上「目前版本可改進的地方」。
+- 推到 `pending`，不要直接推 `main`、不要在 GitHub 按 Merge。雲端測試沒通過不算完成。commit 第一行格式「Daybook <版本>：<重點>」。
+- 版本號以 repo 目前的狀態為準（`main` 上最新的；已經發佈就往下一個號碼做）。版本號只寫在 `release.json`，
+  `docs/version.js`、`docs/sw.js` 要一樣（`tests/test_repo.py` 會檢查）。
+- 要付費的東西先問使用者，以免費的做法為主。這個 repo 是公開的，GitHub Actions 不算額度：雲端測試每一版都要過。
+- 每個功能都要能離線用（手機開飛航模式、電腦拔網路線都要能記、能看）。
+- 每個文字輸入框點進去時游標放在文字最後（`docs/app.js` 的 `focusin`）；「展開／收起」點整列都可以（`foldRow`、`tap`）。
+- **收更新兩種收法都要能用**（使用者 2026-12-14）：在開發資料夾 `D:\Daybook` 雙擊 `收更新.bat`，或從 Yeep Hub 收
+  （Yeep Hub 跑同一個 bat，加環境變數 `YEEP_RECEIVE_BY=yeephub`）。bat 不能變成要 Yeep Hub 才跑得了；兩邊用 `receivemark` 互相提醒
+  （`.git/yeep-receive.json`）。`tools/receive.py` **不問任何問題**（Yeep Hub 可以在背景收）；以後要加確認，照 Yeep Hub `docs/integration.md` 的 `YEEP_RECEIVE_CONFIRMED`。
+- **推 pending 之前跑 `python tools/prepush.py`**（使用者 2026-12-14）：版本號要比 main 新、要接在最新的 pending 和 main 後面；✗ 就不要推。
+  叫使用者收之前用 Yeep Hub 的 `tools/check_receive.py daybook` 確認收得了（Daybook 加進 Yeep Hub 的清單之後）。
+- 測試用的暫存資料用完就刪：Python 測試用 `tests.helpers.tmpdir(self)`，`tests/test_zz_cleanup.py` 最後檢查；`tests/e2e.js` 自己刪。
+- 測試不能跟「今天幾號／現在幾點」綁死：日期用遠離今天的（2036 年），畫面測試把時鐘固定在 2036-03-12。
+- 測試不能碰使用者真的資料：`tests/__init__.py` 把 `DAYBOOK_HOME`、`YEEPHUB_STATUS_DIR`、`YEEP_MSG_DIR` 都指到暫存；收更新紀錄用 `testguard` 擋。
+
+## 好幾個對話同時更新（2026-12-12 起，所有 Yeep 軟體都一樣）
+
+- **先佔版本號**：開工前從最新的 `main`（`pending` 上有還沒收的版本就從 `pending`）推一個 `claim/<版本>` 分支（例如 `claim/v0.2.0`，內容不用改），
+  別的對話看到就用下一個號碼或接在後面；推上 `pending` 之後把自己的 `claim/<版本>` 刪掉（`.github/workflows/claim-cleanup.yml` 也會在發佈後清）。
+- **`pending` 只往上疊，不覆蓋**：推之前先 `git fetch`，接在最新的 `pending` 後面；不要 `--force` 推 `pending`。
+- **`docs/worklog.md` 最上面的「進行中」**：開工時寫一行（哪個對話、佔了哪個版本、改哪些檔、開始時間），推上 `pending` 就移掉。
+- **共用的程式只在 `Yeep112/yeep-core` 改**：`daybook/yeep_core/` 是複製來的固定版本（`_yeep_core.json` 有指紋，`tests/test_repo.py` 會擋直接改的）。
+  要改先到 yeep-core 改、發新版本，再在 yeep-core 跑：
+  `python tools/vendor.py ../Daybook/daybook/yeep_core --modules hubstatus,yeepmsg,receivemark,prepush,testguard,vendor,ghauth`
+- **收更新一次收一個軟體**：提醒使用者一次雙擊一個收更新。
+
+## 這個 repo 的規則（`tests/` 會檢查）
+
+### 隱私（最重要，使用者明講的要求）
+
+1. **程式不連任何網站。** 畫面 `docs/index.html` 有 CSP（`default-src 'self'; connect-src 'self'`，不能加 `unsafe-*`、不能加外面的網域）；
+   `docs/` 的檔案裡不能出現外面的網址（`tests/test_repo.py` 的 `ALLOWED_URLS`）；`tests/e2e.js` 會記下每個請求，連到別的地方就失敗。
+   不加統計、字型 CDN、錯誤回報、線上圖片。`daybook/` 裡不能用 `urllib.request`／`http.client`（`app.py` 連 127.0.0.1 問「已經開著的那一個」除外）。
+   只有 `tools/receive.py`（擁有者發佈用）會連 GitHub，而且不讀使用者的資料。
+2. **資料不放在程式資料夾、不進 repo。** 電腦：`%LOCALAPPDATA%\Daybook\data`（或使用者選的資料夾）；手機：那支手機的 IndexedDB。
+   伺服器拒絕把資料夾設在程式資料夾裡（更新會把它換掉）。`.gitignore` 擋 `daybook-*.jsonl`、`daybook-backup-*`。測試資料、截圖一律用編的。
+3. **Yeep Hub 卡片只給數字**（今天幾項、逾期幾項），不給待辦和日誌的內容、不給 `context`（`daybook/hub.py`；卡片可能在別人看得到的螢幕上）。
+4. **電腦版的伺服器只給自己的視窗用**：只聽 127.0.0.1；每次打開換一組通行碼（頁面要帶、`/api` 每個請求要帶 `X-Daybook-Key`，cookie 不算）；
+   檢查 `Host`；只給 `docs/` 裡白名單副檔名的檔（不給 `sw.js`、`.md`）。改 `daybook/server.py` 時這些都要留著（`tests/test_server.py`）。
+5. **畫面上的字一律當純文字**：`docs/*.js` 不能用 `innerHTML`、`insertAdjacentHTML`、`eval`（匯入別人給的備份檔也不會變成程式碼）。
+6. 以後做「手機和電腦自動同步」：只能是使用者自己的裝置直接互連（像 Tallomi 走 Tailscale）或使用者自己的同步資料夾，**不能經過我們或第三方的伺服器**；要先問使用者。
+
+### 程式
+
+7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
+   `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`app.js`（畫面）。
+   語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
+9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
+   `tests/fixtures/parity.json` 兩邊的測試都讀（`tests/core.test.js`、`tests/test_store.py`）。改格式時兩邊一起改，`FORMAT` 加一，舊資料要讀得進來。
+10. **每台裝置只寫自己的檔**（`daybook-<裝置代號>.jsonl`，只往後加）；別台的檔只讀。這樣同步資料夾不會出現「衝突的副本」。不要改成大家寫同一個檔。
+11. 刪除是留記號（`x: 1`），不是真的拿掉；合併是「同一個 id 留 `u` 大的，一樣大比 `by`」。重複的待辦，下一次的 id 由 `derivedId` 算（兩台各自按完成也只會有一筆）。
+12. 加了 `docs/` 的新檔：要加進 `docs/sw.js` 的 `FILES`（不然手機離線時少那個檔），副檔名要在 `daybook/server.py` 的 `TYPES`。
+13. 換版本：`release.json`（版本、日期、`notes`，上一版搬進 `history`）、`docs/version.js`、`docs/sw.js` 的 `VERSION`、README、`docs/worklog.md`。
+14. bat 檔只能有 ASCII、CRLF 換行（`.gitattributes` 管）；`.command` 是 LF、要有執行權限。
+15. 視窗標題一定以「Daybook」結尾（`daybook/taskbar.py` 靠它認出自己的視窗，蓋上工作列的身分 `Yeep112.Daybook`；這個 ID 不要改，改了使用者釘選的會失效）。
+
+### 測試（交付前全部要過）
+
+```
+python -m unittest discover -s tests -t .     # 電腦版全部（Windows 上還會真的建捷徑、讀回工作列身分）
+python -m daybook --selftest                  # 在暫存資料夾真的開一次伺服器
+node --test tests/core.test.js                # 畫面的邏輯
+node tests/e2e.js shots                       # 真的用瀏覽器走一遍（要 Playwright）：手機 390 寬＋電腦 1280 寬＋電腦版；截圖放 shots/
+```
+
+- 雲端（`.github/workflows/test.yml`）：Windows Python 3.9、Windows、Mac、Linux（Linux 跑畫面：Chromium 和 WebKit ≈ iPhone 的 Safari）。
+- 畫面改了：手機（390 寬）和電腦（1280 寬）都要看截圖；任何寬度（320～1920）都不能有東西超出畫面（`tests/e2e.js` 的 `overflow`）。深色、淺色都看。
+- Claude 的環境只有 Chromium；WebKit、真的 Windows 視窗只有雲端測得到，所以雲端的結果要真的去看（`gh run view`），不能只看本機。
+
+## 和 Yeep Hub 的關係
+
+- `yeep.json`（id `daybook`、group `life`、color `#d8455f`）：資料夾放在其他軟體旁邊（例如 `D:\Daybook`），Yeep Hub 就會自己找到。
+- Yeep Hub 的清單（`Yeep112/YeepHub` 的 `docs/apps.json`）要和這裡的 `yeep.json` 一樣（Yeep Hub 的雲端測試會比對 GitHub 上 main 的 `yeep.json`）：
+  改了 `yeep.json` 的 name／tagline／color／group／launch／version，Yeep Hub 那邊也要跟著發一版。
+- 即時數據：`daybook/hub.py` 寫 `%LOCALAPPDATA%\Yeep\status\daybook.json`；打開時 `yeepmsg.announce`；
+  收 `open` 訊息只認 `date`（哪一天）、`sample`／`tag`（哪個標籤）、`view`（哪一頁），其他一律不理。
+- 外觀選「跟著系統」時，Yeep Hub 開了「其他軟體跟著 Yeep Hub 的深色／淺色」就跟它（`hub.theme()`）。

@@ -1,0 +1,334 @@
+"""電腦版的資料：待辦、日誌、記事本存在一個資料夾裡，每台裝置寫自己的那一個檔。
+
+資料夾（使用者可以換到 Synology Drive 這類同步資料夾）：
+
+    daybook-<這台的代號>.jsonl      這台電腦改過的項目，一行一個 JSON，只往後加
+    daybook-<別台的代號>.jsonl      別台電腦寫的（同步資料夾帶過來的），這台只讀不寫
+
+為什麼每台各寫各的：兩台電腦同時離線各自改，同步軟體只是把兩個不同的檔都帶到兩邊，不會有「衝突的副本」、不會互相蓋掉。
+畫面看到的 = 全部檔案合起來：同一個 id 留最後改的那一版（u 大的；u 一樣比 by）。刪除也是一行（x = 1）。
+這套「誰比較新」和 docs/core.js 的 newer() 一樣（tests/test_store.py 拿同一組資料兩邊比）。
+
+  Store(folder, device).load()   讀全部檔案
+  put(items)                     合併，換上去的那幾項加到自己的檔；回傳換上去的
+  refresh()                      別的檔有沒有變（視窗回到前面時叫一次，不輪詢）；回傳變了的項目
+  since(rev) / all()             給畫面：第 rev 次以後變的、全部
+  relocate(new_folder)           換資料夾：把目前看到的全部帶過去（舊資料夾不動）
+  backup(folder, keep)           每天第一次打開時把自己的檔抄一份（留最近幾份）
+  stats(today)                   今天幾項沒做、逾期幾項…（給 Yeep Hub 卡片）
+
+檔案壞了一行（斷電寫到一半）：那一行略過，其他照讀。依賴：只有標準函式庫；Python 3.9 可以跑。
+"""
+from __future__ import annotations
+
+import glob
+import json
+import os
+import re
+import shutil
+import threading
+import time
+
+FORMAT = 1
+PREFIX, SUFFIX = "daybook-", ".jsonl"
+TYPES = ("todo", "note", "page")
+KINDS = ("log", "exp", "idea", "meet", "lit")
+REPS = ("day", "week", "month")
+MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS = 500, 20000, 120, 40, 20
+DAY_MS = 86400000
+_ID = re.compile(r"^[a-z0-9]{8,32}$")
+_YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+
+
+def _num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 < v < 1e16
+
+
+def _s(v, n):
+    return v[:n] if isinstance(v, str) else ""
+
+
+def _ymd(v):
+    if not (isinstance(v, str) and _YMD.match(v)):
+        return ""
+    try:
+        time.strptime(v, "%Y-%m-%d")
+    except ValueError:
+        return ""
+    return v
+
+
+def clean(raw):
+    """檔案裡、畫面送來的一個項目 → 整理好的 dict；看不懂的回 None。畫面那邊（core.js 的 clean）會再整理一次。"""
+    if not isinstance(raw, dict):
+        return None
+    iid, t, u = raw.get("id"), raw.get("t"), raw.get("u")
+    if not (isinstance(iid, str) and _ID.match(iid)) or t not in TYPES or not _num(u):
+        return None
+    out = {"id": iid, "t": t, "u": int(u), "by": _s(raw.get("by"), MAX_BY), "c": int(raw["c"]) if _num(raw.get("c")) else int(u)}
+    if raw.get("x"):
+        out["x"] = 1
+        return out
+    tags = [x[:30] for x in raw.get("tags") or [] if isinstance(x, str)][:MAX_TAGS] if isinstance(raw.get("tags"), list) else []
+    if t == "todo":
+        text = _s(raw.get("text"), MAX_TODO).strip()
+        if not text:
+            return None
+        date = _ymd(raw.get("date"))
+        done = bool(raw.get("done"))
+        out.update(text=text, date=date, done=done, doneOn=(_ymd(raw.get("doneOn")) or date) if done else "",
+                   rep=raw.get("rep") if date and raw.get("rep") in REPS else "", tags=tags)
+        if isinstance(raw.get("src"), str) and _ID.match(raw["src"]):
+            out["src"] = raw["src"]
+    elif t == "note":
+        text = _s(raw.get("text"), MAX_TEXT).strip()
+        date = _ymd(raw.get("date"))
+        hm = raw.get("time")
+        if not text or not date or not (isinstance(hm, str) and _HM.match(hm)):
+            return None
+        out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
+    else:
+        title = _s(raw.get("title"), MAX_TITLE).strip()
+        text = _s(raw.get("text"), MAX_TEXT)
+        if not title and not text.strip():
+            return None
+        out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)
+    return out
+
+
+def newer(a, b) -> bool:
+    """a 該不該取代 b（b 可以是 None）。和 core.js 的 newer 一樣。"""
+    if b is None:
+        return True
+    if a["u"] != b["u"]:
+        return a["u"] > b["u"]
+    return str(a.get("by", "")) > str(b.get("by", ""))
+
+
+def merge(target: dict, incoming, now_ms=None, pulled=None) -> list:
+    """併進 target（id → 項目）。回傳真的換上去的。時鐘快了一天以上的拉回現在（和 core.js 一樣）；
+    pulled 給一個 list 的話，被拉回來的項目會放進去（呼叫的人把它們存起來，下次就不用再拉一次）。"""
+    limit = (now_ms if now_ms is not None else int(time.time() * 1000)) + DAY_MS
+    applied = []
+    for raw in incoming or []:
+        it = clean(raw)
+        if it is None:
+            continue
+        late = it["u"] > limit
+        if late:
+            it["u"] = limit - DAY_MS
+        if newer(it, target.get(it["id"])):
+            target[it["id"]] = it
+            applied.append(it)
+            if late and pulled is not None:
+                pulled.append(it)
+    return applied
+
+
+def read_lines(path) -> list:
+    """一個紀錄檔 → [dict…]（第一行的檔頭、壞掉的行略過）。讀不到回空的。"""
+    out = []
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    data = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(data, dict) and "id" in data:
+                    out.append(data)
+    except OSError:
+        pass
+    return out
+
+
+def _sig(path):
+    try:
+        st = os.stat(path)
+        return (st.st_mtime_ns, st.st_size)
+    except OSError:
+        return None
+
+
+class Store:
+    def __init__(self, folder, device, clock=time.time):
+        self.folder = str(folder)
+        self.device = str(device)
+        self.clock = clock
+        self.map = {}
+        self.revs = {}
+        self.rev = 0
+        self._seen = {}
+        self._own_lines = 0
+        self._lock = threading.RLock()
+
+    # ------------------------------------------------------------ 檔案
+    @property
+    def own_path(self) -> str:
+        return os.path.join(self.folder, f"{PREFIX}{self.device}{SUFFIX}")
+
+    def files(self) -> list:
+        return sorted(glob.glob(os.path.join(glob.escape(self.folder), PREFIX + "*" + SUFFIX)))
+
+    def _now_ms(self) -> int:
+        return int(self.clock() * 1000)
+
+    def _take(self, items, pulled=None) -> list:
+        applied = merge(self.map, items, self._now_ms(), pulled)
+        if applied:
+            self.rev += 1
+            for it in applied:
+                self.revs[it["id"]] = self.rev
+        return applied
+
+    def load(self):
+        with self._lock:
+            os.makedirs(self.folder, exist_ok=True)
+            self.map, self.revs, self.rev, self._seen = {}, {}, 0, {}
+            own, pulled = [], []
+            for path in self.files():
+                rows = read_lines(path)
+                if path == self.own_path:
+                    own = rows
+                self._take(rows, pulled)
+                self._seen[path] = _sig(path)
+            self._own_lines = len(own)
+            self._fix_pulled(pulled)
+            self._compact_if_long(own)
+        return self
+
+    def _fix_pulled(self, pulled):
+        """時間被拉回現在的項目（某台電腦的時鐘快太多）：把拉回後的版本寫進自己的檔，之後每次讀到的都一樣。"""
+        still = [it for it in pulled if self.map.get(it["id"]) is it]
+        if still:
+            self._append(still)
+
+    def refresh(self) -> list:
+        """有沒有哪個檔變了（別台電腦同步進來的、或有人放了檔）；回傳因此變了的項目。"""
+        with self._lock:
+            changed = []
+            for path in self.files():
+                sig = _sig(path)
+                if sig != self._seen.get(path):
+                    self._seen[path] = sig
+                    pulled = []
+                    changed += self._take(read_lines(path), pulled)
+                    self._fix_pulled(pulled)
+            return changed
+
+    def _append(self, items):
+        os.makedirs(self.folder, exist_ok=True)
+        path = self.own_path
+        new = not os.path.exists(path)
+        need_newline = False
+        if not new:
+            try:
+                with open(path, "rb") as f:
+                    f.seek(0, os.SEEK_END)
+                    if f.tell():
+                        f.seek(-1, os.SEEK_END)
+                        need_newline = f.read(1) != b"\n"            # 上次寫到一半斷掉：先補換行，新的才不會黏在壞掉的那行後面
+            except OSError:
+                pass
+        with open(path, "a", encoding="utf-8", newline="\n") as f:
+            if new:
+                f.write(json.dumps({"daybook": FORMAT, "device": self.device}, ensure_ascii=False) + "\n")
+            elif need_newline:
+                f.write("\n")
+            for it in items:
+                f.write(json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n")
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        self._own_lines += len(items)
+        self._seen[path] = _sig(path)
+
+    def put(self, items) -> list:
+        with self._lock:
+            applied = self._take(items)
+            if applied:
+                self._append(applied)
+            return applied
+
+    def _compact_if_long(self, rows):
+        """自己的檔裡同一個項目改了很多次就整理一下：每個項目只留最後一版；已經被別的檔裡更新的版本蓋過的不留。
+        rows = 剛讀到的自己那個檔。只在打開時做，而且行數真的多很多才做（平常只往後加，最安全）。"""
+        latest = {}
+        for raw in rows:
+            it = clean(raw)
+            if it is not None and newer(it, latest.get(it["id"])):
+                latest[it["id"]] = it
+        keep = [self.map[i] for i, it in latest.items() if i in self.map and not newer(self.map[i], it)]   # 比它新的在別的檔裡，不用留
+        if len(rows) <= 2 * len(keep) + 200:
+            return
+        path, tmp = self.own_path, self.own_path + ".tmp"
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(json.dumps({"daybook": FORMAT, "device": self.device}, ensure_ascii=False) + "\n")
+            for it in sorted(keep, key=lambda x: (x["u"], x["id"])):
+                f.write(json.dumps(it, ensure_ascii=False, separators=(",", ":")) + "\n")
+            f.flush()
+            try:
+                os.fsync(f.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, path)
+        self._own_lines = len(keep)
+        self._seen[path] = _sig(path)
+
+    # ------------------------------------------------------------ 給畫面
+    def all(self) -> list:
+        with self._lock:
+            return list(self.map.values())
+
+    def since(self, rev) -> list:
+        with self._lock:
+            return [self.map[i] for i, r in self.revs.items() if r > rev]
+
+    def relocate(self, new_folder) -> "Store":
+        """換資料夾：新的資料夾裡本來有的（別台的檔）照讀，這台目前看到的全部寫進去。舊資料夾不動。"""
+        with self._lock:
+            target = Store(new_folder, self.device, self.clock).load()
+            target.put(self.all())
+            return target
+
+    def stats(self, today) -> dict:
+        out = {"today": 0, "late": 0, "done": 0, "someday": 0}
+        with self._lock:
+            for it in self.map.values():
+                if it.get("x") or it["t"] != "todo":
+                    continue
+                if it.get("done"):
+                    out["done"] += it.get("doneOn") == today
+                elif not it.get("date"):
+                    out["someday"] += 1
+                elif it["date"] < today:
+                    out["late"] += 1
+                elif it["date"] == today:
+                    out["today"] += 1
+        return out
+
+
+def backup(store: Store, folder, keep=7, today=None) -> str:
+    """每天第一次：把這台自己的紀錄檔抄一份到 folder（程式自己的資料夾，不在同步資料夾裡）。回傳抄到哪（沒抄 → ""）。"""
+    src = store.own_path
+    if not os.path.isfile(src):
+        return ""
+    day = today or time.strftime("%Y%m%d")
+    os.makedirs(folder, exist_ok=True)
+    dst = os.path.join(folder, f"{PREFIX}{store.device}-{day}{SUFFIX}")
+    if os.path.exists(dst):
+        return ""
+    shutil.copyfile(src, dst)
+    old = sorted(glob.glob(os.path.join(glob.escape(str(folder)), f"{PREFIX}{store.device}-*{SUFFIX}")))
+    for p in old[:-keep]:
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return dst

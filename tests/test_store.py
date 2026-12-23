@@ -1,0 +1,220 @@
+"""電腦版的資料：每台各寫各的檔、合起來看；和畫面（docs/core.js）對同一組資料有一樣的結果。"""
+import json
+import os
+import unittest
+
+from daybook import store as S
+from tests.helpers import ROOT, note, tmpdir, todo
+
+NOW = 1_800_000_000          # 固定一個時間（2027 年），不跟今天綁死
+
+
+def clock():
+    return NOW
+
+
+def lines(path):
+    with open(path, encoding="utf-8") as f:
+        return [json.loads(x) for x in f.read().splitlines() if x.strip()]
+
+
+class ParityTest(unittest.TestCase):
+    """tests/fixtures/parity.json：core.js（tests/core.test.js）和 store.py 都要過同一組。"""
+
+    @classmethod
+    def setUpClass(cls):
+        with open(os.path.join(ROOT, "tests", "fixtures", "parity.json"), encoding="utf-8") as f:
+            cls.data = json.load(f)
+
+    def test_what_the_page_cleans_passes_through_unchanged(self):
+        for case in self.data["clean"]:
+            if case["expect"] is not None:
+                self.assertEqual(S.clean(case["expect"]), case["expect"], case["name"])
+
+    def test_rejects_the_same_things(self):
+        for case in self.data["clean"]:
+            if case["expect"] is None:
+                self.assertIsNone(S.clean(case["raw"]), case["name"])
+
+    def test_merge_picks_the_same_winner(self):
+        for m in self.data["merges"]:
+            target, pulled, last = {}, [], []
+            for step in m["steps"]:
+                last = S.merge(target, step, m["now"], pulled)
+            got = target["bbbbbbbb0001"]
+            for k, v in m["win"].items():
+                self.assertEqual(got.get(k), v, f"{m['name']}：{k}")
+            if "lastApplied" in m:
+                self.assertEqual(len(last), m["lastApplied"], m["name"])
+            if "pulled" in m:
+                self.assertEqual(len(pulled), m["pulled"], m["name"])
+
+
+class StoreTest(unittest.TestCase):
+    def make(self, folder=None, device="pc-a"):
+        return S.Store(folder or tmpdir(self), device, clock).load()
+
+    def test_put_writes_own_file_and_reload_reads_it_back(self):
+        st = self.make()
+        applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
+        self.assertEqual(len(applied), 2)
+        rows = lines(st.own_path)
+        self.assertEqual(rows[0], {"daybook": 1, "device": "pc-a"})
+        self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
+        again = self.make(st.folder)
+        self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})
+
+    def test_chinese_is_stored_as_utf8_text(self):
+        st = self.make()
+        st.put([todo(1, "蝕刻 hBN／石墨烯")])
+        with open(st.own_path, "rb") as f:
+            self.assertIn("蝕刻 hBN／石墨烯".encode("utf-8"), f.read())
+
+    def test_put_ignores_older_and_unreadable_items(self):
+        st = self.make()
+        st.put([todo(1, "新的", u=20)])
+        self.assertEqual(st.put([todo(1, "舊的", u=10), {"id": "x"}, "bad", todo(2, "  ")]), [])
+        self.assertEqual(len(lines(st.own_path)), 2)
+
+    def test_each_device_writes_only_its_own_file(self):
+        folder = tmpdir(self)
+        a, b = self.make(folder, "pc-a"), self.make(folder, "pc-b")
+        a.put([todo(1, "A 寫的", u=10, by="pc-a")])
+        b.put([todo(2, "B 寫的", u=10, by="pc-b")])
+        self.assertEqual(sorted(os.listdir(folder)), ["daybook-pc-a.jsonl", "daybook-pc-b.jsonl"])
+        self.assertEqual([r["text"] for r in lines(a.own_path)[1:]], ["A 寫的"])
+        self.assertEqual([r["text"] for r in lines(b.own_path)[1:]], ["B 寫的"])
+        merged = self.make(folder, "pc-a")
+        self.assertEqual(sorted(i["text"] for i in merged.all()), ["A 寫的", "B 寫的"])
+
+    def test_two_devices_edit_the_same_item_offline_latest_wins_on_both(self):
+        folder = tmpdir(self)
+        a, b = self.make(folder, "pc-a"), self.make(folder, "pc-b")
+        a.put([todo(1, "原本", u=10, by="pc-a")])
+        b.refresh()
+        a.put([todo(1, "A 改的", u=20, by="pc-a")])
+        b.put([todo(1, "B 比較晚改", u=30, by="pc-b")])
+        a.refresh()
+        b.refresh()
+        self.assertEqual(a.map[todo(1)["id"]]["text"], "B 比較晚改")
+        self.assertEqual(b.map[todo(1)["id"]]["text"], "B 比較晚改")
+
+    def test_refresh_returns_what_another_device_changed(self):
+        folder = tmpdir(self)
+        a, b = self.make(folder, "pc-a"), self.make(folder, "pc-b")
+        self.assertEqual(a.refresh(), [])
+        b.put([todo(5, "同步進來的", by="pc-b")])
+        changed = a.refresh()
+        self.assertEqual([c["text"] for c in changed], ["同步進來的"])
+        self.assertEqual(a.refresh(), [])                           # 沒再變就不重讀
+        self.assertFalse(os.path.exists(a.own_path))                # 只是讀到別人的，不會抄進自己的檔
+
+    def test_deleted_item_stays_deleted_everywhere(self):
+        folder = tmpdir(self)
+        a, b = self.make(folder, "pc-a"), self.make(folder, "pc-b")
+        a.put([todo(1, "要刪的", u=10)])
+        b.refresh()
+        b.put([{"id": todo(1)["id"], "t": "todo", "u": 20, "by": "pc-b", "x": 1}])
+        a.refresh()
+        self.assertEqual(a.map[todo(1)["id"]].get("x"), 1)
+        self.assertEqual(a.stats("2036-01-02"), {"today": 0, "late": 0, "done": 0, "someday": 0})
+
+    def test_broken_line_is_skipped_and_next_write_starts_on_a_new_line(self):
+        st = self.make()
+        st.put([todo(1, "好的")])
+        with open(st.own_path, "a", encoding="utf-8", newline="\n") as f:
+            f.write('{"id":"t00000000002","t":"todo","u":5,"te')           # 斷電：寫到一半
+        again = self.make(st.folder)
+        self.assertEqual([i["text"] for i in again.all()], ["好的"])
+        again.put([todo(3, "之後寫的", u=30)])
+        third = self.make(st.folder)
+        self.assertEqual(sorted(i["text"] for i in third.all()), ["之後寫的", "好的"])
+
+    def test_since_gives_only_what_changed_after_a_rev(self):
+        st = self.make()
+        st.put([todo(1, "一")])
+        rev = st.rev
+        st.put([todo(2, "二")])
+        self.assertEqual([i["text"] for i in st.since(rev)], ["二"])
+        self.assertEqual(st.since(st.rev), [])
+
+    def test_long_file_is_compacted_on_load_without_losing_anything(self):
+        st = self.make()
+        for n in range(1, 700):
+            st.put([todo(1, f"第 {n} 版", u=n)])
+        st.put([note(1, "另一項", u=5)])
+        self.assertGreater(len(lines(st.own_path)), 600)
+        again = self.make(st.folder)
+        self.assertEqual(len(lines(again.own_path)), 3)             # 檔頭 + 兩項
+        self.assertEqual(again.map[todo(1)["id"]]["text"], "第 699 版")
+        self.assertEqual(again.map[note(1)["id"]]["text"], "另一項")
+        self.assertFalse(os.path.exists(again.own_path + ".tmp"))
+
+    def test_compaction_keeps_items_this_device_carried_over_from_others(self):
+        st = self.make()
+        st.put([todo(9, "從別台帶過來的", u=3, by="pc-old")])
+        for n in range(1, 700):
+            st.put([todo(1, f"第 {n} 版", u=n)])
+        again = self.make(st.folder)
+        self.assertEqual(again.map[todo(9)["id"]]["text"], "從別台帶過來的")
+
+    def test_relocate_takes_everything_and_leaves_old_folder_alone(self):
+        old = tmpdir(self)
+        a, b = self.make(old, "pc-a"), self.make(old, "pc-b")
+        a.put([todo(1, "A 的")])
+        b.put([todo(2, "B 的", by="pc-b")])
+        a.refresh()
+        before = sorted(os.listdir(old))
+        new = os.path.join(tmpdir(self), "Synology", "Daybook")
+        moved = a.relocate(new)
+        self.assertEqual(sorted(i["text"] for i in moved.all()), ["A 的", "B 的"])
+        self.assertEqual(os.listdir(new), ["daybook-pc-a.jsonl"])
+        self.assertEqual(sorted(os.listdir(old)), before)
+        self.assertEqual(sorted(i["text"] for i in self.make(new, "pc-a").all()), ["A 的", "B 的"])
+
+    def test_relocate_into_a_folder_that_already_has_data_merges(self):
+        new = tmpdir(self)
+        self.make(new, "pc-b").put([todo(2, "本來就在那邊", by="pc-b")])
+        a = self.make()
+        a.put([todo(1, "帶過去的")])
+        moved = a.relocate(new)
+        self.assertEqual(sorted(i["text"] for i in moved.all()), ["帶過去的", "本來就在那邊"])
+
+    def test_item_from_a_clock_far_in_the_future_is_pulled_back_once(self):
+        folder = tmpdir(self)
+        future = (NOW + 5 * 86400) * 1000
+        with open(os.path.join(folder, "daybook-pc-b.jsonl"), "w", encoding="utf-8") as f:
+            f.write(json.dumps(todo(1, "時鐘快了五天", u=future, by="pc-b")) + "\n")
+        a = self.make(folder)
+        self.assertEqual(a.map[todo(1)["id"]]["u"], NOW * 1000)
+        self.assertEqual(lines(a.own_path)[1]["u"], NOW * 1000)      # 拉回來的版本存起來，之後每次讀都一樣
+        a.put([todo(1, "現在改的", u=NOW * 1000 + 1)])
+        self.assertEqual(self.make(folder).map[todo(1)["id"]]["text"], "現在改的")
+
+    def test_stats_counts_for_the_hub_card(self):
+        st = self.make()
+        st.put([todo(1, "今天", date="2036-01-02"), todo(2, "逾期", date="2036-01-01"), todo(3, "之後", date="2036-01-05"),
+                todo(4, "沒排"), todo(5, "今天做完", date="2036-01-02", done=True, doneOn="2036-01-02"),
+                todo(6, "昨天做完", date="2036-01-01", done=True, doneOn="2036-01-01"), note(1, "不算")])
+        self.assertEqual(st.stats("2036-01-02"), {"today": 1, "late": 1, "done": 1, "someday": 1})
+
+    def test_backup_once_a_day_and_keeps_the_latest_few(self):
+        st = self.make()
+        folder = os.path.join(tmpdir(self), "backup")
+        self.assertEqual(S.backup(st, folder, today="20360101"), "")        # 還沒有資料
+        st.put([todo(1, "x")])
+        for day in range(1, 11):
+            self.assertTrue(S.backup(st, folder, keep=3, today=f"203601{day:02d}"))
+        self.assertEqual(S.backup(st, folder, keep=3, today="20360110"), "")  # 同一天不再抄
+        self.assertEqual(sorted(os.listdir(folder)),
+                         [f"daybook-pc-a-203601{d:02d}.jsonl" for d in (8, 9, 10)])
+
+    def test_folder_name_with_brackets_still_finds_files(self):
+        folder = os.path.join(tmpdir(self), "資料 [lab]")
+        st = self.make(folder)
+        st.put([todo(1, "x")])
+        self.assertEqual(len(self.make(folder).all()), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

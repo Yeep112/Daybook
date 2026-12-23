@@ -1,0 +1,76 @@
+# 開發紀錄
+
+新的寫在最上面。每一筆：版本、日期、改了什麼、改哪些檔案、為什麼、還沒做完的、狀態。
+
+## 進行中
+
+（開始做之前在這裡寫一行：哪個對話、做什麼、佔了哪個版本號（`claim/<版本>` 分支）、會改哪些檔案。推 pending 之後搬到下面。）
+
+- （目前沒有）
+
+---
+
+## 之後要做的（使用者還沒說「開始」的不要直接做）
+
+- **v0.2.0：手機和電腦自動同步。** v0.1.0 只能用備份檔互傳（已經在 README 和設定頁講明）。做法要守 `CLAUDE.md` 隱私第 6 條：
+  只能是使用者自己的裝置直接互連（手機連得到電腦時，例如 Tailscale，像 Tallomi），不經過任何伺服器。
+  資料格式已經準備好了（每項有 `u`／`by`，合併不怕順序、不怕重複）：電腦版加一個「手機可以連的位址＋配對碼」，手機把自己改過的送過去、拿回電腦有的。
+  手機版的網站是 https、電腦在區域網路是 http，瀏覽器會擋（mixed content）：要先想好（Tailscale 的 https 憑證、或電腦版自己也能送頁面給手機）。**先和使用者討論再做。**
+- **加進 Yeep Hub 的清單**：要等 v0.1.0 發佈到 main 之後（Yeep Hub 的雲端測試會讀 GitHub 上 main 的 `yeep.json`）。見下面 v0.1.0 的「還沒做完的」。
+- 提醒（到時間跳通知）：手機的網站 App 要通知得靠推播伺服器，和「不連任何地方」衝突；電腦版可以在開著的時候提醒。先問使用者要不要。
+- 附圖片（顯微鏡照片、量測圖）：資料檔會變大，同步資料夾和備份檔都要重新設計；Magic Tool 的研究日誌已經有照片，先確認兩邊怎麼分工。
+- 和 Magic Tool 的研究日誌互通（同一個 `#樣品編號`）：現在只做到「別的軟體帶 `sample` 打開 Daybook → 篩出那個標籤」。
+
+## v0.1.0（2026-12-23）— 第一版：今天／待辦／日誌／記事本；電腦版＋手機版；接上 Yeep Hub｜狀態：已推 pending
+
+使用者 2026-12-23：「開始製作一個記事本 實驗日誌的軟體 讓我可以紀錄每日代辦事項或是代辦事項等等 別且要融入 yeephub」。問了三件事：
+
+- 名字 **Daybook**；手機 **要有完整畫面**；repo **「公開 但個人資料不要外流 每個使用者都是獨立的軟體」**。
+- 之後又說：「記住 所有改動都要寫進 repo 等等 比照其他軟體」→ `CLAUDE.md`、`AGENTS.md`、這份紀錄、`發佈與更新.md` 都照其他軟體的樣子放。
+
+### 做了什麼（為什麼這樣做）
+
+- **一份畫面兩邊用**（`docs/`）：手機從網站（GitHub Pages）加到主畫面，資料在那支手機的 IndexedDB，service worker 讓它離線能開；
+  電腦版 `python -m daybook` 在 127.0.0.1 開一個小伺服器，用 Edge／Chrome 的 App 視窗當自己的視窗，資料在電腦的資料夾。
+  不用任何套件、不用打包（使用者要「輕量」，而且別人下載 ZIP 就要能用）。
+- **資料**：三種項目（`todo`／`note`／`page`），每項有 `id`、`u`（最後改的時間）、`by`（哪台裝置）、刪除留記號 `x`。合併＝同一個 id 留 `u` 大的。
+  電腦版每台裝置只往自己的 `daybook-<代號>.jsonl` 後面加，畫面看到的是資料夾裡所有檔合起來：
+  這樣放在 Synology Drive 給兩台電腦用也不會互相蓋掉、不會有衝突的副本。畫面（`core.js`）和電腦版（`store.py`）各寫一次同樣的規則，`tests/fixtures/parity.json` 兩邊都要過。
+- **隱私**（使用者明講）：頁面有 CSP、整個 `docs/` 沒有外面的網址、不用 `innerHTML`；伺服器只聽 127.0.0.1＋每次打開換通行碼＋檢查 Host＋白名單檔案；
+  Yeep Hub 卡片只給數字；資料不在程式資料夾；關掉瀏覽器的翻譯（翻譯會把畫面上的字送出去）；通行碼不留在網址上。
+- **Yeep Hub**：`yeep.json`、即時數據（`daybook/hub.py`）、打開時 `announce`、收 `open` 訊息（`date`／`sample`／`tag`／`view`）、跟著 Yeep Hub 的深淺色、
+  收更新兩種收法（`tools/receive.py` 照 Yeep Hub 那份改的，用 `receivemark`）、`tools/prepush.py`。
+- **工作列**：照 Tallomi `app/taskbar.py` 的做法（AppUserModelID `Yeep112.Daybook`）：捷徑和視窗蓋同一個身分，釘選後是同一格。
+  已經開著時再點圖示：把開著的視窗叫到前面（`taskbar.focus_window`），不開第二個程式。開了兩個視窗時，每個視窗有自己的代號，關掉一個程式不會結束。
+
+### 做的過程中發現、修掉的
+
+- 新增待辦按 Enter 以後輸入框沒清空（存的時候畫面馬上重畫，草稿還沒清）→ 先清草稿再存。`tests/e2e.js`「新增完輸入框清空」。
+- 匯出的檔名有中文時，有的瀏覽器會變成 `download` → 檔名改成 `daybook-backup-日期.json`。
+- 伺服器擋掉的請求（沒通行碼的 POST）沒把內容讀完，同一條連線下一個請求會壞掉 → 擋掉時關連線。
+- 網址裡有 `%00` 會讓伺服器出錯 → 直接 404。
+- 手機的日誌頁，日期「12/23」在左邊那一欄放不下 → 手機字小一級。
+
+### 檔案
+
+- 畫面：`docs/index.html`、`style.css`、`core.js`（邏輯）、`store.js`（存哪）、`app.js`（畫面）、`sw.js`、`version.js`、`manifest.webmanifest`、`icons/`
+- 電腦版：`daybook/__init__.py`、`paths.py`、`store.py`、`server.py`、`window.py`、`taskbar.py`、`shortcut.py`、`hub.py`、`app.py`、`__main__.py`；
+  `daybook/yeep_core/`（從 yeep-core 1.14.0 複製：hubstatus、yeepmsg、receivemark、prepush、testguard、vendor、ghauth）
+- 啟動：`Daybook.pyw`、`開啟 Daybook.bat`、`Daybook.command`、`安裝捷徑.bat`、`收更新.bat`、`收更新.command`
+- 工具：`tools/receive.py`、`prepush.py`、`window_check.py`（真的開一次視窗）、`make_icons.py`（重做圖示才用）
+- 測試：`tests/core.test.js`（15）、`tests/test_*.py`（139）、`tests/e2e.js`（瀏覽器走一遍，185 項）、`tests/fixtures/parity.json`
+- 其他：`yeep.json`、`release.json`、`README.md`、`CLAUDE.md`、`AGENTS.md`、`發佈與更新.md`、`LICENSE`（MIT）、`.github/`（測試、清 claim 分支）
+
+### 測試
+
+- 本機（Linux、Python 3.13）：電腦版 139 項（其中 5 項只在 Windows／雲端跑）、畫面邏輯 15 項、自我檢查 12 項、瀏覽器（Chromium）走一遍 185 項、真的開一次視窗（虛擬螢幕）全過。
+- 雲端：見 commit 的 check。WebKit（≈ iPhone 的 Safari）和真的 Windows 視窗只有雲端測得到。
+
+### 還沒做完的
+
+- **Yeep Hub 那邊**（另一個 repo，等這版發佈到 main 再做）：`Yeep112/YeepHub` 的 `docs/apps.json` 加 Daybook（group `life`、color `#d8455f`、
+  `published: main_release_json`、`install.preserve`、`owner.clone: D:\Daybook`、`owner.receive: 收更新.bat`）、圖示、假資料截圖、`tools/capture_shots.py` 加一步、
+  `docs/交接.md` 加一列、Yeep Hub 的 worklog。在那之前：`D:\Daybook` 放在其他軟體旁邊，Yeep Hub 會把它當「自己加的」軟體找到（能開、看版本、看數字；還不能從卡片收更新）。
+- **GitHub Pages 要使用者開一次**（Settings → Pages → main `/docs`）：`發佈與更新.md` 有步驟。沒開之前手機版的網址打不開。
+- 手機和電腦自動同步（上面「之後要做的」）。
+- 沒在真的 iPhone 上點過（雲端只有 WebKit）；使用者第一次用的時候請他看：加到主畫面、飛航模式打開、鍵盤跳出來時下方選單有沒有擋到輸入框。

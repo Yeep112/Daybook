@@ -1,0 +1,264 @@
+// 核心邏輯（docs/core.js）：node --test tests/core.test.js。全部是假資料，不碰檔案、不連網。
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const C = require("../docs/core.js");
+
+const T0 = Date.UTC(2026, 11, 23, 3, 0, 0);          // 固定的時間（遠離「現在」也沒關係：日期都用字串）
+const ctx = (over) => Object.assign({ now: T0, dev: "pc-a", today: "2026-12-23" }, over || {});
+const put = (map, items) => { C.merge(map, items, T0 + 10 * 86400000); return map; };
+
+test("日期：加減天、跨月跨年、月底", () => {
+  assert.equal(C.addDays("2026-12-31", 1), "2027-01-01");
+  assert.equal(C.addDays("2026-03-01", -1), "2026-02-28");
+  assert.equal(C.diffDays("2026-12-23", "2026-12-25"), 2);
+  assert.equal(C.diffDays("2026-12-25", "2026-12-23"), -2);
+  assert.equal(C.addMonths("2026-01-31", 1), "2026-02-28");
+  assert.equal(C.addMonths("2026-01-31", 2), "2026-03-31");
+  assert.equal(C.weekday("2026-12-23"), "三");
+  assert.equal(C.isYmd("2026-02-30"), false);
+  assert.equal(C.isYmd("2026-2-3"), false);
+  assert.equal(C.fmtRel("2026-12-23", "2026-12-23"), "今天");
+  assert.equal(C.fmtRel("2026-12-24", "2026-12-23"), "明天");
+  assert.equal(C.fmtRel("2026-12-22", "2026-12-23"), "昨天");
+  assert.equal(C.fmtRel("2026-12-30", "2026-12-23"), "12/30（三）");
+  assert.equal(C.fmtRel("2027-01-05", "2026-12-23"), "2027/1/5（二）");
+});
+
+test("標籤：#A012、中文、重複的只留一個、標點不算", () => {
+  assert.deepEqual(C.tagsOf("量 #A012 的 #降溫，再量一次 #a012。"), ["A012", "降溫"]);
+  assert.deepEqual(C.tagsOf("沒有標籤 # 空的"), []);
+  assert.deepEqual(C.tagsOf("#a(1) #b「x」"), ["a", "b"]);
+  assert.deepEqual(C.tagSplit("量 #A012 的降溫"), [{ text: "量 " }, { text: "#A012", tag: "A012" }, { text: " 的降溫" }]);
+  assert.deepEqual(C.tagSplit("沒有標籤"), [{ text: "沒有標籤" }]);
+});
+
+test("整理項目：看不懂的丟掉、欄位補好", () => {
+  assert.equal(C.clean(null), null);
+  assert.equal(C.clean({ id: "short", t: "todo", u: 1, text: "x" }), null);
+  assert.equal(C.clean({ id: "abcdefgh12", t: "todo", u: 5, text: "   " }), null);
+  assert.equal(C.clean({ id: "abcdefgh12", t: "other", u: 5, text: "x" }), null);
+  const t = C.clean({ id: "abcdefgh12", t: "todo", u: 5.9, text: " 換液氮 #實驗室 ", date: "2026-13-40", rep: "day", done: 1, extra: "不要" });
+  assert.deepEqual(t, { id: "abcdefgh12", t: "todo", u: 5, by: "", c: 5, text: "換液氮 #實驗室", date: "", done: true,
+                        doneOn: C.ymd(new Date(5)), rep: "", tags: ["實驗室"] });
+  const n = C.clean({ id: "abcdefgh13", t: "note", u: T0, c: T0, text: "RIE 18 s", kind: "不存在", date: "2026-12-23", time: "25:00" });
+  assert.equal(n.kind, "log");
+  assert.equal(n.time, C.hm(new Date(T0)));
+  assert.equal(C.clean({ id: "abcdefgh14", t: "note", u: T0, text: "x", kind: "exp", date: "2026-12-23", time: "09:05" }).kind, "exp");
+  const gone = C.clean({ id: "abcdefgh15", t: "page", u: 9, x: 1, title: "留著也沒用", text: "內容" });
+  assert.deepEqual(gone, { id: "abcdefgh15", t: "page", u: 9, by: "", c: 9, x: 1 });
+  assert.equal(C.clean({ id: "abcdefgh16", t: "page", u: 9, title: "", text: "  " }), null);
+  assert.equal(C.clean({ id: "abcdefgh17", t: "todo", u: 9, text: "x".repeat(900) }).text.length, C.MAX.todo);
+});
+
+test("合併：新的贏、時間一樣比裝置、刪除不會被舊資料救回來", () => {
+  const map = {};
+  const a = C.makeTodo({ text: "訂 Cr 靶", date: "2026-12-23" }, ctx());
+  assert.equal(C.merge(map, [a], T0).length, 1);
+  assert.equal(C.merge(map, [a], T0).length, 0);                         // 同一版再來一次：沒有變
+  const older = Object.assign({}, a, { text: "舊的", u: a.u - 1 });
+  assert.equal(C.merge(map, [older], T0).length, 0);
+  assert.equal(map[a.id].text, "訂 Cr 靶");
+  const tieLose = Object.assign({}, a, { text: "同時改（輸）", by: "pc-0" });
+  const tieWin = Object.assign({}, a, { text: "同時改（贏）", by: "pc-z" });
+  C.merge(map, [tieLose], T0);
+  assert.equal(map[a.id].text, "訂 Cr 靶");
+  C.merge(map, [tieWin], T0);
+  assert.equal(map[a.id].text, "同時改（贏）");
+  const del = C.remove(map[a.id], ctx({ now: T0 + 5 }));
+  C.merge(map, [del], T0 + 5);
+  assert.equal(map[a.id].x, 1);
+  assert.equal(map[a.id].text, undefined);                               // 刪掉的不留內容
+  C.merge(map, [a, tieWin], T0 + 6);
+  assert.equal(map[a.id].x, 1);
+  assert.deepEqual(C.live(map), []);
+});
+
+test("合併：時鐘快太多的拉回現在，不會永遠蓋不掉", () => {
+  const map = {};
+  const a = C.makeTodo({ text: "x" }, ctx({ now: T0 + 400 * 86400000 }));
+  C.merge(map, [a], T0);
+  assert.equal(map[a.id].u, T0);
+  const fix = C.edit(map[a.id], { text: "改得掉" }, ctx({ now: T0 + 1000 }));
+  C.merge(map, [fix], T0 + 1000);
+  assert.equal(map[a.id].text, "改得掉");
+});
+
+test("修改：時鐘被調回去也比上一版新", () => {
+  const a = C.makeTodo({ text: "x" }, ctx());
+  const b = C.edit(a, { text: "y" }, ctx({ now: T0 - 99999 }));
+  assert.equal(b.u, a.u + 1);
+  assert.equal(C.newer(b, a), true);
+  assert.equal(C.edit(a, { text: "  " }, ctx()), null);
+});
+
+test("那一天的待辦：沒做完的帶到今天、做完的算在做完那天", () => {
+  const map = {};
+  const old = C.makeTodo({ text: "量 A012 降溫", date: "2026-12-21" }, ctx({ now: T0 - 3 }));
+  const today = C.makeTodo({ text: "換液氮", date: "2026-12-23" }, ctx({ now: T0 - 2 }));
+  const tomorrow = C.makeTodo({ text: "組會報告", date: "2026-12-24" }, ctx({ now: T0 - 1 }));
+  const someday = C.makeTodo({ text: "整理 AFM 資料" }, ctx());
+  put(map, [old, today, tomorrow, someday]);
+  let d = C.dayTodos(C.live(map), "2026-12-23", "2026-12-23");
+  assert.deepEqual(d.late.map((x) => x.text), ["量 A012 降溫"]);
+  assert.deepEqual(d.open.map((x) => x.text), ["換液氮"]);
+  d = C.dayTodos(C.live(map), "2026-12-24", "2026-12-23");               // 看明天那一頁：沒有「之前沒做完」
+  assert.deepEqual([d.late.length, d.open.length], [0, 1]);
+  d = C.dayTodos(C.live(map), "2026-12-21", "2026-12-23");               // 回頭看 12/21：那項還開著
+  assert.deepEqual(d.open.map((x) => x.text), ["量 A012 降溫"]);
+  put(map, C.toggleTodo(map, old.id, ctx({ now: T0 + 10 })));            // 今天才做完
+  d = C.dayTodos(C.live(map), "2026-12-23", "2026-12-23");
+  assert.deepEqual(d.done.map((x) => x.text), ["量 A012 降溫"]);
+  assert.equal(C.dayTodos(C.live(map), "2026-12-21", "2026-12-23").open.length, 0);
+  const s = C.stats(C.live(map), "2026-12-23");
+  assert.deepEqual(s, { today: 1, late: 0, done: 1, someday: 1 });
+  const b = C.todoBuckets(C.live(map), "2026-12-23");
+  assert.deepEqual([b.late.length, b.today.length, b.tomorrow.length, b.later.length, b.someday.length, b.done.length], [0, 1, 1, 0, 1, 1]);
+});
+
+test("重複的待辦：打勾產生下一次、逾期才打勾不會冒出好幾項、取消打勾一起拿掉", () => {
+  assert.equal(C.nextDate("2026-12-23", "day", "2026-12-23"), "2026-12-24");
+  assert.equal(C.nextDate("2026-12-20", "day", "2026-12-23"), "2026-12-24");
+  assert.equal(C.nextDate("2026-12-16", "week", "2026-12-23"), "2026-12-30");
+  assert.equal(C.nextDate("2026-12-23", "week", "2026-12-23"), "2026-12-30");
+  assert.equal(C.nextDate("2026-10-31", "month", "2026-12-23"), "2026-12-31");
+  assert.equal(C.nextDate("2026-11-30", "month", "2026-12-23"), "2026-12-30");
+  const map = {};
+  const a = C.makeTodo({ text: "記 fridge 溫度", date: "2026-12-22", rep: "day" }, ctx({ now: T0 - 5 }));
+  put(map, [a]);
+  put(map, C.toggleTodo(map, a.id, ctx()));
+  let open = C.live(map).filter((x) => !x.done);
+  assert.equal(open.length, 1);
+  assert.deepEqual([open[0].date, open[0].rep, open[0].src, open[0].text], ["2026-12-24", "day", a.id, "記 fridge 溫度"]);
+  // 另一台裝置也打了同一個勾：算出同一個 id，合併後還是只有一項
+  const other = {};
+  put(other, [a]);
+  const theirs = C.toggleTodo(other, a.id, ctx({ dev: "phone-b", now: T0 + 1 }));
+  put(map, theirs);
+  assert.equal(C.live(map).filter((x) => !x.done).length, 1);
+  // 取消打勾：自動產生、還沒動過的下一次一起拿掉；再打一次勾會放回來
+  put(map, C.toggleTodo(map, a.id, ctx({ now: T0 + 50 })));
+  assert.deepEqual(C.live(map).map((x) => [x.text, x.done]), [["記 fridge 溫度", false]]);
+  put(map, C.toggleTodo(map, a.id, ctx({ now: T0 + 60 })));
+  open = C.live(map).filter((x) => !x.done);
+  assert.equal(open.length, 1);
+  assert.equal(open[0].date, "2026-12-24");
+  // 下一次被改過（例如改了字）→ 取消打勾時留著
+  put(map, [C.edit(open[0], { text: "記 fridge 溫度（下午）" }, ctx({ now: T0 + 70 }))]);
+  put(map, C.toggleTodo(map, a.id, ctx({ now: T0 + 80 })));
+  assert.equal(C.live(map).length, 2);
+  // 沒有日期的不能重複
+  assert.equal(C.makeTodo({ text: "x", rep: "day" }, ctx()).rep, "");
+});
+
+test("日誌：依日期分組（新的在上）、同一天照時間、篩種類和標籤、找字", () => {
+  const map = {};
+  put(map, [
+    C.makeNote({ text: "A012 降到 4 K #A012", kind: "exp", date: "2026-12-22", time: "21:40" }, ctx({ now: T0 - 9 })),
+    C.makeNote({ text: "RIE 18 s，蝕刻 45 nm #A012", kind: "exp", date: "2026-12-23", time: "14:32" }, ctx({ now: T0 - 8 })),
+    C.makeNote({ text: "試試看把 top gate 改薄", kind: "idea", date: "2026-12-23", time: "09:10" }, ctx({ now: T0 - 7 })),
+    C.makeTodo({ text: "訂 Cr 靶", date: "2026-12-20" }, ctx({ now: T0 - 6 }))
+  ]);
+  const todo = C.live(map).find((x) => x.t === "todo");
+  put(map, C.toggleTodo(map, todo.id, ctx({ today: "2026-12-21" })));
+  const items = C.live(map);
+  let days = C.journalDays(items);
+  assert.deepEqual(days.map((d) => [d.date, d.notes.length, d.done]), [["2026-12-23", 2, 0], ["2026-12-22", 1, 0], ["2026-12-21", 0, 1]]);
+  assert.deepEqual(days[0].notes.map((n) => n.time), ["09:10", "14:32"]);
+  days = C.journalDays(items, { kind: "exp" });
+  assert.deepEqual(days.map((d) => d.notes.length), [1, 1]);
+  days = C.journalDays(items, { tag: "a012" });
+  assert.equal(days.length, 2);
+  days = C.journalDays(items, { q: "top GATE" });
+  assert.deepEqual(days.map((d) => d.notes[0].kind), ["idea"]);
+  assert.deepEqual(C.dayNotes(items, "2026-12-23").map((n) => n.time), ["09:10", "14:32"]);
+  assert.deepEqual(C.allTags(items)[0], { tag: "A012", n: 2 });
+  assert.equal(C.search(items, "cr").length, 1);
+  assert.equal(C.search(items, "  ").length, 0);
+});
+
+test("記事本：釘選的在前、最近改的在前、找標題和內容", () => {
+  const map = {};
+  const a = C.makePage({ title: "PPMS 注意事項", text: "換樣品前先升到 300 K" }, ctx({ now: T0 - 30 }));
+  const b = C.makePage({ title: "購物清單", text: "酒精、無塵紙" }, ctx({ now: T0 - 20 }));
+  const c = C.makePage({ title: "", text: "只有內容的一頁" }, ctx({ now: T0 - 10 }));
+  put(map, [a, b, c]);
+  assert.deepEqual(C.pages(C.live(map)).map((p) => p.title), ["", "購物清單", "PPMS 注意事項"]);
+  put(map, [C.edit(a, { pin: true }, ctx())]);
+  assert.equal(C.pages(C.live(map))[0].title, "PPMS 注意事項");
+  assert.deepEqual(C.pages(C.live(map), "無塵紙").map((p) => p.title), ["購物清單"]);
+  assert.equal(C.makePage({ title: " ", text: "" }, ctx()), null);
+});
+
+test("月曆：格子和記號", () => {
+  const cells = C.monthGrid(2026, 12);
+  assert.equal(cells.length % 7, 0);
+  assert.equal(cells.indexOf("2026-12-01"), 2);                           // 2026/12/1 是星期二
+  assert.equal(cells.filter(Boolean).length, 31);
+  const map = {};
+  put(map, [C.makeNote({ text: "a", date: "2026-12-23" }, ctx()), C.makeTodo({ text: "b", date: "2026-12-25" }, ctx()),
+            C.makeNote({ text: "c", date: "2027-01-02" }, ctx())]);
+  assert.deepEqual(C.monthMarks(C.live(map), 2026, 12), { "2026-12-23": { open: 0, done: 0, notes: 1 }, "2026-12-25": { open: 1, done: 0, notes: 0 } });
+});
+
+test("匯出再匯入：內容一樣、已刪除的也帶著；不是 Daybook 的檔說得清楚", () => {
+  const map = {};
+  const a = C.makeTodo({ text: "換液氮", date: "2026-12-23" }, ctx());
+  const b = C.makeNote({ text: "第一行\n第二行", kind: "meet" }, ctx());
+  const p = C.makePage({ title: "頁", text: "內容" }, ctx());
+  put(map, [a, b, p]);
+  put(map, [C.remove(p, ctx({ now: T0 + 3 }))]);
+  const file = JSON.stringify(C.exportData(map, { when: "2026-12-23T11:00:00", device: "pc-a" }));
+  const got = C.parseImport(file);
+  assert.equal(got.items.length, 3);
+  assert.equal(got.skipped, 0);
+  assert.equal(got.device, "pc-a");
+  const other = {};
+  put(other, got.items);
+  assert.deepEqual(other, map);
+  assert.throws(() => C.parseImport("不是 json"), /不是 Daybook 的備份檔/);
+  assert.throws(() => C.parseImport('{"app":"tallomi","items":[]}'), /不是 Daybook 的備份檔/);
+  assert.throws(() => C.parseImport(JSON.stringify({ app: "daybook", format: 99, items: [] })), /比較新的 Daybook/);
+  const partly = C.parseImport(JSON.stringify({ app: "daybook", format: 1, items: [a, { id: "bad" }, 7] }));
+  assert.deepEqual([partly.items.length, partly.skipped], [1, 2]);
+});
+
+test("匯出 Markdown：一天一段、待辦打勾、日誌多行縮排、記事本在最後", () => {
+  const map = {};
+  put(map, [
+    C.makeTodo({ text: "換液氮", date: "2026-12-23" }, ctx({ now: T0 - 5 })),
+    C.makeNote({ text: "RIE 18 s\n蝕刻 45 nm", kind: "exp", date: "2026-12-23", time: "14:32" }, ctx({ now: T0 - 4 })),
+    C.makeTodo({ text: "整理 AFM 資料" }, ctx({ now: T0 - 3 })),
+    C.makePage({ title: "購物清單", text: "酒精" }, ctx({ now: T0 - 2 }))
+  ]);
+  const md = C.toMarkdown(C.live(map));
+  assert.match(md, /## 2026-12-23　星期三\n\n- \[ \] 換液氮\n\n- 14:32　〔實驗〕RIE 18 s\n {2}蝕刻 45 nm\n/);
+  assert.match(md, /## 沒排日期的待辦\n\n- \[ \] 整理 AFM 資料/);
+  assert.match(md, /# 記事本\n\n## 購物清單\n\n酒精/);
+  assert.equal(/2026-12-23/.test(C.toMarkdown(C.live(map), { from: "2026-12-24" })), false);
+});
+
+test("固定的 id：同樣的字算出同樣的、格式合法", () => {
+  const id = C.derivedId("abcdefgh12:2026-12-24");
+  assert.equal(id, C.derivedId("abcdefgh12:2026-12-24"));
+  assert.notEqual(id, C.derivedId("abcdefgh12:2026-12-25"));
+  assert.match(id, /^[a-z0-9]{16}$/);
+  assert.match(C.newId(), /^[a-z0-9]{16}$/);
+});
+
+test("和電腦版對同一組資料有一樣的結果（tests/fixtures/parity.json，tests/test_store.py 也讀）", () => {
+  const data = JSON.parse(require("node:fs").readFileSync(require("node:path").join(__dirname, "fixtures", "parity.json"), "utf8"));
+  for (const c of data.clean) {
+    assert.deepStrictEqual(C.clean(c.raw), c.expect, c.name);
+    if (c.expect) assert.deepStrictEqual(C.clean(c.expect), c.expect, c.name + "（整理過的再整理一次不會變）");
+  }
+  for (const m of data.merges) {
+    const map = {}, pulled = [];
+    let last = [];
+    for (const step of m.steps) last = C.merge(map, step, m.now, pulled);
+    const got = map["bbbbbbbb0001"];
+    for (const k of Object.keys(m.win)) assert.strictEqual(got[k], m.win[k], m.name + "：" + k);
+    if ("lastApplied" in m) assert.strictEqual(last.length, m.lastApplied, m.name);
+    if ("pulled" in m) assert.strictEqual(pulled.length, m.pulled, m.name);
+  }
+});

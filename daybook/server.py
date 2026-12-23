@@ -1,0 +1,345 @@
+"""電腦版的小伺服器：把 docs/ 的畫面和資料交給「這台電腦上 Daybook 自己的視窗」，別人連不到。
+
+安全：
+  ‧ 只聽 127.0.0.1（別台電腦、手機都連不進來）。
+  ‧ 每次打開產生一組通行碼：開頁面要帶（網址的 k，之後存成 cookie），/api 每個請求都要帶（X-Daybook-Key 標頭）。
+    別的網頁沒辦法加這個標頭（瀏覽器會擋跨站的自訂標頭），所以就算知道埠號也讀不到、改不了資料。
+  ‧ 檢查 Host 一定是 127.0.0.1／localhost（擋 DNS rebinding）。
+  ‧ 只給 docs/ 裡畫面用的幾種檔（html、js、css、png、manifest），不能用 ../ 讀別的檔；sw.js 不給（電腦版不留離線快取）。
+  ‧ 這個程式自己不連任何網站。
+
+API（都回 JSON）：
+  GET  /api/items              全部項目、第幾版（rev）、這台的代號、info
+  GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
+  POST /api/put {items}        存（合併後寫進自己的檔）
+  POST /api/alive、/api/bye    視窗還在、視窗要關了（帶視窗的代號 w；主程式據此決定什麼時候結束）
+  POST /api/open-folder、/api/pick-folder、/api/reset-folder   資料夾：打開、換、放回預設
+  POST /api/raise              第二次點圖示：請已經開著的那一個把視窗叫出來
+
+只用標準函式庫；Python 3.9 可以跑。
+"""
+from __future__ import annotations
+
+import hmac
+import json
+import os
+import secrets
+import subprocess
+import sys
+import threading
+import time
+from http.cookies import SimpleCookie
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from . import ROOT, __version__, hub, paths
+from .store import Store
+
+DOCS = os.path.join(ROOT, "docs")
+PLACEHOLDER = "__DAYBOOK_PC__"
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+         ".png": "image/png", ".webmanifest": "application/manifest+json; charset=utf-8"}
+BLOCKED = ("sw.js",)
+MAX_BODY = 8 * 1024 * 1024
+MAX_ITEMS = 20000
+PICK_CODE = (
+    "import sys, tkinter, tkinter.filedialog\n"
+    "r = tkinter.Tk(); r.withdraw()\n"
+    "try:\n    r.attributes('-topmost', True)\nexcept Exception:\n    pass\n"
+    "p = tkinter.filedialog.askdirectory(title='選 Daybook 放資料的資料夾', mustexist=False, parent=r)\n"
+    "open(sys.argv[1], 'w', encoding='utf-8').write(p or '')\n")
+
+
+class State:
+    """伺服器和主程式共用的狀態。"""
+
+    def __init__(self, store: Store, settings: dict, key=None, pick=None, open_folder=None):
+        self.store = store
+        self.settings = settings
+        self.key = key or secrets.token_urlsafe(24)
+        self.started = time.time()
+        self.last_alive = 0.0
+        self.bye = 0.0
+        self.windows = {}                    # 開著的視窗：代號 → 最後一次回報的時間（兩個視窗時關掉一個不算全部關了）
+        self.raise_window = False
+        self.go = {}
+        self.lock = threading.RLock()
+        self.on_change = None                # 資料變了以後叫（寫 Yeep Hub 卡片的數字）
+        self.on_focus = None                 # 視窗回到前面時叫，回傳 Yeep Hub 要它去哪（dict）
+        self.pick = pick or pick_folder
+        self.open_folder = open_folder or open_folder_window
+
+    def info(self) -> dict:
+        folder = self.store.folder
+        return {"version": __version__, "device": self.store.device, "dataDir": folder, "hubTheme": hub.theme(),
+                "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
+
+    def changed(self):
+        if self.on_change:
+            try:
+                self.on_change()
+            except Exception:  # noqa: BLE001
+                pass
+
+    def move_data(self, folder) -> dict:
+        """換資料夾。回傳 {"changed": True, "info"} 或 {"error": 白話原因}。"""
+        folder = os.path.abspath(os.path.expanduser(str(folder)))
+        root = os.path.normcase(os.path.abspath(ROOT))
+        if os.path.normcase(folder) == root or os.path.normcase(folder).startswith(root + os.sep):
+            return {"error": "不能放在 Daybook 程式的資料夾裡：更新程式時那裡面的東西會被換掉。請選別的資料夾。"}
+        with self.lock:
+            if os.path.normcase(folder) == os.path.normcase(os.path.abspath(self.store.folder)):
+                return {"changed": False, "info": self.info()}
+            try:
+                os.makedirs(folder, exist_ok=True)
+                probe = os.path.join(folder, ".daybook-write-test")
+                with open(probe, "w", encoding="utf-8") as f:
+                    f.write("ok")
+                os.remove(probe)
+                self.store = self.store.relocate(folder)
+            except OSError as e:
+                return {"error": f"這個資料夾不能寫入（{e.strerror or e}）。請選別的資料夾。"}
+            if os.path.normcase(folder) == os.path.normcase(os.path.abspath(paths.default_data_dir())):
+                self.settings.pop("data_dir", None)
+            else:
+                self.settings["data_dir"] = folder
+            paths.save_settings(self.settings)
+        self.changed()
+        return {"changed": True, "info": self.info()}
+
+
+def pick_folder(timeout=900):
+    """跳出選資料夾的視窗（另一個小程序跑 tkinter，才不會卡住伺服器）。回傳路徑；取消 → ""；沒有 tkinter → None。
+    結果寫在一個小檔裡再讀回來（用 pythonw 開的時候子程序沒有標準輸出可以用）。"""
+    answer = os.path.join(paths.home(), "pick.tmp")
+    try:
+        os.makedirs(paths.home(), exist_ok=True)
+        r = subprocess.run([sys.executable, "-c", PICK_CODE, answer], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           stdin=subprocess.DEVNULL, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if r.returncode != 0:
+            return None
+        with open(answer, encoding="utf-8") as f:
+            return f.read().strip()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        try:
+            os.remove(answer)
+        except OSError:
+            pass
+
+
+def open_folder_window(path) -> bool:
+    try:
+        os.makedirs(path, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(path)  # noqa: S606 — 打開使用者自己的資料夾
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = "Daybook"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):                       # 不印、不記：網址裡有通行碼
+        pass
+
+    @property
+    def st(self) -> State:
+        return self.server.state
+
+    # -------------------------------------------------------- 回應
+    def _send(self, code, body, ctype="text/plain; charset=utf-8", extra=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        if code >= 400:
+            self.close_connection = True                 # 被擋下來的請求可能還有沒讀的內容：這條連線不要再用
+        self.send_response(code)
+        if code >= 400:
+            self.send_header("Connection", "close")
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "DENY")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def _json(self, data, code=200):
+        self._send(code, json.dumps(data, ensure_ascii=False, separators=(",", ":")), "application/json; charset=utf-8")
+
+    # -------------------------------------------------------- 檢查
+    def _host_ok(self) -> bool:
+        port = self.server.server_address[1]
+        return self.headers.get("Host", "") in (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def _same(self, given) -> bool:
+        return isinstance(given, str) and hmac.compare_digest(given.encode("utf-8"), self.st.key.encode("utf-8"))
+
+    def _key_ok(self) -> bool:
+        return self._same(self.headers.get("X-Daybook-Key", ""))
+
+    def _cookie_key(self) -> str:
+        try:
+            c = SimpleCookie(self.headers.get("Cookie", ""))
+            return c["dk"].value if "dk" in c else ""
+        except Exception:  # noqa: BLE001
+            return ""
+
+    # -------------------------------------------------------- GET
+    def do_GET(self):  # noqa: N802
+        if not self._host_ok():
+            return self._send(403, "forbidden")
+        url = urlsplit(self.path)
+        path = unquote(url.path)
+        if path.startswith("/api/"):
+            return self._api_get(path, parse_qs(url.query))
+        if path in ("/", "/index.html"):
+            return self._index(parse_qs(url.query))
+        return self._static(path)
+
+    do_HEAD = do_GET  # noqa: N815
+
+    def _index(self, query):
+        given = (query.get("k") or [""])[0] or self._cookie_key()
+        if not self._same(given):
+            return self._send(403, "<!doctype html><meta charset=utf-8><title>Daybook</title>"
+                                   "<p>請從 Daybook 的圖示打開。這一頁不能直接用網址開。</p>", "text/html; charset=utf-8")
+        try:
+            with open(os.path.join(DOCS, "index.html"), encoding="utf-8") as f:
+                html = f.read()
+        except OSError:
+            return self._send(500, "找不到 docs/index.html：Daybook 的資料夾不完整，請重新下載或更新。")
+        self._send(200, html.replace(PLACEHOLDER, self.st.key), TYPES[".html"],
+                   {"Set-Cookie": f"dk={self.st.key}; Path=/; HttpOnly; SameSite=Strict"})
+
+    def _static(self, path):
+        rel = path.lstrip("/")
+        if "\x00" in rel or "\\" in rel or ":" in rel:
+            return self._send(404, "not found")
+        ext = os.path.splitext(rel)[1].lower()
+        base = os.path.realpath(DOCS)
+        full = os.path.realpath(os.path.join(base, rel))
+        if ext not in TYPES or rel in BLOCKED or not full.startswith(base + os.sep) or not os.path.isfile(full):
+            return self._send(404, "not found")
+        with open(full, "rb") as f:
+            self._send(200, f.read(), TYPES[ext])
+
+    def _api_get(self, path, query):
+        if not self._key_ok():
+            return self._json({"error": "key"}, 403)
+        st = self.st
+        if path == "/api/items":
+            st.last_alive = time.time()
+            with st.lock:
+                return self._json({"items": st.store.all(), "rev": st.store.rev, "device": st.store.device, "info": st.info()})
+        if path == "/api/changes":
+            try:
+                rev = int((query.get("rev") or ["0"])[0])
+            except ValueError:
+                rev = 0
+            st.last_alive = time.time()
+            with st.lock:
+                if st.store.refresh():
+                    st.changed()
+                go = st.go
+                st.go = {}
+                if st.on_focus:
+                    try:
+                        go = st.on_focus() or go
+                    except Exception:  # noqa: BLE001
+                        pass
+                return self._json({"items": st.store.since(rev), "rev": st.store.rev, "info": st.info(), "go": go or None})
+        if path == "/api/ping":
+            return self._json({"app": "daybook", "version": __version__})
+        return self._json({"error": "not found"}, 404)
+
+    # -------------------------------------------------------- POST
+    def do_POST(self):  # noqa: N802
+        if not self._host_ok():
+            return self._send(403, "forbidden")
+        if not self._key_ok():
+            return self._json({"error": "key"}, 403)
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = -1
+        if n < 0 or n > MAX_BODY:
+            return self._json({"error": "too large"}, 413)
+        raw = self.rfile.read(n) if n else b""
+        try:
+            body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
+        except (ValueError, UnicodeDecodeError):
+            return self._json({"error": "bad json"}, 400)
+        if not isinstance(body, dict):
+            return self._json({"error": "bad json"}, 400)
+        path = urlsplit(self.path).path
+        st = self.st
+        if path == "/api/put":
+            items = body.get("items")
+            if not isinstance(items, list) or len(items) > MAX_ITEMS:
+                return self._json({"error": "items"}, 400)
+            try:
+                with st.lock:
+                    applied = st.store.put(items)
+                    rev = st.store.rev
+            except OSError as e:
+                return self._json({"error": f"寫不進資料夾：{e.strerror or e}"}, 500)
+            if applied:
+                st.changed()
+            return self._json({"rev": rev, "applied": len(applied)})
+        win = body.get("w")
+        win = win[:24] if isinstance(win, str) and win else "w"
+        if path == "/api/alive":
+            st.last_alive = time.time()
+            with st.lock:
+                if len(st.windows) < 50 or win in st.windows:
+                    st.windows[win] = st.last_alive
+            return self._json({})
+        if path == "/api/bye":
+            with st.lock:
+                st.windows.pop(win, None)
+            st.bye = time.time()
+            return self._json({})
+        if path == "/api/raise":
+            st.raise_window = True
+            return self._json({})
+        if path == "/api/open-folder":
+            return self._json({"ok": bool(st.open_folder(st.store.folder))})
+        if path == "/api/pick-folder":
+            chosen = st.pick()
+            if chosen is None:
+                return self._json({"error": "這台電腦的 Python 沒有選資料夾的視窗（tkinter）。請改用 python.org 或 Anaconda 的 Python。"})
+            if not chosen:
+                return self._json({"changed": False, "info": st.info()})
+            return self._json(st.move_data(chosen))
+        if path == "/api/reset-folder":
+            return self._json(st.move_data(paths.default_data_dir()))
+        return self._json({"error": "not found"}, 404)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):     # 視窗關掉時連線斷掉是正常的：不印一大串
+        pass
+
+
+def serve(state: State, port=0, poll=0.5) -> ThreadingHTTPServer:
+    """開始聽 127.0.0.1（port = 0：系統挑一個空的埠）。回傳伺服器；已經在背景跑了。"""
+    srv = Server(("127.0.0.1", port), Handler)
+    srv.state = state
+    threading.Thread(target=srv.serve_forever, args=(poll,), name="daybook-server", daemon=True).start()
+    return srv

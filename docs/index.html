@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="zh-Hant" translate="no">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<!-- 這一頁只能讀自己的檔案、只能連自己：技術上連不到任何別的網站（tests/test_repo.py 會檢查這一行還在）。 -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<!-- 電腦版的程式送這一頁時會把下面的內容換成通行碼；在網站上（手機）它維持原樣，資料就存在這台裝置裡。 -->
+<meta name="daybook-pc" content="__DAYBOOK_PC__">
+<meta name="theme-color" content="#f4f7f6">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Daybook">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="format-detection" content="telephone=no">
+<meta name="referrer" content="no-referrer">
+<!-- 不要讓瀏覽器問「要不要翻譯這一頁」：翻譯會把頁面上的字送到翻譯服務。 -->
+<meta name="google" content="notranslate">
+<title>Daybook</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" href="icons/favicon.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="shell" id="shell">
+  <nav class="nav" id="nav" aria-label="主選單">
+    <div class="brand"><span class="brand-mark" aria-hidden="true"></span><span class="brand-name">Daybook</span></div>
+    <a href="#/day" data-nav="day"><span class="nav-ico" data-ico="day"></span><span class="nav-txt">今天</span></a>
+    <a href="#/todos" data-nav="todos"><span class="nav-ico" data-ico="todos"></span><span class="nav-txt">待辦</span></a>
+    <a href="#/journal" data-nav="journal"><span class="nav-ico" data-ico="journal"></span><span class="nav-txt">日誌</span></a>
+    <a href="#/book" data-nav="book"><span class="nav-ico" data-ico="book"></span><span class="nav-txt">記事本</span></a>
+    <a href="#/settings" data-nav="settings"><span class="nav-ico" data-ico="gear"></span><span class="nav-txt">設定</span></a>
+  </nav>
+  <div class="stage">
+    <div class="banner" id="banner" role="alert" hidden></div>
+    <main id="main" tabindex="-1"></main>
+  </div>
+  <aside class="side" id="side" aria-label="月曆和標籤"></aside>
+</div>
+<div id="layer"></div>
+<div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p class="noscript">Daybook 需要 JavaScript 才能用。</p></noscript>
+<script src="version.js"></script>
+<script src="core.js"></script>
+<script src="store.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

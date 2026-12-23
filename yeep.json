@@ -1,0 +1,33 @@
+{
+  "yeep": 1,
+  "id": "daybook",
+  "name": "Daybook",
+  "tagline": "每天的待辦、實驗日誌和記事本；手機也能用，資料只留在自己的裝置",
+  "icon": "assets/daybook.png",
+  "color": "#d8455f",
+  "group": "life",
+  "repo": "Yeep112/Daybook",
+  "launch": [
+    "Daybook.pyw"
+  ],
+  "accepts": [
+    "date",
+    "sample",
+    "tag",
+    "view"
+  ],
+  "version": {
+    "file": "release.json",
+    "json": "version"
+  },
+  "actions": [
+    {
+      "label": "使用說明",
+      "open": "README.md"
+    },
+    {
+      "label": "手機版",
+      "url": "https://yeep112.github.io/Daybook/"
+    }
+  ]
+}

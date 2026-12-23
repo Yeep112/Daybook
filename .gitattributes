@@ -1,0 +1,6 @@
+# 文字檔在 repo 裡和每台電腦上一律 LF（Windows 的 git 預設會把換行改成 CRLF，.command、.js 會壞）
+* text=auto eol=lf
+# Windows 的 bat 一定要 CRLF：原樣存、原樣拿（下載 ZIP 也一樣），git 不要動它
+*.bat -text
+*.png binary
+*.ico binary

@@ -1,0 +1,20 @@
+__pycache__/
+*.pyc
+.venv/
+node_modules/
+# 雲端截圖（CI 上傳成 artifact，不進 repo）
+/shots/
+# 你的資料永遠不進 repo：日誌、待辦、備份都放在程式資料夾外面；就算不小心放進來也不會被 commit
+daybook-*.jsonl
+*.daybook.json
+daybook-backup-*
+daybook-20*.md
+/data/
+/backup/
+settings.json
+run.json
+# 其他軟體的私人檔案也一樣擋
+owner_profile.json
+credentials.json
+token.json
+*.db
