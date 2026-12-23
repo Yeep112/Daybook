@@ -62,6 +62,17 @@
     });
   };
 
+  /** 從電腦同步進來的：併進來、存好；畫面用 "sync" 分得出來不是自己剛打的。 */
+  S.take = function (items) {
+    var applied = C.merge(S.map, items || [], Date.now());
+    if (!applied.length) return Promise.resolve(applied);
+    changed("sync");
+    return idbPut(applied).then(function () { return applied; });
+  };
+  S.meta = function () { return S._db ? idbMeta.apply(null, arguments) : Promise.reject(new Error("沒有儲存空間")); };
+  S.hasPic = function (id) { return getPic(id).then(function (r) { return !!r; }); };
+  S.storePic = function (pic) { return putPic(pic); };
+
   function persist(applied) { return S.mode === "pc" ? pcPut(applied) : idbPut(applied); }
 
   // ------------------------------------------------------------ 偏好（外觀…）：只存在這台裝置，不進備份檔
@@ -286,7 +297,10 @@
   };
 
   S.pc = {
-    alive: function () { return api("/api/alive", { w: S._win }).catch(function () {}); },
+    alive: function () {
+      return api("/api/alive", { w: S._win }).then(function (r) { if (r.rev > S._rev) return S.refresh(); }).catch(function () {});     // 手機剛同步進來的
+    },
+    phone: function (what, id) { return what ? api("/api/phone", { do: what, id: id || "" }) : api("/api/phone"); },
     bye: function () {
       try {
         root.fetch("/api/bye", { method: "POST", headers: { "X-Daybook-Key": S._key, "Content-Type": "application/json" }, keepalive: true,

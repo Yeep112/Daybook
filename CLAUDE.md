@@ -45,16 +45,18 @@
 2. **資料不放在程式資料夾、不進 repo。** 電腦：`%LOCALAPPDATA%\Daybook\data`（或使用者選的資料夾）；手機：那支手機的 IndexedDB。
    伺服器拒絕把資料夾設在程式資料夾裡（更新會把它換掉）。`.gitignore` 擋 `daybook-*.jsonl`、`daybook-backup-*`。測試資料、截圖一律用編的。
 3. **Yeep Hub 卡片只給數字**（今天幾項、逾期幾項），不給待辦和日誌的內容、不給 `context`（`daybook/hub.py`；卡片可能在別人看得到的螢幕上）。
-4. **電腦版的伺服器只給自己的視窗用**：只聽 127.0.0.1；每次打開換一組通行碼（頁面要帶、`/api` 每個請求要帶 `X-Daybook-Key`，cookie 不算）；
+4. **電腦版的伺服器（`server.py`）只給自己的視窗用**（手機走 `phone.py` 另外一個）：只聽 127.0.0.1；每次打開換一組通行碼（頁面要帶、`/api` 每個請求要帶 `X-Daybook-Key`，cookie 不算）；
    檢查 `Host`；只給 `docs/` 裡白名單副檔名的檔（不給 `sw.js`、`.md`）。改 `daybook/server.py` 時這些都要留著（`tests/test_server.py`）。
 5. **畫面上的字一律當純文字**：`docs/*.js` 不能用 `innerHTML`、`insertAdjacentHTML`、`eval`（匯入別人給的備份檔也不會變成程式碼）。
-6. 以後做「手機和電腦自動同步」：只能是使用者自己的裝置直接互連（像 Tallomi 走 Tailscale）或使用者自己的同步資料夾，**不能經過我們或第三方的伺服器**；要先問使用者。
+6. **手機同步**（v0.4.0，`daybook/phone.py`）：只能是使用者自己的裝置直接互連（他的 Tailscale）或自己的同步資料夾，**不能經過我們或第三方的伺服器**。預設關。
+   只用 `tailscale serve`、只碰 8444（Tallomi 是 8443 和 443，不能動到）；**絕不用 `funnel`**。沒配對過的拿不到任何資料；電腦只存鑰匙的雜湊；手機那一側不能用 `/api/…`。
+   公開網站的那一份不能有同步的連線（`daybook-sync` 維持原樣），CSP 不放寬。測試一律用 `DAYBOOK_TAILSCALE`、`DAYBOOK_RUN_VALUE` 替身，不碰真的 Tailscale 和登錄檔。
 
 ### 程式
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -72,6 +74,8 @@
 
 18. 電腦版的偏好用 `S.getPref`／`S.setPref`（存在 `settings.json`）：每次打開的埠不一樣，`localStorage` 留不住。
 19. 照片：日誌只放代號（`pics`），內容寫了就不改、先存照片再存日誌；電腦資料夾裡的照片**不自動刪**（別台的日誌可能還沒同步到）。只收 JPEG。
+
+20. 開了手機同步的電腦 Daybook 會一直在背景跑：`app.py` 的主迴圈不能吃 CPU；沒開的電腦照舊「關掉視窗就結束」。
 
 ### 測試（交付前全部要過）
 

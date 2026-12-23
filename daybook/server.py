@@ -15,6 +15,7 @@ API（都回 JSON）：
   GET  /api/items              全部項目、第幾版（rev）、這台的代號、info
   GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
   POST /api/put {items}        存（合併後寫進自己的檔）
+  GET／POST /api/phone {do}    手機同步的設定（開、關、配對碼、移除某一支；phone.py）
   POST /api/alive、/api/bye    視窗還在、視窗要關了（帶視窗的代號 w；主程式據此決定什麼時候結束）
   POST /api/open-folder、/api/pick-folder、/api/reset-folder   資料夾：打開、換、放回預設
   POST /api/raise              第二次點圖示：請已經開著的那一個把視窗叫出來
@@ -75,6 +76,7 @@ class State:
         self.lock = threading.RLock()
         self.on_change = None                # 資料變了以後叫（寫 Yeep Hub 卡片的數字）
         self.on_focus = None                 # 視窗回到前面時叫，回傳 Yeep Hub 要它去哪（dict）
+        self.phone = None                    # 手機同步（phone.Phone；app.py 接上）
         self.pick = pick or pick_folder
         self.open_folder = open_folder or open_folder_window
 
@@ -179,6 +181,7 @@ class Handler(BaseHTTPRequestHandler):
     server_version = "Daybook"
     sys_version = ""
     protocol_version = "HTTP/1.1"
+    blocked = BLOCKED
 
     def log_message(self, *args):                       # 不印、不記：網址裡有通行碼
         pass
@@ -264,7 +267,7 @@ class Handler(BaseHTTPRequestHandler):
         ext = os.path.splitext(rel)[1].lower()
         base = os.path.realpath(DOCS)
         full = os.path.realpath(os.path.join(base, rel))
-        if ext not in TYPES or rel in BLOCKED or not full.startswith(base + os.sep) or not os.path.isfile(full):
+        if ext not in TYPES or rel in self.blocked or not full.startswith(base + os.sep) or not os.path.isfile(full):
             return self._send(404, "not found")
         with open(full, "rb") as f:
             self._send(200, f.read(), TYPES[ext])
@@ -299,34 +302,49 @@ class Handler(BaseHTTPRequestHandler):
                 full = st.store.pic_path((query.get("id") or [""])[0], bool(query.get("s")))
             else:
                 full = background_path()
-            try:
-                with open(full, "rb") as f:
-                    return self._send(200, f.read(), "image/jpeg")
-            except OSError:
-                return self._json({"error": "none"}, 404)
+            return self._file(full)
+        if path == "/api/phone":
+            return self._json(st.phone.info() if st.phone else {})
         if path == "/api/ping":
             return self._json({"app": "daybook", "version": __version__})
         return self._json({"error": "not found"}, 404)
 
+    def _file(self, full):
+        try:
+            with open(full, "rb") as f:
+                return self._send(200, f.read(), "image/jpeg")
+        except OSError:
+            return self._json({"error": "none"}, 404)
+
+    def _pic(self, pid, small):
+        return self._file(self.st.store.pic_path(pid, small))
+
     # -------------------------------------------------------- POST
-    def do_POST(self):  # noqa: N802
-        if not self._host_ok():
-            return self._send(403, "forbidden")
-        if not self._key_ok():
-            return self._json({"error": "key"}, 403)
+    def _body(self, limit):
+        """請求的 JSON（一定是 dict）；太大、看不懂 → 已經回了錯誤，回傳 None。"""
         try:
             n = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             n = -1
-        if n < 0 or n > MAX_BODY:
+        if n < 0 or n > limit:
             return self._json({"error": "too large"}, 413)
         raw = self.rfile.read(n) if n else b""
         try:
             body = json.loads(raw.decode("utf-8")) if raw.strip() else {}
         except (ValueError, UnicodeDecodeError):
-            return self._json({"error": "bad json"}, 400)
+            body = None
         if not isinstance(body, dict):
             return self._json({"error": "bad json"}, 400)
+        return body
+
+    def do_POST(self):  # noqa: N802
+        if not self._host_ok():
+            return self._send(403, "forbidden")
+        if not self._key_ok():
+            return self._json({"error": "key"}, 403)
+        body = self._body(MAX_BODY)
+        if body is None:
+            return None
         path = urlsplit(self.path).path
         st = self.st
         if path == "/api/put":
@@ -369,7 +387,9 @@ class Handler(BaseHTTPRequestHandler):
             with st.lock:
                 if len(st.windows) < 50 or win in st.windows:
                     st.windows[win] = st.last_alive
-            return self._json({})
+            return self._json({"rev": st.store.rev})           # 手機剛同步進來的：畫面看到數字變大就來拿
+        if path == "/api/phone":
+            return self._json(st.phone.do(body.get("do"), body.get("id")) if st.phone else {})
         if path == "/api/bye":
             with st.lock:
                 st.windows.pop(win, None)

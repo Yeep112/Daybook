@@ -375,6 +375,14 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .find .tpl .btn { width: auto; flex: none; min-height: 36px; border: 1px solid var(--rule); padding: 0 12px; }
 .icon-btn[aria-pressed="true"] { color: var(--margin); }
 
+/* 手機同步 */
+.set p.big-code { font: 600 34px/1.2 var(--num); letter-spacing: .06em; color: var(--ink); font-variant-numeric: tabular-nums; margin: 4px 0; }
+.pick.code { width: 132px; font-size: 18px; font-family: var(--num); }
+.phone-row { display: flex; align-items: center; gap: 10px; min-height: 44px; border-bottom: 1px solid var(--rule); font-size: 14px; color: var(--ink-2); }
+.phone-row .t { flex: 1 1 auto; min-width: 0; }
+.phone-row b { color: var(--ink); }
+.acts.gap { margin-top: 14px; }
+
 /* 多選 */
 .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; align-items: center; gap: 6px; min-height: var(--nav-h); padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) var(--pad); background: var(--sheet); border-top: 1.5px solid var(--margin); }
 .selbar .n { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--ink-2); }

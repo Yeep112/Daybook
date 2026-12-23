@@ -170,7 +170,7 @@ class VersionTest(unittest.TestCase):
         self.assertEqual(release["branch"], "main")
         self.assertRegex(release["date"], r"^\d{4}-\d{2}-\d{2}$")
         self.assertTrue(release["notes"] and all(isinstance(n, str) and n.strip() for n in release["notes"]))
-        self.assertIn(f"v{release['version']}", read("docs/worklog.md"))
+        self.assertTrue(f"## v{release['version']}" in read("docs/worklog.md"), "docs/worklog.md 還沒寫這一版")
 
     def test_yeep_json_points_at_real_files(self):
         y = json.loads(read("yeep.json"))
@@ -217,7 +217,7 @@ class PageTest(unittest.TestCase):
 
     def test_page_never_builds_html_from_text(self):
         """日誌、待辦的字一律當純文字放進畫面（匯入別人給的備份檔也不會被塞進程式碼）。"""
-        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js"):
+        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js", "sync.js"):
             src = read("docs/" + name)
             for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
                 self.assertNotIn(bad, src, f"docs/{name} 用了 {bad}")
@@ -309,6 +309,9 @@ class PrivacyTest(unittest.TestCase):
             if r.startswith("daybook/yeep_core/"):
                 continue
             src = read(r)
+            if r in ("daybook/tailnet.py", "daybook/phone.py"):  # 手機同步：只有 Tailscale 自己的同意頁、和這台電腦自己的名字
+                src = src.replace("https://login\\.tailscale\\.com/", "").replace("https://{host}:{PORT}/", "")
+                self.assertNotRegex(src, r"""["']funnel["']""", r)    # 絕不對整個網路公開
             self.assertNotRegex(src, r"https?://(?!127\.0\.0\.1)", r)
             if r != "daybook/app.py":                            # app.py 只用 urllib 連 127.0.0.1（問開著的那一個）
                 self.assertNotIn("urllib.request", src, r)

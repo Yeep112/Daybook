@@ -12,15 +12,38 @@
 
 ## 之後要做的（使用者還沒說「開始」的不要直接做）
 
-- **手機和電腦自動同步。** 現在只能用備份檔互傳（已經在 README 和設定頁講明）。做法要守 `CLAUDE.md` 隱私第 6 條：
-  只能是使用者自己的裝置直接互連（手機連得到電腦時，例如 Tailscale，像 Tallomi），不經過任何伺服器。
-  資料格式已經準備好了（每項有 `u`／`by`，合併不怕順序、不怕重複）：電腦版加一個「手機可以連的位址＋配對碼」，手機把自己改過的送過去、拿回電腦有的。
-  手機版的網站是 https、電腦在區域網路是 http，瀏覽器會擋（mixed content）：要先想好（Tailscale 的 https 憑證、或電腦版自己也能送頁面給手機）。**先和使用者討論再做。**
-- **Yeep Hub 卡片上的截圖**：Yeep Hub v0.43.0（清單加了 Daybook）收完後，在雲端 Windows 重拍 `daybook,yeephub` 兩張（現在那張是在 Linux 拍的）。
+- **Yeep Hub 卡片上的截圖**：現在是 v0.1.0 的畫面（Yeep Hub v0.44.0 用雲端 Windows 拍的）；Daybook 發佈後想換新畫面就在 Yeep Hub 那邊重拍。
 - GitHub 右邊 About 的網址：Claude 改不了 repo 設定，要使用者自己點（About 旁的齒輪 → 勾 Use your GitHub Pages website）。
 - 從 Tallomi 還沒搬的：密碼鎖（原因見 v0.2.0「沒有搬的」）。
 - 提醒（到時間跳通知）：手機的網站 App 要通知得靠推播伺服器，和「不連任何地方」衝突；電腦版可以在開著的時候提醒。先問使用者要不要。
-- 和 Magic Tool 的研究日誌互通（同一個 `#樣品編號`）：現在只做到「別的軟體帶 `sample` 打開 Daybook → 篩出那個標籤」。
+- 和 Magic Tool 互通：Magic Tool v0.98.0 有「▶ 在 Daybook 看紀錄」；反過來（點 `#編號` 打開 Magic Tool 的樣品）還沒做。
+- Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
+
+## v0.4.0（2026-12-23）— 手機和電腦自動同步（自己的 Tailscale）｜狀態：已推 pending（接在還沒收的 v0.2.0、v0.3.0 後面）
+
+使用者 19:48 選的：**A（手機從自己電腦的 Tailscale 網址打開，像 Tallomi）＋開了同步的電腦在背景執行**。沒選的 B 是讓公開網站可以連 `*.ts.net`：要放寬 CSP，每個人的網站都跟著放寬。
+
+### 怎麼運作
+- 電腦：`daybook/phone.py` 另外開一個伺服器（127.0.0.1:**48788**），`tailscale serve --bg --https=8444` 把自己裝置的連線交給它（`daybook/tailnet.py`）。預設關，「設定 → 手機同步」打開才有。
+- 手機：從 `https://<電腦>.ts.net:8444/` 加到主畫面。同一份 `docs/`，頁面上 `daybook-sync` 被換成 1，`docs/sync.js` 才會動；CSP 一樣只准連自己（就是那台電腦）。
+  公開網站（GitHub Pages）和電腦視窗的版本完全沒有同步的連線。
+- **和 Tallomi 不衝突**：Tallomi 用 8443（48765）和 443。`tailnet.py` 只碰 8444；8444 被別的程式用就不動它；關掉只關 8444；絕不用 `funnel`、`reset`（測試會擋）。
+- 配對：8 位數、5 分鐘、用一次、錯 5 次作廢、一秒一次；鑰匙只在手機，電腦存雜湊（`settings.json` 的 `phone`）。手機那一側拿不到 `/api/…`，電腦視窗的通行碼在那邊也沒用。
+- 同步：手機記得電腦上每一項的版本（`pc`：id → 時間|誰改的），不一樣就送；電腦回「第 rev 次以後變的」。電腦重開或換資料夾 `epoch` 會變 → 整個重新對一次。合併規則和同步資料夾一樣。
+  照片：先問電腦缺哪幾張（`/sync/have`），一張一張送／拿，新的先。什麼時候同步：打開、切回來、改完 1.5 秒後、開著時每分鐘、網路恢復。
+- 電腦的視窗：每 15 秒回報時順便看數字有沒有變大，有就重讀（手機剛同步進來的）。
+- 背景：`Daybook.pyw --background`（`daybook/autostart.py` 寫 HKCU 的 Run；關掉同步就拿掉）。背景時換日照樣做每日備份；程式資料夾換成新版、沒有視窗開著、收更新沒在跑、過 60 秒 → 自己重開成新版（`NewVersion`、`relaunch`）。
+
+### 順便修掉的
+- 記事本的一頁開著沒動、別台改了同一頁：離開時 `flushEditor` 會把舊的字當成新的存回去 → 有打字（`editor.dirty`）才存；沒在打字就換成新的內容。
+- 中文輸入法選字中，同步進來的不重畫（字會不見），選完再畫。
+
+### 要注意、還沒做完
+- 沒有在真的 Tailscale、真的 iPhone 上試過：Tailscale 是照 Tallomi 已經在用的指令和輸出寫的，測試用假的 `tailscale`。
+- 別人的電腦（不是開發資料夾）開了手機同步，Yeep Hub 更新 Daybook 時會看到「還開著」（背景那一個）。先不改 Yeep Hub；要更新時在設定關掉手機同步，或登出再登入前更新。
+- 兩邊同一時間改同一項：留比較晚改的那一版（和同步資料夾一樣），另一版不會留副本。
+- 檔案：新的 `daybook/phone.py`、`tailnet.py`、`autostart.py`、`docs/sync.js`、`tests/test_phone.py`；改 `app.py`、`server.py`、`store.py`、`docs/app.js`、`store.js`、`index.html`、`sw.js`、`style.css`、`tests/e2e.js`（`syncFlow`；開發中只跑這段：`E2E_ONLY=sync`）。
+- 環境變數（測試用）：`DAYBOOK_TAILSCALE`（替身；空的 = 沒裝）、`DAYBOOK_PHONE_PORT`、`DAYBOOK_RUN_VALUE`（`off` = 不碰登入啟動）。`tests/__init__.py` 都設好了。
 
 ## v0.3.0（2026-12-23）— 日誌照片、日誌範本、多選待辦、自己選背景、備份提醒；修電腦版外觀記不住｜狀態：已推 pending（接在還沒收的 v0.2.0 後面）
 

@@ -931,6 +931,185 @@ async function pcFlow(browser) {
   }
 }
 
+/** 手機 ↔ 電腦同步：一個瀏覽器當電腦的視窗、一個當手機，中間是真的 python -m daybook（Tailscale 是假的）。 */
+async function syncFlow(kind, browser) {
+  const label = kind + " 手機同步";
+  console.log(label + "：真的開 python -m daybook");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-sync-"));
+  const port = await new Promise((r) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const fake = path.join(tmp, "tailscale");
+  fs.writeFileSync(fake, "#!" + (spawnSync(PYTHON, ["-c", "import sys; print(sys.executable)"], { encoding: "utf8" }).stdout.trim()) + `
+import json, os, sys
+a = sys.argv[1:]; f = __file__ + ".on"
+if a[:1] == ["status"]: print(json.dumps({"BackendState": "Running", "Self": {"DNSName": "my-pc.tail1234.ts.net."}}))
+elif a[:2] == ["serve", "status"]: print(json.dumps({"Web": {"my-pc.tail1234.ts.net:8444": {"Handlers": {"/": {"Proxy": open(f).read()}}}}} if os.path.exists(f) else {}))
+elif a[-1] == "off": os.remove(f)
+else: open(f, "w").write(a[-1])
+`, { mode: 0o755 });
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"),
+                                               PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DAYBOOK_TAILSCALE: fake, DAYBOOK_PHONE_PORT: String(port), DAYBOOK_RUN_VALUE: "off" });
+  const run = () => new Promise((resolve, reject) => {
+    const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
+    let buf = "";
+    proc.stdout.on("data", (d) => { buf += d; const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\/\?k=\S+/); if (m) resolve({ proc, url: m[0] }); });
+    proc.stderr.on("data", (d) => { buf += d; });
+    proc.on("exit", () => reject(new Error("python -m daybook 一開就結束了：" + buf)));
+  });
+  const problems = [], phoneBase = "http://127.0.0.1:" + port + "/";
+  let pc = await run(), ctx = null, mob = null;
+  const has = (page, t) => until(page, (x) => [...document.querySelectorAll(".row.todo .text, .row.note .text")].some((e) => e.textContent.includes(x)), t);
+  const focus = (page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  const sync = (page) => page.evaluate(() => DaybookSync.now());
+  try {
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const a = await ctx.newPage();
+    watch(a, label + " 電腦", pc.url.split("?")[0], problems);
+    await a.goto(pc.url);
+    await ready(a);
+    await addTodo(a, "電腦本來就有的");
+    await goto(a, "", "#/settings");
+    await a.click('button:has-text("打開手機同步")');
+    await a.waitForSelector('button:has-text("產生配對碼")');
+    ok(label + "：電腦給手機用的網址和 QR code", (await a.textContent("#pc-sync")).includes("https://my-pc.tail1234.ts.net:8444/") && await a.locator("#pc-sync svg.qr").count() === 1);
+    await a.click('button:has-text("產生配對碼")');
+    await a.waitForSelector(".big-code");
+    const code = await a.textContent(".big-code");
+    eq(label + "：電腦的設定頁沒有超出畫面", await overflow(a), []);
+    await a.evaluate(() => document.getElementById("pc-sync").scrollIntoView());
+    await shot(a, kind + "-同步-電腦設定");
+
+    // 手機：先離線記一筆，再配對
+    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const b = await mob.newPage();
+    watch(b, label + " 手機", phoneBase, problems);
+    await b.goto(phoneBase);
+    await ready(b);
+    await addTodo(b, "手機本來就有的");
+    await goto(b, "", "#/settings");
+    await b.waitForSelector('input[aria-label="配對碼"]');
+    await shot(b, kind + "-同步-手機配對");
+    await b.fill('input[aria-label="配對碼"]', "0000");
+    await b.click('#sync-box button:has-text("配對")');
+    await until(b, () => /配對碼不對/.test(document.getElementById("sync-box").textContent));
+    ok(label + "：打錯配對碼會說", true);
+    problems.splice(0, problems.length, ...problems.filter((p) => !/40[03]/.test(p)));      // 瀏覽器自己印的「400」不算錯
+    await b.waitForTimeout(1100);
+    await b.fill('input[aria-label="配對碼"]', code);
+    await b.fill('input[aria-label="這支手機的名字"]', "測試手機");
+    await b.click('#sync-box button:has-text("配對")');
+    await b.waitForSelector("#sync-say");
+    await until(b, () => /上次同步：剛剛/.test(document.getElementById("sync-say").textContent));
+    eq(label + "：手機的設定頁沒有超出畫面", await overflow(b), []);
+    await shot(b, kind + "-同步-手機好了");
+    await until(a, () => /測試手機/.test(document.getElementById("pc-sync").textContent));
+    ok(label + "：電腦的清單自己出現這支手機", true);
+    await goto(b, "", "#/day");
+    await has(b, "電腦本來就有的");
+    await goto(a, "", "#/day");
+    await focus(a);
+    await has(a, "手機本來就有的");
+    ok(label + "：配對完兩邊都有對方的", true);
+
+    // 手機改了 → 自己送過去（不用按）；電腦改了 → 手機打開就有
+    await toggle(b, "電腦本來就有的");
+    await b.setInputFiles('.composer input[type="file"]', [await PNG(b, 1200, 800)]);
+    await until(b, () => document.querySelectorAll(".composer .held").length === 1);
+    await addNote(b, "手機拍的 flake");
+    await until(b, () => !DaybookSync.busy && Object.keys(DaybookStore.map).length === 3 && DaybookSync.last > 0);
+    await new Promise((r) => setTimeout(r, 2500));
+    await until(b, () => !DaybookSync.busy);
+    await focus(a);
+    await has(a, "手機拍的 flake");
+    await shown(a, ".row.note .thumb img");
+    ok(label + "：手機打勾、照片都到電腦", await isDone(a, "電腦本來就有的"));
+    await a.setInputFiles('.composer input[type="file"]', [await PNG(a, 900, 900)]);
+    await until(a, () => document.querySelectorAll(".composer .held").length === 1);
+    await addNote(a, "電腦貼的圖");
+    await until(a, () => document.querySelectorAll(".row.note .thumb").length === 2);
+    await sync(b);
+    await has(b, "電腦貼的圖");
+    await until(b, () => { const l = [...document.querySelectorAll(".row.note .thumb img")]; return l.length === 2 && l.every((i) => i.complete && i.naturalWidth); });
+    ok(label + "：電腦的照片到手機", true);
+
+    // 正在打字、正在選字時同步進來：字不會不見
+    await b.fill('[data-keep="day-note"]', "打到一半的");
+    await addTodo(a, "這時候電腦又加一項");
+    await b.focus('[data-keep="day-note"]');
+    await b.evaluate(() => { window.__box = document.activeElement; document.activeElement.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true })); });
+    await sync(b);
+    eq(label + "：正在選字時不重畫", await b.evaluate(() => document.contains(window.__box)), true);
+    await b.evaluate(() => document.activeElement.dispatchEvent(new CompositionEvent("compositionend", { bubbles: true })));
+    await has(b, "這時候電腦又加一項");
+    eq(label + "：打到一半的字還在", await b.inputValue('[data-keep="day-note"]'), "打到一半的");
+    await b.fill('[data-keep="day-note"]', "");
+
+    // 記事本：打開著沒動，別台改了 → 換成新的；離開時不會用舊的蓋回去
+    await goto(a, "", "#/book/new");
+    await a.waitForSelector(".page-title");
+    await a.fill(".page-title", "注意事項");
+    await a.fill(".page-text", "第一版");
+    await until(a, () => /已儲存/.test(document.querySelector(".saved").textContent));
+    await sync(b);
+    await goto(b, "", "#/book");
+    await b.click(".row.page");
+    await b.waitForSelector(".page-text");
+    await a.fill(".page-text", "第二版");
+    await a.waitForTimeout(900);
+    await sync(b);
+    await until(b, () => document.querySelector(".page-text").value === "第二版");
+    await goto(b, "", "#/day");
+    await b.waitForTimeout(1800);
+    await sync(b);
+    eq(label + "：沒有用舊的字蓋掉", await b.evaluate(() => DaybookStore.items().find((i) => i.t === "page").text), "第二版");
+
+    // 電腦關掉：手機照用；電腦再開 → 補上（電腦重開過，要整個重新對一次）
+    await goto(a, "", "#/day");
+    pc.proc.kill();
+    await new Promise((r) => setTimeout(r, 600));
+    await b.evaluate(() => navigator.serviceWorker.ready.then(() => 0));
+    if (kind === "chromium") { await b.reload(); await ready(b); }
+    await addTodo(b, "電腦關著時手機記的");
+    await sync(b);
+    await goto(b, "", "#/settings");
+    ok(label + "：連不到電腦會說原因，資料照存", /連不到電腦/.test(await b.textContent("#sync-say")), await b.textContent("#sync-say"));
+    await ctx.close();
+    pc = await run();
+    await sync(b);
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const c = await ctx.newPage();
+    watch(c, label + " 電腦", pc.url.split("?")[0], problems);
+    await c.goto(pc.url);
+    await ready(c);
+    await has(c, "電腦關著時手機記的");
+    ok(label + "：電腦再打開就補上，不用重新配對", true);
+    eq(label + "：兩邊的東西一模一樣", await b.evaluate(() => JSON.stringify(Object.keys(DaybookStore.map).sort().map((k) => DaybookStore.map[k]))),
+       await c.evaluate(() => JSON.stringify(Object.keys(DaybookStore.map).sort().map((k) => DaybookStore.map[k]))));
+    eq(label + "：都一樣了就不會一直重送", await b.evaluate(() => { let n = 0; const f = window.fetch; window.fetch = (...x) => { n++; return f(...x); }; return DaybookSync.now().then(() => { window.fetch = f; return n; }); }), 1);
+
+    // 電腦上移除這支手機
+    await goto(c, "", "#/settings");
+    await c.click('button[aria-label="移除 測試手機"]');
+    await c.click('.dialog button:has-text("移除")');
+    await until(c, () => !/測試手機/.test(document.getElementById("pc-sync").textContent));
+    await sync(b);
+    await b.waitForSelector('input[aria-label="配對碼"]');
+    ok(label + "：移除以後手機會說要重新配對，內容還在", /不在電腦的清單上/.test(await b.textContent("#sync-box")) && await b.evaluate(() => DaybookStore.items().length) > 4);
+    await c.click('button:has-text("關掉手機同步")');
+    await c.click('.dialog button:has-text("關掉")');
+    await c.waitForSelector('button:has-text("打開手機同步")');
+    ok(label + "：關掉以後 Tailscale 的設定也拿掉", !fs.existsSync(fake + ".on"));
+    const real = problems.filter((p) => !/Failed to load resource|ERR_CONNECTION|Could not connect|due to access control|network connection was lost/.test(p));   // 電腦關著時瀏覽器自己印的
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", real, []);
+  } finally {
+    if (ctx) await ctx.close().catch(() => {});
+    if (mob) await mob.close().catch(() => {});
+    pc.proc.removeAllListeners("exit");
+    pc.proc.kill();
+    await new Promise((r) => setTimeout(r, 300));
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
 (async () => {
   const server = await staticServer();
   const base = "http://127.0.0.1:" + server.address().port + "/";
@@ -938,6 +1117,7 @@ async function pcFlow(browser) {
     for (const kind of BROWSERS) {
       const browser = await launch(kind);
       try {
+        if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
         await pwaFlow(kind, browser, base, { name: "電腦", w: 1280, h: 860, touch: false });
         await phoneWidths(kind, browser, base);
@@ -945,6 +1125,7 @@ async function pcFlow(browser) {
         await keysFlow(kind, browser, base);
         await photoFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
+        await syncFlow(kind, browser);
       } finally {
         await browser.close();
       }

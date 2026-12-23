@@ -1,6 +1,8 @@
-"""Daybook 電腦版的主程式：開小伺服器 → 開視窗 → 視窗關了就結束。不在背景常駐。
+"""Daybook 電腦版的主程式：開小伺服器 → 開視窗 → 視窗關了就結束。
+開了「手機同步」（phone.py，預設關）的電腦才會留在背景：登入 Windows 時以 --background 打開（沒有視窗），手機隨時連得到。
 
     python -m daybook                 打開 Daybook（雙擊 Daybook.pyw 一樣）
+    python -m daybook --background    沒有視窗，只等手機同步（登入 Windows 時自動；手機同步沒開就直接結束）
     python -m daybook --shortcut      建立桌面和開始功能表的捷徑（安裝捷徑.bat）
     python -m daybook --selftest      自我檢查：在暫存資料夾裡開伺服器、存一筆、讀回來（雲端測試在真的 Windows／Mac 上跑）
     python -m daybook --demo-data 資料夾   把編的假資料寫進一個空的資料夾（截圖用；daybook/demo.py）
@@ -15,19 +17,23 @@ from __future__ import annotations
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
 import urllib.request
 
-from . import __version__, hub, paths, shortcut, taskbar, window
+from . import ROOT, __version__, hub, paths, shortcut, taskbar, window
+from .phone import Phone
 from .server import State, serve
 from .store import Store, backup
+from .yeep_core import receivemark
 
 BYE_GRACE = 3            # 視窗說再見後幾秒內沒有再回來（重新整理會馬上回來）就結束
 NEVER_OPENED = 120       # 視窗一直沒開起來
 SILENT = 600             # 視窗 10 分鐘沒消息（縮小時瀏覽器會把計時器放慢到一分鐘一次，所以要留寬）
+NEW_VERSION_WAIT = 60    # 在背景時，程式資料夾換成新版這麼久以後自己重開
 SILENT_AFTER_EXIT = 100  # 視窗的程序已經結束，而且這麼久沒消息
 
 
@@ -69,9 +75,37 @@ def should_stop(state, now, window_exited=False) -> bool:
     return quiet > SILENT or (window_exited and quiet > SILENT_AFTER_EXIT)
 
 
-def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
+def window_open(state, now) -> bool:
+    return any(now - t < SILENT for t in list(state.windows.values()))
+
+
+class NewVersion:
+    """在背景跑的時候，程式資料夾被換成新版（收更新、Yeep Hub 更新）→ 該重開了。收更新還在測的時候不算（沒過會換回去）。"""
+
+    def __init__(self, root=ROOT, running=__version__):
+        self.root, self.running, self.since, self.seen = root, running, 0.0, ""
+
+    def ready(self, now) -> bool:
+        ver = str((paths.read_json(os.path.join(self.root, "release.json"), {}) or {}).get("version") or "")
+        if not ver or ver == self.running or receivemark.busy(self.root):
+            self.seen = ""
+            return False
+        if ver != self.seen:
+            self.seen, self.since = ver, now
+        return now - self.since >= NEW_VERSION_WAIT
+
+
+def relaunch(root=ROOT, popen=subprocess.Popen):
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    return popen([taskbar.pythonw(), os.path.join(root, "Daybook.pyw"), "--background"], cwd=root, stdin=subprocess.DEVNULL,
+                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
+
+
+def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, background=False, restart=relaunch):
     os.makedirs(paths.home(), exist_ok=True)
     other = None if no_window else running_instance()
+    if background and (other or not (paths.load_settings().get("phone") or {}).get("on")):
+        return 0                                              # 已經開著，或手機同步關了
     if other:
         try:
             if not taskbar.focus_window():                    # Windows：直接把開著的視窗叫到前面；叫不到（或別的系統）就請它再開一個
@@ -90,8 +124,12 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
     except OSError:
         pass
     state = State(store, settings)
-    state.on_change = lambda: hub.write_status(state.store)
+    state.on_change = lambda: hub.write_status(state.store, running=not background or window_open(state, time.time()))
     state.on_focus = hub.take_open
+    state.phone = Phone(state)
+    if state.phone.on:
+        state.phone.start()
+        state.phone.refresh_autostart()
     srv = serve(state)
     port = srv.server_address[1]
     url = f"http://127.0.0.1:{port}/?k={state.key}"
@@ -102,9 +140,9 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
     except OSError:
         pass
     hub.announce()
-    hub.write_status(store)
+    hub.write_status(store, running=not background)
     state.go = hub.take_open()
-    proc = None
+    proc, fresh, checked, again, day = None, NewVersion(), 0.0, False, time.strftime("%Y%m%d")
     try:
         if no_window:
             out(url)
@@ -112,7 +150,7 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
                 sys.stdout.flush()
             except Exception:  # noqa: BLE001
                 pass
-        else:
+        elif not background:
             taskbar.set_process_id()
             proc = (opener or window.open_ui)(url, os.path.join(paths.home(), "window"))
             taskbar.tag_window()
@@ -126,14 +164,30 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
                 continue
             if state.raise_window:
                 state.raise_window = False
-                (opener or window.open_ui)(url, os.path.join(paths.home(), "window"))
+                proc = (opener or window.open_ui)(url, os.path.join(paths.home(), "window"))
+                state.bye, state.started = 0.0, now
                 taskbar.tag_window()
+            if state.phone.on:                                # 留在背景等手機；換了新版、又沒有視窗開著 → 自己重開
+                if now - checked > 20:
+                    checked = now
+                    if time.strftime("%Y%m%d") != day:        # 一直開著、過了一天：每天的備份和卡片上的數字照做
+                        day = time.strftime("%Y%m%d")
+                        state.changed()
+                        try:
+                            backup(state.store, os.path.join(paths.home(), "backup"))
+                        except OSError:
+                            pass
+                    if not window_open(state, now) and fresh.ready(now):
+                        again = True
+                        break
+                continue
             exited = proc is not None and proc.poll() is not None
             if should_stop(state, now, exited):
                 break
     except KeyboardInterrupt:
         pass
     finally:
+        state.phone.stop()
         srv.shutdown()
         srv.server_close()
         if (paths.read_json(run_path()) or {}).get("pid") == os.getpid():
@@ -142,6 +196,8 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep):
             except OSError:
                 pass
         hub.write_status(state.store, running=False)
+    if again:
+        restart()
     return 0
 
 
@@ -234,4 +290,4 @@ def main(argv=None) -> int:
             seconds = int(argv[argv.index("--seconds") + 1])
         except (IndexError, ValueError):
             seconds = 0
-    return start(no_window="--no-window" in argv, seconds=seconds)
+    return start(no_window="--no-window" in argv, seconds=seconds, background="--background" in argv)

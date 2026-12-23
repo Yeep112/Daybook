@@ -7,6 +7,8 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; style-src 'self'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <!-- 電腦版的程式送這一頁時會把下面的內容換成通行碼；在網站上（手機）它維持原樣，資料就存在這台裝置裡。 -->
 <meta name="daybook-pc" content="__DAYBOOK_PC__">
+<!-- 手機從自己電腦的 Daybook 打開時，電腦會把下面換成 1：可以和那台電腦同步。公開網站上維持原樣，沒有同步。 -->
+<meta name="daybook-sync" content="__DAYBOOK_SYNC__">
 <meta name="daybook-ui" content="__DAYBOOK_UI__">
 <meta name="theme-color" content="#f4f7f6">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -51,6 +53,7 @@
 <script src="core.js"></script>
 <script src="pics.js"></script>
 <script src="store.js"></script>
+<script src="sync.js"></script>
 <script src="touch.js"></script>
 <script src="qr.js"></script>
 <script src="app.js"></script>

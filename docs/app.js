@@ -7,10 +7,11 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, P = root.DaybookPics, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, P = root.DaybookPics, Y = root.DaybookSync, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar;
   var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", jlimit: 60, bq: "", fold: {}, calMonth: "" };
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [] };
+  var composingNow = false, waiting = false;       // 中文輸入法選字中：這時候同步進來的先不重畫，選完再畫
   var sel = null;                       // 多選中：{ 待辦的 id: 1 }；null = 沒有在選
   var lastToday = "";
   var scrolls = {};                     // 每一頁捲到哪（切去別頁再回來，還在原來的地方）
@@ -820,6 +821,8 @@
     if (!editor) return;
     root.clearTimeout(editor.timer);
     editor.timer = 0;
+    if (!editor.dirty) return;                                 // 沒有打字就不存：不然會用舊的字蓋掉別台剛改的
+    editor.dirty = false;
     var cur = editor.id ? S.map[editor.id] : null;
     if (cur && cur.x) return;
     if (cur) {
@@ -877,7 +880,7 @@
                say: function (m) { saved.textContent = m; },
                onCreated: function () { pinBtn.hidden = delBtn.hidden = false; } };
     function changed() {
-      editor.title = title.value; editor.text = text.value;
+      editor.title = title.value; editor.text = text.value; editor.dirty = true;
       saved.textContent = "還沒儲存…";
       root.clearTimeout(editor.timer);
       editor.timer = root.setTimeout(flushEditor, 600);
@@ -1052,15 +1055,18 @@
 
   function renderTip() {
     var at = S.mode === "pwa" ? where() : "other";
+    if (at === "app" && Y.on && !Y.paired && state.view !== "settings") at = "pair";
     $tip.textContent = "";
     $tip.hidden = true;
     if (at === "app" || at === "other" || S.getPref("tip-" + at, "")) return;
     var ios = !/Android/.test(root.navigator.userAgent), url = root.location.origin + root.location.pathname;
-    var say = at === "inapp" ? ["請改用 " + (ios ? "Safari" : "Chrome") + " 開", "現在是在別的 App 裡面打開的，這裡沒有「加入主畫面」。按「複製網址」，到 " + (ios ? "Safari" : "Chrome") + " 貼上打開。"]
+    var say = at === "pair" ? ["還沒和電腦配對", "輸入電腦上的配對碼，兩邊就會自動變成同一份。"]
+      : at === "inapp" ? ["請改用 " + (ios ? "Safari" : "Chrome") + " 開", "現在是在別的 App 裡面打開的，這裡沒有「加入主畫面」。按「複製網址」，到 " + (ios ? "Safari" : "Chrome") + " 貼上打開。"]
       : at === "ios" ? ["先加到主畫面再開始記", "按瀏覽器的「分享」（方框往上的箭頭），選「加入主畫面」，以後從那個圖示打開。在這裡記的不會自己搬到主畫面那一個。"]
       : ["加到主畫面", "像 App 一樣打開，沒有網路也能用。按瀏覽器右上角的選單，選「安裝應用程式」或「加到主畫面」。"];
     add($tip, h("div", { class: "tip-body" }, h("b", { text: say[0] }), h("p", { text: say[1] }),
       at === "inapp" ? h("button", { class: "btn small primary", type: "button", text: "複製網址", onclick: function () { copy(url, "已複製，到 " + (ios ? "Safari" : "Chrome") + " 貼上"); } }) : null,
+      at === "pair" ? h("button", { class: "btn small primary", type: "button", text: "去配對", onclick: function () { go("#/settings"); } }) : null,
       at === "android" && installer ? h("button", { class: "btn small primary", type: "button", text: "安裝", onclick: function () { var x = installer; installer = null; x.prompt(); renderTip(); } }) : null));
     add($tip, iconBtn("close", "不用再提醒", function () { S.setPref("tip-" + at, "1"); renderTip(); }));
     $tip.hidden = false;
@@ -1219,7 +1225,109 @@
     }).catch(function () { toast("備份檔做不出來，請再試一次"); });
   }
 
-  function backupDue() { return S.mode === "pwa" ? C.backupDue(S.map, S.getPref("exported", ""), S.today(), +S.getPref("remind", "14")) : 0; }
+  function backupDue() {
+    if (Y.paired && Y.last && C.diffDays(C.ymd(new Date(Y.last)), S.today()) < (+S.getPref("remind", "14") || 14)) return 0;      // 電腦上有一份了
+    return S.mode === "pwa" ? C.backupDue(S.map, S.getPref("exported", ""), S.today(), +S.getPref("remind", "14")) : 0;
+  }
+
+  // ------------------------------------------------------------ 手機 ↔ 電腦同步
+  function ago(ms) {
+    var m = Math.floor((Date.now() - ms) / 60000), d = new Date(ms);
+    return m < 1 ? "剛剛" : m < 60 ? m + " 分鐘前" : C.fmtRel(C.ymd(d), S.today()) + " " + C.hm(d);
+  }
+
+  function syncText() {
+    if (Y.busy) return Y.left ? "正在同步照片，還有 " + Y.left + " 張…" : "正在同步…";
+    return (Y.last ? "上次同步：" + ago(Y.last) + "。" : "還沒同步過。") + (Y.problem ? Y.problem : "");
+  }
+
+  function paintSync() {
+    var box = doc.getElementById("sync-box");
+    if (!box) return;
+    if (!!box.getAttribute("data-paired") !== Y.paired) { if (state.view === "settings") render(true); return; }
+    var say = doc.getElementById("sync-say");
+    if (say) say.textContent = syncText();
+  }
+
+  function phoneSyncBox() {                                    // 手機上看到的
+    var box = h("div", { class: "set", id: "sync-box", "data-paired": Y.paired ? "1" : null }, h("h2", { text: "和電腦同步" }));
+    if (Y.paired) {
+      add(box, [h("p", { text: "打開 Daybook 的時候會自己同步，不用按。電腦沒開也能照常記，連上之後會補上。" }), h("p", { id: "sync-say", "aria-live": "polite", text: syncText() }),
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "現在同步", onclick: function () { Y.now(); } }),
+          h("button", { class: "btn", type: "button", text: "不要同步了", onclick: function () {
+            confirmBox("不要和電腦同步了？", "這支手機和電腦上的內容都會留著，只是之後各記各的。要再同步的話重新配對就好。", "不要同步了", function () { Y.forget().then(function () { render(true); }); });
+          } }))]);
+      return box;
+    }
+    var code = h("input", { class: "pick code", type: "text", inputmode: "numeric", autocomplete: "one-time-code", maxlength: "9", placeholder: "8 位數字", "aria-label": "配對碼" });
+    var name = h("input", { class: "pick", type: "text", maxlength: "30", placeholder: "手機名稱（選填）", "aria-label": "這支手機的名字" });
+    var say = h("p", { class: "due-say", hidden: true }), go1 = h("button", { class: "btn primary", type: "button", text: "配對" });
+    function pair() {
+      go1.disabled = true; say.hidden = true;
+      Y.pair(code.value, name.value).then(function () { toast("配對好了，已經和電腦同步"); renderTip(); render(true); }, function (e) {
+        go1.disabled = false; say.hidden = false; say.textContent = e && e.message ? e.message : "沒有配對成功，再試一次。";
+      });
+    }
+    go1.addEventListener("click", pair);
+    code.addEventListener("keydown", function (e) { if (e.key === "Enter") { e.preventDefault(); pair(); } });
+    add(box, [Y.problem ? h("p", { class: "due-say", text: Y.problem }) : null,
+      h("p", { text: "在電腦的 Daybook 打開「設定 → 手機同步」，按「產生配對碼」，把 8 位數字打在這裡。只要做一次。" }),
+      h("div", { class: "row-line" }, code, name, go1), say]);
+    return box;
+  }
+
+  function pcSyncBox() {                                       // 電腦上看到的
+    var box = h("div", { class: "set", id: "pc-sync" }, h("h2", { text: "手機同步" })), body = h("div"), clock = 0;
+    function act(what, id) {
+      return function (e) {
+        var b = e && e.currentTarget;
+        if (b) b.disabled = true;
+        if (what === "on") body.appendChild(h("p", { text: "正在請 Tailscale 設定，最多等半分鐘…" }));
+        S.pc.phone(what, id).then(paint).catch(function () { toast("沒有設定成功，再試一次"); if (b) b.disabled = false; });
+      };
+    }
+    function paint(p) {
+      root.clearTimeout(clock);
+      body.textContent = "";
+      var alone = doc.getElementById("phone-alone");
+      if (alone) alone.hidden = p.on;                          // 兩個 QR code 放在一起會掃錯
+      if (p.problem) add(body, h("p", { class: "due-say", text: p.problem }));
+      if (p.link) add(body, h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "打開網頁", onclick: act("link") })));
+      if (!p.on) {
+        add(body, [h("p", { text: "手機和這台電腦的待辦、日誌、照片、記事本自動變成同一份。走你自己的 Tailscale（免費的私人連線），不經過任何人的伺服器。" }),
+          h("p", { text: "打開以後，Daybook 會留在背景等手機" + (p.auto ? "，登入 Windows 時也會自己在背景打開" : "（這台電腦要自己先打開一次 Daybook）") + "。" }),
+          h("div", { class: "acts" }, h("button", { class: "btn" + (p.link ? "" : " primary"), type: "button", text: "打開手機同步", onclick: act("on") }))]);
+        return;
+      }
+      add(body, [h("div", { class: "qr-row" }, qr(p.url), h("div", null,
+        h("ol", null, h("li", { text: "手機裝 Tailscale，用和這台電腦同一個帳號登入、打開。" }), h("li", { text: "用手機相機掃這個 QR code，在 Safari（iPhone）或 Chrome（Android）打開，加到主畫面。" }),
+          h("li", { text: "從主畫面的圖示打開，到「設定 → 和電腦同步」輸入配對碼。" })),
+        h("p", { class: "path", text: p.url }),
+        p.code ? h("p", { class: "big-code", text: p.code.slice(0, 4) + " " + p.code.slice(4) }) : null,
+        p.code ? h("p", { text: "5 分鐘內有效，只能用一次。" }) : null,
+        h("div", { class: "acts" }, h("button", { class: "btn" + (p.code ? "" : " primary"), type: "button", text: p.code ? "換一組" : "產生配對碼", onclick: act("code") }),
+          h("button", { class: "btn", type: "button", text: "複製網址", onclick: function () { copy(p.url, "已複製手機用的網址"); } }))))]);
+      if (p.devices.length) {
+        add(body, h("h3", { class: "news-v", text: "配對過的手機" }));
+        p.devices.forEach(function (d) {
+          add(body, h("div", { class: "phone-row" }, h("span", { class: "t" }, h("b", { text: d.name }), "　上次同步 " + ago(d.seen * 1000)),
+            h("button", { class: "btn small danger", type: "button", text: "移除", "aria-label": "移除 " + d.name, onclick: function () {
+              confirmBox("移除「" + d.name + "」？", "這支手機之後不能再同步。它裡面已經有的內容會留著。", "移除", function () { act("remove", d.id)(); });
+            } })));
+        });
+      }
+      add(body, h("div", { class: "acts gap" }, h("button", { class: "btn", type: "button", text: "關掉手機同步", onclick: function () {
+        confirmBox("關掉手機同步？", "手機會連不進來，Daybook 也不再留在背景。兩邊的內容都會留著；再打開時不用重新配對。", "關掉", function () { act("off")(); });
+      } })));
+      if (p.code) clock = root.setTimeout(function poll() {    // 等手機輸入：配對好了畫面自己更新
+        if (!doc.contains(body)) return;
+        S.pc.phone().then(function (n) { if (n.code !== p.code || n.devices.length !== p.devices.length) paint(n); else clock = root.setTimeout(poll, 3000); }).catch(function () {});
+      }, 3000);
+    }
+    add(box, body);
+    S.pc.phone().then(function (p) { if (p && "on" in p) paint(p); else box.hidden = true; }).catch(function () { box.hidden = true; });
+    return box;
+  }
 
   // ------------------------------------------------------------ 自己選的背景圖片
   var bgUrl = "";
@@ -1300,15 +1408,17 @@
             S.pc.resetFolder().then(function (r) { if (r.changed) { toast("已放回預設位置"); S.refresh().then(function () { render(true); }); } else if (r.error) toast(r.error); })
               .catch(function () { toast("沒有換成功"); });
           } }))));
+      add(box, pcSyncBox());
       if (info.phoneUrl) {
-        add(box, h("div", { class: "set" }, h("h2", { text: "手機版" }),
+        add(box, h("div", { class: "set", id: "phone-alone" }, h("h2", { text: "手機單獨用（不同步）" }),
           h("div", { class: "qr-row" }, qr(info.phoneUrl), h("div", null,
-            h("p", { text: "用手機的相機掃這個 QR code，在 Safari（iPhone）或 Chrome（Android）打開，再加到主畫面。" }),
+            h("p", { text: "不想裝 Tailscale、或給別人用：用手機的相機掃這個 QR code，在 Safari（iPhone）或 Chrome（Android）打開，再加到主畫面。" }),
             h("p", { class: "path", text: info.phoneUrl }),
-            h("p", { text: "手機和這台電腦的資料是分開的，用下面的備份檔互傳。" }),
+            h("p", { text: "這樣打開的手機版，資料和這台電腦是分開的，用下面的備份檔互傳。" }),
             h("button", { class: "btn", type: "button", text: "複製網址", onclick: function () { copy(info.phoneUrl, "已複製手機版的網址"); } })))));
       }
     } else {
+      if (Y.on) { if (Y.paired) add(box, phoneSyncBox()); else box.insertBefore(phoneSyncBox(), box.firstChild); }
       var standalone = where() === "app";
       var keep = h("p", { text: "" });
       S.persisted().then(function (ok) {
@@ -1316,7 +1426,7 @@
         else if (ok === false && !standalone) keep.textContent = "還沒加到主畫面時，瀏覽器太久沒開可能會自己清掉資料。重要的內容請定期匯出備份。";
       });
       add(box, h("div", { class: "set" }, h("h2", { text: "資料放在這台裝置" }),
-        h("p", { text: "待辦、日誌、記事本都存在這台裝置的瀏覽器裡。沒有帳號，不會上傳到任何地方，別人的裝置看不到。" }), keep,
+        h("p", { text: "待辦、日誌、記事本都存在這台裝置的瀏覽器裡。沒有帳號，" + (Y.on ? "只會和你自己那台電腦同步，不經過別人的伺服器。" : "不會上傳到任何地方，別人的裝置看不到。") }), keep,
         standalone ? null : h("div", null,
           h("p", { text: "加到主畫面以後像 App 一樣打開，沒有網路也能用：" }),
           h("ol", null, h("li", { text: "iPhone：用 Safari 打開這一頁，按下面中間的「分享」，選「加入主畫面」。" }),
@@ -1330,7 +1440,7 @@
     add(box, h("div", { class: "set", id: "backup" }, h("h2", { text: "備份，和搬到另一台裝置" }),
       due ? h("p", { class: "due-say", text: (last ? "已經 " : "開始用以來 ") + due + " 天沒有匯出備份了。資料只在這支手機裡，匯出一份比較安心。" })
         : last && S.mode === "pwa" ? h("p", { text: "上次匯出：" + C.fmtRel(last, day) }) : null,
-      h("p", { text: "匯出的備份檔有全部的內容，照片也在裡面。在另一台裝置按「匯入備份檔」會合併進去：兩邊都有的留比較新的那一版，不會蓋掉另一邊多出來的。手機和電腦之間現在就是這樣互傳。" }),
+      h("p", { text: "匯出的備份檔有全部的內容，照片也在裡面。在另一台裝置按「匯入備份檔」會合併進去：兩邊都有的留比較新的那一版，不會蓋掉另一邊多出來的。" }),
       h("div", { class: "acts" },
         h("button", { class: "btn primary", type: "button", text: "匯出備份檔", onclick: exportBackup }),
         h("button", { class: "btn", type: "button", text: "匯入備份檔", onclick: function () { fileInput.click(); } }),
@@ -1341,7 +1451,7 @@
     var ver = (S.mode === "pc" && S.info && S.info.version) || root.DAYBOOK_VERSION || "";
     add(box, h("div", { class: "set" }, h("h2", { text: "關於" }),
       h("p", { text: "Daybook v" + ver + (S.mode === "pc" ? "（電腦版）" : "（手機／瀏覽器版）") }),
-      h("p", { text: "這個程式不會連到任何伺服器：沒有帳號、沒有統計、沒有廣告。每個人的 Daybook 都是各自獨立的。" }),
+      h("p", { text: "這個程式不會連到任何人的伺服器：沒有帳號、沒有統計、沒有廣告。每個人的 Daybook 都是各自獨立的；手機同步只連你自己的電腦。" }),
       S.mode === "pc" ? h("p", { text: "更新：從 Yeep Hub 更新，或重新下載。手機版在有網路時會自己換成新版。" }) : null,
       h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "這版有哪些新功能", onclick: openNews }))));
     if (!T.coarse()) {
@@ -1392,6 +1502,7 @@
     renderNav();
     renderBanner();
     renderSel();
+    if (Y.on) renderTip();
     $fab.hidden = !!sel || state.view === "settings" || !!(state.view === "book" && state.pageId);
     renderSide();
     if (keep) {
@@ -1415,7 +1526,12 @@
   }
 
   function onData(why) {
-    if (state.view === "book" && state.pageId && editor && why === "save") { renderBanner(); renderSide(); return; }   // 正在打字：不重畫編輯的那一頁
+    if (why === "save" && Y.on) Y.soon();
+    if (state.view === "book" && state.pageId && editor) {     // 正在寫的那一頁不重畫（字會不見）；沒在打字、而且別台改了這一頁才換成新的
+      var cur = editor.id ? S.map[editor.id] : null;
+      if (why === "save" || editor.dirty || !cur || (!cur.x && cur.title === editor.title.trim() && cur.text === editor.text)) { renderBanner(); renderSide(); return; }
+    }
+    if (composingNow && why !== "save") { waiting = true; return; }
     render(true);
   }
 
@@ -1472,6 +1588,11 @@
         root.setTimeout(function () { if (doc.activeElement === el && Date.now() - at < 700 && el.selectionStart === el.selectionEnd && !el.getAttribute("data-moved")) caretEnd(el); }, ms);
       });
     });
+    doc.addEventListener("compositionstart", function () { composingNow = true; });
+    doc.addEventListener("compositionend", function () {
+      composingNow = false;
+      if (waiting) { waiting = false; root.setTimeout(function () { if (!composingNow) render(true); }, 60); }
+    });
     doc.addEventListener("focusout", function (e) { if (e.target.removeAttribute) e.target.removeAttribute("data-moved"); });
     doc.addEventListener("keydown", function (e) {
       if (T.typing(e.target)) e.target.setAttribute("data-moved", "1");       // 已經開始打字或移動游標：不要再搬
@@ -1500,6 +1621,12 @@
       render(false);
       renderTip();
       newsToast();
+      Y.start(function (what) {
+        if (what === "photo") { if (!composingNow && !$layer.firstChild && doc.querySelector(".thumb.gone")) render(true); return; }
+        paintSync();
+        renderNav();
+        renderTip();
+      });
       root.setInterval(tick, 30000);
       if (S.mode === "pc") {
         S.pc.alive();

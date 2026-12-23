@@ -159,8 +159,8 @@ class SelftestTest(AppCase):
             self.assertEqual(app.main(["--no-window", "--seconds", "5"]), 0)
             self.assertEqual(app.main([]), 0)
         self.assertEqual((st.call_count, sc.call_count), (1, 1))
-        self.assertEqual(go.call_args_list[0].kwargs, {"no_window": True, "seconds": 5})
-        self.assertEqual(go.call_args_list[1].kwargs, {"no_window": False, "seconds": 0})
+        self.assertEqual(go.call_args_list[0].kwargs, {"no_window": True, "seconds": 5, "background": False})
+        self.assertEqual(go.call_args_list[1].kwargs, {"no_window": False, "seconds": 0, "background": False})
 
 
 class PathsTest(AppCase):

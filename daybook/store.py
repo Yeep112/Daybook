@@ -26,6 +26,7 @@ import glob
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -184,6 +185,7 @@ class Store:
         self.map = {}
         self.revs = {}
         self.rev = 0
+        self.epoch = ""                      # 這一次讀進來的代號：換了（重開、換資料夾）手機就知道 rev 要重新算
         self._seen = {}
         self._own_lines = 0
         self._lock = threading.RLock()
@@ -211,6 +213,7 @@ class Store:
         with self._lock:
             os.makedirs(self.folder, exist_ok=True)
             self.map, self.revs, self.rev, self._seen = {}, {}, 0, {}
+            self.epoch = secrets.token_hex(6)
             own, pulled = [], []
             for path in self.files():
                 rows = read_lines(path)

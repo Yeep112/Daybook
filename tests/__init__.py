@@ -12,6 +12,8 @@ os.environ["YEEPHUB_STATUS_DIR"] = os.path.join(_DATA, "status")    # Yeep Hub �
 os.environ["YEEP_MSG_DIR"] = os.path.join(_DATA, "inbox")           # 軟體之間的訊息
 os.environ["YEEP_NO_GH_TOKEN"] = "1"                                # 測試不借用 GitHub 登入
 os.environ["DAYBOOK_TEST_NO_NETWORK"] = "1"
+os.environ["DAYBOOK_TAILSCALE"] = ""                                # 測試不碰真的 Tailscale（空的 = 沒裝）
+os.environ["DAYBOOK_RUN_VALUE"] = "off"                             # 也不碰「登入時自動啟動」
 os.environ.pop("YEEP_RECEIVE_BY", None)                             # 收更新的紀錄：測試一律當成「資料夾」
 
 from tests.helpers import rmtree  # noqa: E402
