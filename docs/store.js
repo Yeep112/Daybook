@@ -300,6 +300,14 @@
     alive: function () {
       return api("/api/alive", { w: S._win }).then(function (r) { if (r.rev > S._rev) return S.refresh(); }).catch(function () {});     // 手機剛同步進來的
     },
+    background: function (on) { return api("/api/background-run", { on: on }).then(function (r) { S.info = r.info; }); },
+    openIn: function (app, sample) { return api("/api/open-in", { app: app, sample: sample }); },
+    pptx: function (f) {
+      return root.fetch("/api/pptx", { method: "POST", headers: { "X-Daybook-Key": S._key, "Content-Type": "application/json" }, body: JSON.stringify(f) }).then(function (r) {
+        if (r.ok) return r.blob();
+        return r.json().then(function (d) { throw new Error(d.error || "簡報做不出來"); });
+      });
+    },
     phone: function (what, id) { return what ? api("/api/phone", { do: what, id: id || "" }) : api("/api/phone"); },
     bye: function () {
       try {

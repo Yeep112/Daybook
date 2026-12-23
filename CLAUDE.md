@@ -31,7 +31,7 @@
 - **`docs/worklog.md` 最上面的「進行中」**：開工時寫一行（哪個對話、佔了哪個版本、改哪些檔、開始時間），推上 `pending` 就移掉。
 - **共用的程式只在 `Yeep112/yeep-core` 改**：`daybook/yeep_core/` 是複製來的固定版本（`_yeep_core.json` 有指紋，`tests/test_repo.py` 會擋直接改的）。
   要改先到 yeep-core 改、發新版本，再在 yeep-core 跑：
-  `python tools/vendor.py ../Daybook/daybook/yeep_core --modules hubstatus,yeepmsg,receivemark,prepush,testguard,vendor,ghauth`
+  `python tools/vendor.py ../Daybook/daybook/yeep_core --modules hubstatus,yeepmsg,receivemark,prepush,testguard,vendor,ghauth,pptx`
 - **收更新一次收一個軟體**：提醒使用者一次雙擊一個收更新。
 
 ## 這個 repo 的規則（`tests/` 會檢查）
@@ -56,7 +56,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -75,7 +75,9 @@
 18. 電腦版的偏好用 `S.getPref`／`S.setPref`（存在 `settings.json`）：每次打開的埠不一樣，`localStorage` 留不住。
 19. 照片：日誌只放代號（`pics`），內容寫了就不改、先存照片再存日誌；電腦資料夾裡的照片**不自動刪**（別台的日誌可能還沒同步到）。只收 JPEG。
 
-20. 開了手機同步的電腦 Daybook 會一直在背景跑：`app.py` 的主迴圈不能吃 CPU；沒開的電腦照舊「關掉視窗就結束」。
+20. 開了手機同步、或選了「留在右下角提醒」的電腦（`State.stay`），Daybook 會一直在背景跑：`app.py` 的主迴圈不能吃 CPU；沒開的電腦照舊「關掉視窗就結束」。
+
+21. 照片的原圖不能被改掉：標註、裁切這類一律存成新的一張。提醒、簡報全部在這台電腦上做，不連網。
 
 ### 測試（交付前全部要過）
 

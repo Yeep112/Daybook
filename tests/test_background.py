@@ -1,0 +1,280 @@
+"""留在背景、右下角的小圖示、待辦提醒、簡報、請別的軟體打開樣品。"""
+import http.client
+import json
+import os
+import struct
+import sys
+import time
+import unittest
+import xml.dom.minidom
+import zipfile
+from io import BytesIO
+from unittest import mock
+
+from daybook import app, autostart, paths, remind, slides, tray
+from daybook.store import Store
+from daybook.yeep_core import yeepmsg
+from tests.helpers import note, tmpdir, todo
+from tests.test_app import AppCase
+from tests.test_phone import PhoneCase
+from tests.test_server import ServerCase
+
+
+def jpeg(w=800, h=500):
+    """只有大小是真的（pptx 只讀大小）。"""
+    return b"\xff\xd8\xff\xc0" + struct.pack(">HBHHB", 11, 8, h, w, 1) + b"\x01\x11\x00\xff\xd9"
+
+
+class ReminderTest(unittest.TestCase):
+    def setUp(self):
+        d = tmpdir(self, "remind")
+        self.path = os.path.join(d, "reminded.json")
+        self.store = Store(os.path.join(d, "data"), "pc").load()
+
+    def at(self, hm, day="2036-03-12"):
+        return time.mktime(time.strptime(f"{day} {hm}", "%Y-%m-%d %H:%M"))
+
+    def test_tells_once_when_the_time_comes(self):
+        self.store.put([todo(1, "換液氮", date="2036-03-12", at="14:30"), todo(2, "沒設時間", date="2036-03-12"),
+                        todo(3, "明天的", date="2036-03-13", at="08:00"), todo(4, "做完了", date="2036-03-12", at="09:00", done=True, doneOn="2036-03-12")])
+        r = remind.Reminder(self.path)
+        self.assertEqual(r.check(self.store, self.at("14:29")), [])
+        self.assertEqual(r.check(self.store, self.at("14:30")), ["14:30　換液氮"])
+        self.assertEqual(r.check(self.store, self.at("14:31")), [])
+        self.assertEqual(remind.Reminder(self.path).check(self.store, self.at("15:00")), [])       # 程式重開也不會再說
+        self.store.put([todo(1, "換液氮", u=2000, date="2036-03-12", at="16:00")])                    # 改了時間會再說
+        self.assertEqual(r.check(self.store, self.at("16:05")), ["16:00　換液氮"])
+        self.assertEqual(r.check(self.store, self.at("08:00", "2036-03-13")), ["08:00　明天的"])
+
+    def test_many_at_once_become_one(self):
+        self.store.put([todo(i, f"第{i}項", date="2036-03-12", at="09:00") for i in range(5)])
+        got = remind.Reminder(self.path).check(self.store, self.at("12:00"))
+        self.assertEqual(len(got), 1)
+        self.assertIn("有 5 項", got[0])
+
+    def test_broken_record_is_ignored(self):
+        with open(self.path, "w", encoding="utf-8") as f:
+            f.write("[1")
+        self.assertEqual(remind.Reminder(self.path).told, {})
+
+    def test_time_needs_a_date(self):
+        self.store.put([todo(1, "沒日期", at="09:00"), todo(2, "時間不對", date="2036-03-12", at="25:00")])
+        self.assertTrue(all("at" not in it for it in self.store.all()))
+
+
+class SlidesTest(unittest.TestCase):
+    def setUp(self):
+        self.store = Store(tmpdir(self, "slides"), "pc").load()
+
+    def build(self, *a):
+        data, n = slides.build(self.store, *a)
+        z = zipfile.ZipFile(BytesIO(data))
+        for name in z.namelist():
+            if name.endswith((".xml", ".rels")):
+                xml.dom.minidom.parseString(z.read(name))
+        pages = sorted((x for x in z.namelist() if x.startswith("ppt/slides/slide")), key=lambda x: int(x[16:-4]))
+        return n, [z.read(p).decode("utf-8") for p in pages], [x for x in z.namelist() if "media" in x]
+
+    def test_photo_notes_get_their_own_page(self):
+        for i in range(6):
+            self.store.put_pic(f"photo{i:05d}", jpeg(), jpeg(80, 50))
+        self.store.put([note(1, "早上的字", date="2036-03-12", time="09:00"), note(2, "下午的 <字> & \x0b符號", date="2036-03-12", time="13:00"),
+                        note(3, "有照片", date="2036-03-12", time="10:00", pics=[f"photo{i:05d}" for i in range(6)]),
+                        note(4, "範圍外", date="2036-04-01")])
+        n, pages, media = self.build("2036-03-01", "2036-03-31", "")
+        self.assertEqual((n, len(pages), len(media)), (3, 3, 6))                 # 沒照片的兩筆一頁、六張照片兩頁
+        self.assertIn("早上的字", pages[0])
+        self.assertIn("&lt;字&gt; &amp; 符號", pages[0])
+        self.assertIn("3/12（三）（續）", pages[2])
+        self.assertFalse(any("範圍外" in p for p in pages))
+
+    def test_long_text_continues_on_the_next_page(self):
+        self.store.put([note(1, "\n".join(f"第 {i} 行" for i in range(40)), date="2036-03-12")])
+        _, pages, _ = self.build("", "", "")
+        self.assertEqual(len(pages), 4)
+        self.assertIn("第 39 行", pages[-1])
+
+    def test_tag_and_nothing(self):
+        self.store.put([note(1, "#A012 的", date="2036-03-12"), note(2, "#A0123 不是", date="2036-03-12"), note(3, "尾巴 #a012", date="2036-03-13")])
+        self.assertEqual(self.build("", "", "A012")[0], 2)
+        n, pages, _ = self.build("2030-01-01", "2030-01-02", "")
+        self.assertEqual((n, len(pages)), (0, 1))
+        self.assertIn("沒有日誌", pages[0])
+
+    def test_odd_input(self):
+        self.store.put([note(1, "字", date="2036-03-12")])
+        self.assertEqual(self.build(None, 5, ["x"])[0], 1)
+
+    def test_wrap_keeps_everything(self):
+        text = "量 #A012 abcdefghijkl 中文字很多要換行 " + "x" * 100 + "，結尾。"
+        lines = slides.wrap(text, 20)
+        self.assertEqual("".join(lines).replace(" ", ""), text.replace(" ", ""))
+        self.assertTrue(all(sum(2 if ord(c) > 255 else 1 for c in x) <= 20 for x in lines), lines)
+
+
+class ApiTest(ServerCase):
+    def test_pptx(self):
+        self.state.store.put([note(1, "字", date="2036-03-12")])
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/pptx", json.dumps({"from": "2036-03-12", "to": "2036-03-12"}), {"X-Daybook-Key": self.state.key})
+        r = conn.getresponse()
+        body = r.read()
+        self.assertEqual((r.status, r.getheader("Content-Type"), r.getheader("X-Daybook-Notes")), (200, slides.TYPE, "1"))
+        self.assertEqual(body[:2], b"PK")
+        self.assertEqual(self.api("POST", "/api/pptx", {}, key=False)[0], 403)
+
+    def test_open_a_sample_in_another_app(self):
+        box = tmpdir(self, "msg")
+        with mock.patch.dict(os.environ, {"YEEP_MSG_DIR": box}):
+            self.assertEqual(self.state.info()["apps"], [])
+            yeepmsg.announce("magictool", "0.98.0")
+            self.assertEqual(self.state.info()["apps"], [{"id": "magictool", "name": "Magic Tool"}])
+            self.assertEqual(self.api("POST", "/api/open-in", {"app": "magictool", "sample": "A012"}), (200, {"ok": True}))
+            got = yeepmsg.take("magictool")
+            self.assertEqual([(m["kind"], m["from"], m["context"]) for m in got], [("open", "daybook", {"sample": "A012"})])
+            for bad in ({"app": "tallomi", "sample": "A012"}, {"app": "magictool", "sample": "../x"}, {"app": "magictool", "sample": "有中文"}, {"app": "magictool"}, {}):
+                self.assertEqual(self.api("POST", "/api/open-in", bad)[1], {"ok": False}, bad)
+
+    def test_stay_in_background_switch(self):
+        self.assertFalse(self.state.stay)
+        self.assertTrue(self.api("POST", "/api/background-run", {"on": True})[1]["info"]["stay"])
+        self.assertTrue(paths.load_settings()["background"])
+        self.assertFalse(self.api("POST", "/api/background-run", {"on": False})[1]["info"]["stay"])
+
+
+class ConflictTest(PhoneCase):
+    """兩邊都從同一版改過：沒被留下的那一版留成副本。"""
+
+    def setUp(self):
+        super().setUp()
+        self.on()
+        self.token = self.pair()
+        self.state.store.put([note(1, "原本的", u=1000)])
+        self.id = note(1)["id"]
+
+    def sync(self, items, base):
+        code, got = self.api("/sync/run", {"epoch": "", "rev": 0, "items": items, "base": base}, self.token)
+        self.assertEqual(code, 200)
+        return sorted(i["text"] for i in got["items"] if not i.get("x"))
+
+    def test_phone_wins_and_the_computers_words_stay(self):
+        self.state.store.put([note(1, "電腦改的", u=2000)])
+        items = [note(1, "手機改的", u=3000, by="m-1")]
+        want = ["手機改的", "電腦改的（同時改的另一版）"]
+        self.assertEqual(self.sync(items, {self.id: "1000|pc-test"}), want)
+        self.assertEqual(self.sync(items, {self.id: "1000|pc-test"}), want)          # 斷線重送：不會多一份
+
+    def test_computer_wins_and_the_phones_words_stay(self):
+        self.state.store.put([note(1, "電腦改的", u=9000)])
+        self.assertEqual(self.sync([note(1, "手機改的", u=3000, by="m-1")], {self.id: "1000|pc-test"}), ["手機改的（同時改的另一版）", "電腦改的"])
+
+    def test_no_copy_when_only_one_side_changed(self):
+        self.assertEqual(self.sync([note(1, "手機改的", u=3000, by="m-1")], {self.id: "1000|pc-test"}), ["手機改的"])
+
+    def test_no_copy_when_the_words_are_the_same_or_first_pairing(self):
+        self.state.store.put([note(1, "原本的", u=2000, kind="exp")])
+        self.assertEqual(self.sync([note(1, "原本的", u=3000, by="m-1", kind="idea")], {self.id: "1000|pc-test"}), ["原本的"])
+        self.assertEqual(self.sync([note(1, "別的字", u=4000, by="m-1")], {}), ["別的字"])
+        self.assertEqual(self.sync([note(1, "再改", u=5000, by="m-1")], {self.id: 5}), ["再改"])
+
+    def test_deleted_on_one_side_edited_on_the_other(self):
+        self.state.store.put([note(1, "電腦又改了", u=2000)])
+        self.assertEqual(self.sync([{"id": self.id, "t": "note", "u": 3000, "c": 1000, "by": "m-1", "x": 1}], {self.id: "1000|pc-test"}), ["電腦又改了（同時改的另一版）"])
+
+
+class FakeTray:
+    made = []
+
+    def __init__(self, callback, icon_path=None):
+        self.callback, self.notes, self.stopped = callback, [], False
+        FakeTray.made.append(self)
+
+    @staticmethod
+    def supported():
+        return True
+
+    def start(self):
+        return True
+
+    def notify(self, title, text):
+        self.notes.append(text)
+
+    def stop(self):
+        self.stopped = True
+
+
+class TrayTest(AppCase):
+    def run_app(self, settings, script, background=True):
+        """script：第幾圈做什麼。時間每問一次就過 5 秒（從 2036-03-12 10:00 開始）。"""
+        FakeTray.made = []
+        paths.save_settings(dict({"device": "pc-test"}, **settings))
+        clock, ticks, opened = [time.mktime((2036, 3, 12, 10, 0, 0, 0, 0, -1))], [0], []
+
+        def now():
+            clock[0] += 5
+            return clock[0]
+
+        def sleep(_):
+            ticks[0] += 1
+            if ticks[0] in script:
+                script[ticks[0]](FakeTray.made[0] if FakeTray.made else None)
+            if ticks[0] > 400:
+                raise KeyboardInterrupt
+        real = time.localtime
+        with mock.patch.object(app.time, "time", side_effect=now), mock.patch.object(app.time, "localtime", side_effect=lambda t=None: real(clock[0] if t is None else t)):
+            app.start(background=background, opener=lambda *a: opened.append(a), sleep=sleep, tray=FakeTray, restart=lambda: None)
+        return ticks[0], opened
+
+    def test_icon_opens_a_window_and_quits(self):
+        ticks, opened = self.run_app({"background": True}, {3: lambda t: t.callback("show"), 10: lambda t: t.callback("quit")})
+        self.assertEqual((ticks, len(opened)), (10, 1))
+        self.assertTrue(FakeTray.made[0].stopped)
+        self.assertFalse(os.path.exists(app.run_path()))
+
+    def test_reminder_shows_as_a_notification(self):
+        store = Store(paths.data_dir({}), "pc-test").load()
+        store.put([todo(1, "換液氮", date="2036-03-12", at="10:01")])
+        self.run_app({"background": True}, {60: lambda t: t.callback("quit")})
+        self.assertEqual(FakeTray.made[0].notes, ["10:01　換液氮"])
+
+    def test_no_icon_when_it_does_not_stay(self):
+        self.assertEqual(app.start(background=True, tray=FakeTray, opener=lambda *a: None), 0)
+        FakeTray.made = []
+        self.run_app({}, {}, background=False)                                # 視窗一直沒開起來 → 自己結束
+        self.assertEqual(FakeTray.made, [])
+
+    def test_menu(self):
+        items = [i for i in tray.menu_items() if i[0]]
+        self.assertEqual({i for i, _ in items}, set(tray.ACTIONS))
+
+    @unittest.skipUnless(sys.platform.startswith("win"), "只在 Windows")
+    def test_real_icon_starts_notifies_and_stops(self):
+        t = tray.Tray(lambda a: None, icon_path=app.taskbar.icon_path())
+        try:
+            self.assertTrue(t.start(), t.error)
+            self.assertTrue(t.notify("Daybook 測試", "測試"))
+        finally:
+            t.stop()
+        self.assertFalse(t._thread.is_alive())
+
+
+class SignInTest(PhoneCase):
+    def test_follows_both_switches(self):
+        self.state.set_background(True)
+        self.assertTrue(self.auto.on)
+        self.p.turn_on()
+        self.state.set_background(False)
+        self.assertTrue(self.auto.on)                                         # 手機同步還開著
+        self.p.do("off")
+        self.assertFalse(self.auto.on)
+
+    def test_moved_program_folder_updates_the_command(self):
+        self.state.set_background(True)
+        with mock.patch.object(self.auto, "enable") as again:
+            self.state.sync_autostart()
+        again.assert_called_once()
+        self.assertFalse(autostart.supported())                               # 測試不碰真的登錄檔
+
+
+del AppCase, PhoneCase, ServerCase                                           # 不要在這裡再跑一次別人的測試

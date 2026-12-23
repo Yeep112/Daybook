@@ -383,6 +383,38 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .phone-row b { color: var(--ink); }
 .acts.gap { margin-top: 14px; }
 
+/* 標註照片 */
+.draw { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #14191c; color: #fff; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
+.draw-stage { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; }
+.draw canvas { display: block; max-width: 100%; max-height: 100%; touch-action: none; cursor: crosshair; border-radius: 4px; }
+.draw-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; padding: 10px; background: #1d2428; }
+.draw-group { display: flex; align-items: center; gap: 6px; }
+.draw-tool { min-height: 40px; padding: 0 12px; border: 1px solid #48545b; border-radius: 8px; background: transparent; color: #fff; white-space: nowrap; }
+.draw-tool[aria-pressed="true"], .draw-tool.main { background: #fff; color: #14191c; font-weight: 600; }
+.draw-tool:disabled { opacity: .4; }
+.draw-color { width: 34px; height: 34px; padding: 0; border: 3px solid #1d2428; border-radius: 50%; box-shadow: 0 0 0 1.5px #48545b; }
+.draw-color[aria-pressed="true"] { box-shadow: 0 0 0 3px #fff; }
+.draw-text { display: flex; gap: 8px; padding: 10px; background: #1d2428; }
+.draw-text input { flex: 1 1 auto; min-width: 0; height: 40px; border: 0; border-radius: 8px; padding: 0 12px; font-size: 16px; background: #fff; color: #14191c; }
+html.kb-open .draw { bottom: var(--kb, 0px); }
+.dialog p.say.small { margin-top: 6px; font-size: 13px; }
+
+/* 列印、存成 PDF */
+.print { display: none; }
+@page { margin: 16mm; }
+@media print {
+  body { background: #fff; color: #000; }
+  body > *:not(.print) { display: none !important; }
+  .print { display: block; font-size: 11pt; line-height: 1.6; }
+  .print h1 { font-size: 18pt; }
+  .print h2 { font-size: 13pt; margin: 14pt 0 4pt; border-bottom: 1px solid #999; break-after: avoid; }
+  .print-note { margin: 6pt 0 10pt; }
+  .print-note p { white-space: pre-wrap; }
+  .print .when { font-size: 9pt; color: #555; }
+  .print-pics { display: flex; flex-wrap: wrap; gap: 6pt; margin-top: 4pt; }
+  .print-pics img { max-width: 48%; max-height: 90mm; break-inside: avoid; }
+}
+
 /* 多選 */
 .selbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 30; display: flex; align-items: center; gap: 6px; min-height: var(--nav-h); padding: 6px 4px calc(6px + env(safe-area-inset-bottom, 0px)) var(--pad); background: var(--sheet); border-top: 1.5px solid var(--margin); }
 .selbar .n { flex: 1 1 auto; min-width: 0; font-size: 14px; color: var(--ink-2); }

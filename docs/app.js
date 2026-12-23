@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, P = root.DaybookPics, Y = root.DaybookSync, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, P = root.DaybookPics, Y = root.DaybookSync, D = root.DaybookDraw, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar;
   var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", jlimit: 60, bq: "", fold: {}, calMonth: "" };
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [] };
@@ -63,6 +63,7 @@
     check: ["M4 12l5 5L20 6"],
     close: ["M6 6l12 12", "M18 6L6 18"],
     photo: ["M4 7h4l2-3h4l2 3h4v12H4z", "c12,13,3.4"],
+    bell: ["M6 16V11a6 6 0 0 1 12 0v5l2 2H4z", "M10 21h4"],
     form: ["M6 3h12v18H6z", "M9 8h6", "M9 12h6", "M9 16h3"]
   };
   var SVG = "http://www.w3.org/2000/svg";
@@ -141,13 +142,13 @@
 
   // ------------------------------------------------------------ 提示、小視窗
   var toastTimer = 0;
-  function toast(msg, actionLabel, fn) {
+  function toast(msg, actionLabel, fn, stay) {
     root.clearTimeout(toastTimer);
     $toast.textContent = "";
     add($toast, h("span", { text: msg }));
     if (actionLabel) add($toast, h("button", { type: "button", text: actionLabel, onclick: function () { hideToast(); fn(); } }));
     $toast.hidden = false;
-    toastTimer = root.setTimeout(hideToast, actionLabel ? 7000 : 3500);
+    toastTimer = root.setTimeout(hideToast, stay || (actionLabel ? 7000 : 3500));
   }
   function hideToast() { $toast.hidden = true; }
 
@@ -287,6 +288,7 @@
       meta.push(h("span", { class: "late", text: C.fmtShort(it.date) + "　延 " + C.diffDays(it.date, today) + " 天" }));
     } else if (o.date && it.date && !it.done) meta.push(h("span", { text: C.fmtRel(it.date, today) }));
     if (o.doneOn && it.done && it.doneOn) meta.push(h("span", { text: C.fmtRel(it.doneOn, today) + "做完" }));
+    if (it.at && !it.done) meta.push(h("span", { class: "rep" }, icon("bell"), it.at));
     if (it.rep) meta.push(h("span", { class: "rep" }, icon("repeat"), C.repName(it.rep)));
     var row;
     if (sel) {
@@ -331,7 +333,7 @@
   function openTodo(id) {
     var it = S.map[id];
     if (!it || it.x) return;
-    var f = { text: it.text, date: it.date, rep: it.rep };
+    var f = { text: it.text, date: it.date, rep: it.rep, at: it.at || "" };
     openDialog("修改待辦", function (dlg, api) {
       var ta = h("textarea", { class: "box-input", rows: "2", "data-first": true, "aria-label": "待辦內容", value: f.text });
       ta.addEventListener("input", function () { f.text = ta.value; api.dirty(); });
@@ -344,13 +346,15 @@
         });
       }
       var err = h("p", { class: "say", hidden: true, text: "待辦不能是空的。要拿掉請按「刪除」。" });
+      var at = remindRow(function () { return f.at; }, function (v) { f.at = v; api.dirty(); }, function () { return !!f.date; });
       add(dlg, [ta, err,
         h("label", { class: "lab", text: "哪一天" }),
-        whenChips(function () { return f.date; }, function (v) { f.date = v; if (!v) f.rep = ""; paintRep(); }, api),
+        whenChips(function () { return f.date; }, function (v) { f.date = v; if (!v) f.rep = ""; paintRep(); at.paint(); }, api),
+        at.el,
         h("label", { class: "lab", text: "重複（做完以後自動排下一次）" }), repWrap,
         h("div", { class: "acts" },
           h("button", { class: "btn primary", type: "button", text: "儲存", onclick: function () {
-            var next = C.edit(it, { text: f.text, date: f.date, rep: f.date ? f.rep : "" }, S.ctx());
+            var next = C.edit(it, { text: f.text, date: f.date, rep: f.date ? f.rep : "", at: f.date ? f.at : "" }, S.ctx());
             if (!next) { err.hidden = false; ta.focus(); return; }
             closeDialog();
             save([next]);
@@ -360,6 +364,38 @@
           h("button", { class: "btn danger", type: "button", text: "刪除", onclick: function () { closeDialog(); removeWithUndo(it, "這項待辦"); } }))]);
       paintRep();
     });
+  }
+
+  /** 提醒時間那一列。手機的網站 App 沒有推播伺服器就跳不出通知，所以講明白是誰會提醒。 */
+  function remindRow(get, set, dated) {
+    var t = h("input", { class: "pick", type: "time", "aria-label": "提醒時間", value: get() }), say = h("p", { class: "say small" });
+    var off = h("button", { class: "btn small", type: "button", text: "不用提醒", onclick: function () { t.value = ""; set(""); paint(); } }), keep = h("div");
+    function paint() {
+      t.disabled = !dated();
+      off.hidden = !get();
+      keep.textContent = "";
+      say.textContent = !dated() ? "先選好哪一天，才能設提醒。" : !get() ? "" : S.mode !== "pc" ? (Y.paired ? "到時間由電腦跳通知；手機開著 Daybook 時也會說。" : "Daybook 開著的時候會說。要跳通知需要電腦版。")
+        : S.info.stay ? "到時間會跳 Windows 通知。" : "Daybook 開著的時候會說。";
+      if (S.mode === "pc" && dated() && get() && !S.info.stay && S.info.canStay) {
+        add(keep, h("button", { class: "btn small", type: "button", text: "關掉視窗也要提醒", onclick: function () {
+          S.pc.background(true).then(function () { toast("好了：Daybook 會留在右下角，到時間跳通知"); paint(); }).catch(function () { toast("沒有設定成功"); });
+        } }));
+      }
+    }
+    t.addEventListener("change", function () { set(C.isHm(t.value) ? t.value : ""); paint(); });
+    paint();
+    return { el: h("div", null, h("label", { class: "lab", text: "提醒" }), h("div", { class: "row-line" }, t, off, keep), say), paint: paint };
+  }
+
+  var told = {};
+  function remindHere() {                                      // 畫面開著時自己說（電腦在背景跑的話，由右下角的通知說）
+    if (S.mode === "pc" && S.info.stay) return;
+    var today = S.today(), hm = C.hm(new Date()), list = S.items().filter(function (it) {
+      return it.t === "todo" && !it.done && it.date === today && it.at && it.at <= hm && C.diffMin(it.at, hm) < 60 && told[it.id] !== today + it.at;
+    });
+    if (!list.length) return;
+    list.forEach(function (it) { told[it.id] = today + it.at; });
+    toast("提醒　" + (list.length > 1 ? "有 " + list.length + " 項到時間了：" : "") + list[0].text.slice(0, 60), "知道了", function () { go("#/day"); }, 300000);           // 人可能不在螢幕前：留 5 分鐘
   }
 
   function addTodo(text, date) {
@@ -383,7 +419,7 @@
     return b;
   }
 
-  function openPhotos(ids, at) {
+  function openPhotos(ids, at, noteId) {
     openDialog("照片", function (dlg) {
       var img = h("img", { class: "photo", alt: "" }), n = h("span", { class: "n" }), url = "", now = null;
       function show(i) {
@@ -403,6 +439,7 @@
       add(dlg, [img, h("div", { class: "acts" },
         many ? iconBtn("left", "上一張", function () { show(at - 1); }) : null, many ? iconBtn("right", "下一張", function () { show(at + 1); }) : null, n,
         h("span", { class: "grow" }),
+        noteId ? h("button", { class: "btn", type: "button", text: "標註", onclick: function () { if (now) drawOn(noteId, ids[at], now); } }) : null,
         h("button", { class: "btn", type: "button", text: "存成檔案", onclick: function () { if (now) giveFile("daybook-photo-" + ids[at].slice(0, 6) + ".jpg", now, "image/jpeg"); } }),
         h("button", { class: "btn", type: "button", "data-first": true, text: "關閉", onclick: closeDialog }))]);
       if (many) {
@@ -410,6 +447,23 @@
         dlg.addEventListener("keydown", function (e) { if (e.key === "ArrowLeft") show(at - 1); else if (e.key === "ArrowRight") show(at + 1); });
       }
       show(at);
+    });
+  }
+
+  /** 在照片上標註：存成新的一張，排在原圖後面（原圖留著）。 */
+  function drawOn(noteId, picId, blob) {
+    var n = S.map[noteId];
+    if (!n || n.x) return;
+    if ((n.pics || []).length >= C.MAX.pics) { toast("這筆日誌已經有 " + C.MAX.pics + " 張照片了，先拿掉一張再標註"); return; }
+    D.open(blob, function (made) {
+      P.shrink(made).then(function (pic) {
+        var cur = S.map[noteId], pics;
+        if (!cur || cur.x) return null;
+        S.holdPic(pic);
+        pics = (cur.pics || []).slice();
+        pics.splice(pics.indexOf(picId) + 1, 0, pic.id);
+        return saveNote(C.edit(cur, { pics: pics }, S.ctx())).then(function () { closeDialog(); toast("標註存成新的一張，原圖還在"); });
+      }).catch(function () { toast("標註沒有存成功，再試一次"); });
     });
   }
 
@@ -498,7 +552,7 @@
   function noteRow(n) {
     var body = tap(h("div", { class: "body", "aria-label": "修改這筆日誌" },
                      h("div", { class: "text" }, n.kind !== "log" ? h("span", { class: "kind " + n.kind, text: C.kindName(n.kind) }) : null, rich(n.text)),
-                     n.pics ? h("div", { class: "thumbs" }, n.pics.map(function (id, i) { return thumb(id, "照片 " + (i + 1), function () { openPhotos(n.pics, i); }); })) : null),
+                     n.pics ? h("div", { class: "thumbs" }, n.pics.map(function (id, i) { return thumb(id, "照片 " + (i + 1), function () { openPhotos(n.pics, i, n.id); }); })) : null),
                    function () { openNote(n.id); });
     var row = h("div", { class: "row note", "data-id": n.id }, h("div", { class: "gut", text: n.time }), body);
     if (T.coarse()) T.swipe(row, { left: { label: "刪除", cls: "del", run: function () { removeWithUndo(n, "這筆日誌"); } }, right: null });
@@ -732,7 +786,8 @@
     days.forEach(function (d) { total += d.notes.length; });
     var head = h("header", { class: "sheet-head" },
       h("div", { class: "head-main" }, h("h1", { class: "title", text: "日誌" }),
-        h("p", { class: "subtitle", text: filtered ? "找到 " + total + " 筆" : total ? "一共 " + total + " 筆" : "每天寫的都會排在這裡" })));
+        h("p", { class: "subtitle", text: filtered ? "找到 " + total + " 筆" : total ? "一共 " + total + " 筆" : "每天寫的都會排在這裡" })),
+      total && !T.coarse() ? h("div", { class: "head-tools" }, h("button", { class: "btn small", type: "button", text: S.mode === "pc" ? "做成簡報、PDF" : "存成 PDF", onclick: openExport })) : null);
 
     var rows = h("div", { class: "rows" });
     var q = h("input", { class: "line-input", type: "search", "data-keep": "journal-q", placeholder: "找日誌、待辦、記事本", "aria-label": "搜尋", value: state.jq });
@@ -755,6 +810,13 @@
 
     var tags = C.allTags(items).slice(0, 12);
     if (state.jtag && !tags.some(function (t) { return t.tag.toLowerCase() === state.jtag.toLowerCase(); })) tags.unshift({ tag: state.jtag, n: 0 });
+    if (state.jtag && S.mode === "pc" && /^[A-Za-z0-9_.-]{1,30}$/.test(state.jtag) && (S.info.apps || []).length) {
+      add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "row-line" }, S.info.apps.map(function (a) {
+        return h("button", { class: "btn small", type: "button", text: "在 " + a.name + " 打開 " + state.jtag, onclick: function () {
+          S.pc.openIn(a.id, state.jtag).then(function (r) { toast(r.ok ? "已傳給 " + a.name + "：打開或切到它，就會開 " + state.jtag : "傳不過去"); }).catch(function () { toast("傳不過去"); });
+        } });
+      })))));
+    }
     if (tags.length) {
       var tchips = h("div", { class: "chips" });
       tags.forEach(function (t) {
@@ -792,6 +854,73 @@
     }
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
+  }
+
+  // ------------------------------------------------------------ 匯出給組會：PowerPoint（電腦版）、PDF（瀏覽器的列印）
+  function openExport() {
+    var today = S.today(), f = { from: C.addDays(today, -6), to: today, tag: state.jtag };
+    openDialog("把日誌做成簡報、PDF", function (dlg) {
+      var a = h("input", { class: "pick", type: "date", "aria-label": "從哪一天", value: f.from }), b = h("input", { class: "pick", type: "date", "aria-label": "到哪一天", value: f.to });
+      var tag = h("select", { class: "pick", "aria-label": "哪個標籤" }, h("option", { value: "", text: "全部的日誌" }),
+        C.allTags(S.items()).map(function (t) { return h("option", { value: t.tag, text: "只要 #" + t.tag }); }));
+      tag.value = f.tag;
+      if (!tag.value) f.tag = tag.value = "";
+      var say = h("p", { class: "say" }), quick = h("div", { class: "chips" }), acts = h("div", { class: "acts" });
+      function list() {
+        return S.items().filter(function (n) { return n.t === "note" && n.date >= f.from && n.date <= f.to && (!f.tag || C.hasTag(n, f.tag)); })
+          .sort(function (x, y) { return x.date + x.time < y.date + y.time ? -1 : x.date + x.time > y.date + y.time ? 1 : x.c - y.c; });
+      }
+      function paint() {
+        a.value = f.from; b.value = f.to;
+        quick.textContent = "";
+        [["最近一週", 6], ["最近兩週", 13], ["最近一個月", 30]].forEach(function (q) {
+          var from = C.addDays(today, -q[1]);
+          add(quick, h("button", { class: "chip", type: "button", "aria-pressed": f.from === from && f.to === today ? "true" : "false", text: q[0], onclick: function () { f.from = from; f.to = today; paint(); } }));
+        });
+        var l = list(), pics = 0;
+        l.forEach(function (n) { pics += (n.pics || []).length; });
+        say.textContent = l.length ? l.length + " 筆日誌" + (pics ? "、" + pics + " 張照片" : "") + (S.mode === "pc" ? "。簡報：有照片的一筆一頁，沒照片的同一天併在一頁。" : "。") : "這段時間沒有日誌。";
+        acts.querySelectorAll("[data-need]").forEach(function (x) { x.disabled = !l.length; });
+      }
+      function day(el, k) { el.addEventListener("change", function () { if (C.isYmd(el.value)) { f[k] = el.value; if (f.from > f.to) f[k === "from" ? "to" : "from"] = el.value; } paint(); }); }
+      day(a, "from"); day(b, "to");
+      tag.addEventListener("change", function () { f.tag = tag.value; paint(); });
+      add(acts, [S.mode === "pc" ? h("button", { class: "btn primary", type: "button", "data-need": true, text: "存成 PowerPoint", onclick: function (e) {
+          var btn = e.currentTarget;
+          btn.disabled = true;
+          S.pc.pptx(f).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
+            .catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
+        } }) : null,
+        h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(); closeDialog(); printNotes(l, f); } }),
+        h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })]);
+      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容" }), tag, say, acts]);
+      paint();
+    });
+  }
+
+  function printNotes(list, f) {
+    var box = h("div", { class: "print", id: "print" }, h("h1", { text: "日誌" + (f.tag ? "　#" + f.tag : "") }), h("p", { text: C.fmtLong(f.from) + (f.from === f.to ? "" : " 到 " + C.fmtLong(f.to)) }));
+    var day = "", urls = [], waits = [];
+    list.forEach(function (n) {
+      if (n.date !== day) { day = n.date; add(box, h("h2", { text: C.fmtLong(day) })); }
+      var pics = h("div", { class: "print-pics" });
+      (n.pics || []).forEach(function (id) {
+        waits.push(S.pic(id).then(function (b) {
+          if (!b) return null;
+          var u = root.URL.createObjectURL(b), img = h("img", { alt: "" });
+          urls.push(u); pics.appendChild(img);
+          return new Promise(function (ok) { img.onload = img.onerror = ok; img.src = u; });
+        }).catch(function () {}));
+      });
+      add(box, h("div", { class: "print-note" }, h("span", { class: "when", text: n.time + (n.kind !== "log" ? "　" + C.kindName(n.kind) : "") }), h("p", { text: n.text }), pics));
+    });
+    function off() { root.removeEventListener("afterprint", off); box.remove(); urls.forEach(function (u) { root.URL.revokeObjectURL(u); }); }
+    toast("正在準備…印表機選「另存為 PDF」就是 PDF");
+    Promise.all(waits).then(function () {
+      doc.body.appendChild(box);
+      root.addEventListener("afterprint", off);
+      root.setTimeout(function () { hideToast(); root.print(); }, 60);
+    });
   }
 
   // ------------------------------------------------------------ 記事本
@@ -1283,7 +1412,7 @@
         var b = e && e.currentTarget;
         if (b) b.disabled = true;
         if (what === "on") body.appendChild(h("p", { text: "正在請 Tailscale 設定，最多等半分鐘…" }));
-        S.pc.phone(what, id).then(paint).catch(function () { toast("沒有設定成功，再試一次"); if (b) b.disabled = false; });
+        S.pc.phone(what, id).then(function (p) { paint(p); if (what === "on" || what === "off") return S.refresh(); }).catch(function () { toast("沒有設定成功，再試一次"); if (b) b.disabled = false; });
       };
     }
     function paint(p) {
@@ -1408,6 +1537,13 @@
             S.pc.resetFolder().then(function (r) { if (r.changed) { toast("已放回預設位置"); S.refresh().then(function () { render(true); }); } else if (r.error) toast(r.error); })
               .catch(function () { toast("沒有換成功"); });
           } }))));
+      if (info.canStay) {
+        add(box, h("div", { class: "set" }, h("h2", { text: "提醒" }),
+          h("p", { text: "待辦可以設提醒時間（點那一項 → 提醒）。" + (info.stay ? "Daybook 會留在右下角的小圖示裡，到時間跳 Windows 通知。" : "現在只有視窗開著的時候會說。") }),
+          pickRow("關掉視窗以後", [["0", "整個結束"], ["1", "留在右下角，到時間提醒"]], info.background ? "1" : "0", function (v) {
+            S.pc.background(v === "1").then(function () { render(true); }).catch(function () { toast("沒有設定成功"); });
+          }), info.background || !info.stay ? null : h("p", { text: "手機同步開著，所以現在一定會留在背景。" })));
+      }
       add(box, pcSyncBox());
       if (info.phoneUrl) {
         add(box, h("div", { class: "set", id: "phone-alone" }, h("h2", { text: "手機單獨用（不同步）" }),
@@ -1540,12 +1676,14 @@
     S.go = null;
     applyTheme();                                              // Yeep Hub 的深淺色可能剛換
     if (!g) return;
-    if (g.date && C.isYmd(g.date)) go("#/day/" + g.date);
+    if (g.new === "todo") openQuick("todo");
+    else if (g.date && C.isYmd(g.date)) go("#/day/" + g.date);
     else if (g.tag) { state.jtag = String(g.tag).slice(0, 30); state.jq = ""; state.jkind = ""; go("#/journal"); }
     else if (g.view === "todos" || g.view === "journal" || g.view === "book") go("#/" + g.view);
   }
 
   function tick() {                                            // 過了午夜：「今天」那一頁跟著換
+    remindHere();
     var today = S.today();
     if (today === lastToday) return;
     var was = lastToday;
@@ -1596,6 +1734,7 @@
     doc.addEventListener("focusout", function (e) { if (e.target.removeAttribute) e.target.removeAttribute("data-moved"); });
     doc.addEventListener("keydown", function (e) {
       if (T.typing(e.target)) e.target.setAttribute("data-moved", "1");       // 已經開始打字或移動游標：不要再搬
+      if (doc.querySelector(".draw")) return;
       var peek = doc.querySelector(".peek");
       if (e.key === "Escape" && peek) peek.click();
       else if (e.key === "Escape" && $layer.firstChild) closeDialog();

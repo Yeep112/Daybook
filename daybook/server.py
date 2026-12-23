@@ -16,6 +16,9 @@ API（都回 JSON）：
   GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
   POST /api/put {items}        存（合併後寫進自己的檔）
   GET／POST /api/phone {do}    手機同步的設定（開、關、配對碼、移除某一支；phone.py）
+  POST /api/background-run {on}  關掉視窗後留在背景（提醒用）
+  POST /api/open-in {app, sample}  請別的 Yeep 軟體打開這個樣品
+  POST /api/pptx {from, to, tag}   這段日誌做成 PowerPoint
   POST /api/alive、/api/bye    視窗還在、視窗要關了（帶視窗的代號 w；主程式據此決定什麼時候結束）
   POST /api/open-folder、/api/pick-folder、/api/reset-folder   資料夾：打開、換、放回預設
   POST /api/raise              第二次點圖示：請已經開著的那一個把視窗叫出來
@@ -40,7 +43,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ROOT, __version__, hub, paths
+from . import ROOT, __version__, hub, paths, slides
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -77,13 +80,16 @@ class State:
         self.on_change = None                # 資料變了以後叫（寫 Yeep Hub 卡片的數字）
         self.on_focus = None                 # 視窗回到前面時叫，回傳 Yeep Hub 要它去哪（dict）
         self.phone = None                    # 手機同步（phone.Phone；app.py 接上）
+        self.auto = None                     # 登入時自動啟動（autostart；app.py 接上）
+        self.can_notify = False              # 右下角的小圖示放好了，跳得出通知
         self.pick = pick or pick_folder
         self.open_folder = open_folder or open_folder_window
 
     def info(self) -> dict:
         folder = self.store.folder
         return {"version": __version__, "device": self.store.device, "dataDir": folder, "hubTheme": hub.theme(),
-                "phoneUrl": paths.phone_url(),
+                "phoneUrl": paths.phone_url(), "apps": hub.friends(),
+                "background": bool(self.settings.get("background")), "stay": self.stay, "canStay": bool(self.auto and self.auto.supported()),
                 "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
 
     def ui(self) -> dict:
@@ -102,6 +108,26 @@ class State:
             self.settings["ui"] = cur
             paths.save_settings(self.settings)
         return True
+
+    @property
+    def stay(self) -> bool:
+        """關掉視窗以後要不要留在背景：開了手機同步，或使用者要提醒。"""
+        return bool(self.settings.get("background")) or bool(self.phone and self.phone.on)
+
+    def set_background(self, on):
+        with self.lock:
+            self.settings["background"] = bool(on)
+            paths.save_settings(self.settings)
+        self.sync_autostart()
+
+    def sync_autostart(self):
+        """要留在背景 → 登入 Windows 時自動打開（指令舊了就換新）；不用 → 拿掉。使用者在工作管理員關掉的是另一個記號，不會被打開。"""
+        if self.auto is None or not self.auto.supported():
+            return
+        if not self.stay:
+            self.auto.disable()
+        elif self.auto.current() != self.auto.command():
+            self.auto.enable()
 
     def changed(self):
         if self.on_change:
@@ -360,6 +386,17 @@ class Handler(BaseHTTPRequestHandler):
             if applied:
                 st.changed()
             return self._json({"rev": rev, "applied": len(applied)})
+        if path == "/api/background-run":
+            st.set_background(body.get("on"))
+            return self._json({"info": st.info()})
+        if path == "/api/open-in":                             # 用別的 Yeep 軟體打開這個樣品（只傳編號）
+            return self._json({"ok": hub.open_in(body.get("app"), body.get("sample"))})
+        if path == "/api/pptx":
+            try:
+                data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"))
+            except (OSError, ValueError) as e:
+                return self._json({"error": f"簡報做不出來：{e}"}, 500)
+            return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})
         if path == "/api/prefs":
             return self._json({}) if st.set_ui(body.get("k"), body.get("v")) else self._json({"error": "prefs"}, 400)
         if path in ("/api/pic", "/api/background"):

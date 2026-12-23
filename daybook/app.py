@@ -1,8 +1,9 @@
 """Daybook 電腦版的主程式：開小伺服器 → 開視窗 → 視窗關了就結束。
-開了「手機同步」（phone.py，預設關）的電腦才會留在背景：登入 Windows 時以 --background 打開（沒有視窗），手機隨時連得到。
+開了「手機同步」（phone.py）或「在背景提醒」的電腦才會留在背景（兩個都預設關）：登入 Windows 時以 --background 打開（沒有視窗），
+右下角有小圖示（tray.py），可以從那裡打開、結束。
 
     python -m daybook                 打開 Daybook（雙擊 Daybook.pyw 一樣）
-    python -m daybook --background    沒有視窗，只等手機同步（登入 Windows 時自動；手機同步沒開就直接結束）
+    python -m daybook --background    沒有視窗，留在背景（登入 Windows 時自動；沒有開手機同步、也沒有開提醒就直接結束）
     python -m daybook --shortcut      建立桌面和開始功能表的捷徑（安裝捷徑.bat）
     python -m daybook --selftest      自我檢查：在暫存資料夾裡開伺服器、存一筆、讀回來（雲端測試在真的 Windows／Mac 上跑）
     python -m daybook --demo-data 資料夾   把編的假資料寫進一個空的資料夾（截圖用；daybook/demo.py）
@@ -24,10 +25,12 @@ import time
 import urllib.error
 import urllib.request
 
-from . import ROOT, __version__, hub, paths, shortcut, taskbar, window
+from . import ROOT, __version__, autostart, hub, paths, shortcut, taskbar, window
 from .phone import Phone
 from .server import State, serve
+from .remind import Reminder
 from .store import Store, backup
+from .tray import Tray
 from .yeep_core import receivemark
 
 BYE_GRACE = 3            # 視窗說再見後幾秒內沒有再回來（重新整理會馬上回來）就結束
@@ -101,11 +104,13 @@ def relaunch(root=ROOT, popen=subprocess.Popen):
                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags)
 
 
-def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, background=False, restart=relaunch):
+def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, background=False, restart=relaunch, tray=Tray):
     os.makedirs(paths.home(), exist_ok=True)
     other = None if no_window else running_instance()
-    if background and (other or not (paths.load_settings().get("phone") or {}).get("on")):
-        return 0                                              # 已經開著，或手機同步關了
+    if background:
+        asked = paths.load_settings()
+        if other or not (asked.get("background") or (asked.get("phone") or {}).get("on")):
+            return 0                                          # 已經開著，或沒有要留在背景了
     if other:
         try:
             if not taskbar.focus_window():                    # Windows：直接把開著的視窗叫到前面；叫不到（或別的系統）就請它再開一個
@@ -127,9 +132,11 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
     state.on_change = lambda: hub.write_status(state.store, running=not background or window_open(state, time.time()))
     state.on_focus = hub.take_open
     state.phone = Phone(state)
+    state.auto = autostart
     if state.phone.on:
         state.phone.start()
-        state.phone.refresh_autostart()
+    if state.stay:
+        state.sync_autostart()
     srv = serve(state)
     port = srv.server_address[1]
     url = f"http://127.0.0.1:{port}/?k={state.key}"
@@ -142,6 +149,8 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
     hub.announce()
     hub.write_status(store, running=not background)
     state.go = hub.take_open()
+    todo = []                                                 # 小圖示選了什麼：交給下面的迴圈做
+    icon, remind = None, Reminder()
     proc, fresh, checked, again, day = None, NewVersion(), 0.0, False, time.strftime("%Y%m%d")
     try:
         if no_window:
@@ -162,12 +171,33 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
                 if (seconds > 0 and now - t0 > seconds) or (state.bye and should_stop(state, now)):
                     break
                 continue
+            if state.stay and icon is None and tray.supported():
+                icon = tray(todo.append, icon_path=taskbar.icon_path())
+                state.can_notify = icon.start()
+            elif icon is not None and not state.stay:
+                icon.stop()
+                icon, state.can_notify = None, False
+            quit_now = False
+            while todo:
+                act = todo.pop(0)
+                if act == "quit":
+                    quit_now = True
+                elif act == "new":
+                    state.go = {"new": "todo"}
+                if act in ("show", "new") and not (window_open(state, now) and taskbar.focus_window()):
+                    state.raise_window = True
+            if quit_now:
+                break
             if state.raise_window:
                 state.raise_window = False
                 proc = (opener or window.open_ui)(url, os.path.join(paths.home(), "window"))
                 state.bye, state.started = 0.0, now
                 taskbar.tag_window()
-            if state.phone.on:                                # 留在背景等手機；換了新版、又沒有視窗開著 → 自己重開
+            if now - checked > 20:                            # 提醒：有小圖示就跳通知（視窗開著時畫面自己也會說）
+                for line in remind.check(state.store, now):
+                    if icon is not None:
+                        icon.notify("Daybook 提醒", line)
+            if state.stay:                                    # 留在背景；換了新版、又沒有視窗開著 → 自己重開
                 if now - checked > 20:
                     checked = now
                     if time.strftime("%Y%m%d") != day:        # 一直開著、過了一天：每天的備份和卡片上的數字照做
@@ -181,12 +211,16 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
                         again = True
                         break
                 continue
+            if now - checked > 20:
+                checked = now
             exited = proc is not None and proc.poll() is not None
             if should_stop(state, now, exited):
                 break
     except KeyboardInterrupt:
         pass
     finally:
+        if icon is not None:
+            icon.stop()
         state.phone.stop()
         srv.shutdown()
         srv.server_close()

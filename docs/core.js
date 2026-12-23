@@ -19,7 +19,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 2;                                                       // 2：日誌有照片（pics）、記事有「日誌範本」（tpl）；1 的檔照讀
+  var FORMAT = 3;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）。舊的檔照讀
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -73,6 +73,8 @@
     t.setDate(Math.min(day, last));
     return ymd(t);
   }
+
+  function diffMin(a, b) { return (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); }      // "09:30" → "10:00" 是 30
 
   function weekday(s) { return WEEKDAYS[parseYmd(s).getDay()]; }
 
@@ -172,6 +174,7 @@
       o.doneOn = o.done ? (isYmd(raw.doneOn) ? raw.doneOn : (o.date || ymd(new Date(o.u)))) : "";
       o.rep = o.date && (raw.rep === "day" || raw.rep === "week" || raw.rep === "month") ? raw.rep : "";
       if (okId(raw.src)) o.src = raw.src;
+      if (o.date && isHm(raw.at)) o.at = raw.at;
       o.tags = tagsOf(o.text);
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
@@ -232,7 +235,7 @@
   function makeTodo(f, ctx) {
     var date = isYmd(f.date) ? f.date : "";
     return clean(stamp({ id: f.id || newId(), t: "todo", c: ctx.now, text: f.text, date: date, done: false,
-                         rep: f.rep || "", src: f.src }, null, ctx));
+                         rep: f.rep || "", src: f.src, at: f.at }, null, ctx));
   }
 
   function makeNote(f, ctx) {
@@ -280,7 +283,7 @@
         var nid = derivedId(it.id + ":" + nd);
         var prev = map[nid];
         if (!prev || prev.x) {                                          // 已經有了（別台裝置先打勾）就不再產生；被拿掉過的重新放回來
-          var nt = makeTodo({ id: nid, text: it.text, date: nd, rep: it.rep, src: it.id }, ctx);
+          var nt = makeTodo({ id: nid, text: it.text, date: nd, rep: it.rep, src: it.id, at: it.at }, ctx);
           if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
           nt.c = nt.u;
           out.push(nt);
@@ -595,7 +598,7 @@
   return {
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
-    ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, addMonths: addMonths,
+    ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,

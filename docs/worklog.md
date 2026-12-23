@@ -15,9 +15,25 @@
 - **Yeep Hub 卡片上的截圖**：現在是 v0.1.0 的畫面（Yeep Hub v0.44.0 用雲端 Windows 拍的）；Daybook 發佈後想換新畫面就在 Yeep Hub 那邊重拍。
 - GitHub 右邊 About 的網址：Claude 改不了 repo 設定，要使用者自己點（About 旁的齒輪 → 勾 Use your GitHub Pages website）。
 - 從 Tallomi 還沒搬的：密碼鎖（原因見 v0.2.0「沒有搬的」）。
-- 提醒（到時間跳通知）：手機的網站 App 要通知得靠推播伺服器，和「不連任何地方」衝突；電腦版可以在開著的時候提醒。先問使用者要不要。
-- 和 Magic Tool 互通：Magic Tool v0.98.0 有「▶ 在 Daybook 看紀錄」；反過來（點 `#編號` 打開 Magic Tool 的樣品）還沒做。
+- 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
+
+## v0.5.0（2026-12-23）— 提醒、右下角小圖示、做成簡報／PDF、照片標註、同時改的留副本、打開 Magic Tool 樣品｜狀態：已推 pending（接在還沒收的 v0.2.0～v0.4.0 後面）
+
+使用者 20:12「繼續完善」：把上一則列的可改進項目接著做（真的用 iPhone 連過才知道的、Yeep Hub 卡片重拍除外）。
+
+- **提醒**：待辦多一格 `at`（HH:MM，要有日期；`FORMAT` 3，舊的照讀；重複的待辦下一次帶著同樣的時間）。電腦：`daybook/remind.py` 每 20 秒看一次，說過的記在 `reminded.json`（重開不再說；改了時間會再說；
+  一次超過三項併成一則）。畫面開著、程式沒有留在背景時由畫面自己說（`remindHere`，停 5 分鐘：一開始 7 秒就不見，人離開一下就錯過）。手機只有開著時會說，畫面上寫明白。
+- **留在背景**：`State.stay` ＝ 手機同步開著，或 `settings.json` 的 `background`（設定 →「關掉視窗以後」）。登入自動啟動跟著 `stay`（`State.sync_autostart`，取代 v0.4.0 的 `Phone.refresh_autostart`）。
+- **小圖示**：`daybook/tray.py` 從 Yeep Hub 的 `yeephub/tray.py` 改來（只有 Windows；只有留在背景時才放）。選單只把動作丟進清單，由 `app.py` 的迴圈做。「結束」會真的結束，手機同步要到下次打開才有。
+- **簡報、PDF**：`daybook/slides.py` 用 yeep-core 的 `pptx`（這版多 vendor 一個模組）；有照片的一筆一頁、最多四張一頁；沒照片的同一天併一頁；字照寬度折行、13 行換頁（PowerPoint 的自動縮字要點進去才會動，不能靠它）。
+  PDF 是瀏覽器的列印（`printNotes`、`@media print`），不用多一套程式。手機不放這顆按鈕。
+- **標註**：`docs/draw.js`；座標記在照片上（不是螢幕上）；存成新的一張排在原圖後面，**原圖不動**（實驗照片不能被蓋掉）。
+- **同時改過**：手機送東西時帶 `base`（上次看到電腦那邊是哪一版）；電腦發現兩邊都從同一版改過、字不一樣 → 沒被留下的那一版做成副本（`phone.spares`；id 用算的，斷線重送不會多一份）。只有手機↔電腦有；
+  兩台電腦走同步資料夾的還是只留比較晚的（沒有 base 可以比）。
+- **Magic Tool**：篩出 `#編號` 時多一顆「在 Magic Tool 打開」（`hub.open_in`，只傳編號；也認 LowTempAnalysis）。只有那個軟體在這台電腦打開過才出現（`yeepmsg.announced`）。Magic Tool 那邊本來就會收。
+- 檔案：新的 `daybook/remind.py`、`slides.py`、`tray.py`、`docs/draw.js`、`tests/test_background.py`；改 `app.py`、`server.py`、`phone.py`、`store.py`、`hub.py`、`docs/`、測試、`daybook/yeep_core/`（多 `pptx`）。
+- 沒在真的電腦上看過：小圖示和通知的樣子（雲端 Windows 有真的放圖示、跳通知，但沒有截圖）；簡報是用 LibreOffice 轉圖看的，沒用 PowerPoint 開過。
 
 ## v0.4.0（2026-12-23）— 手機和電腦自動同步（自己的 Tailscale）｜狀態：已推 pending（接在還沒收的 v0.2.0、v0.3.0 後面）
 

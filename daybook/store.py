@@ -31,7 +31,7 @@ import shutil
 import threading
 import time
 
-FORMAT = 2                                  # 2：日誌有照片（pics）、記事有「日誌範本」（tpl）；1 的檔照讀
+FORMAT = 3                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 PREFIX, SUFFIX = "daybook-", ".jsonl"
@@ -85,6 +85,8 @@ def clean(raw):
                    rep=raw.get("rep") if date and raw.get("rep") in REPS else "", tags=tags)
         if isinstance(raw.get("src"), str) and _ID.match(raw["src"]):
             out["src"] = raw["src"]
+        if date and isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
+            out["at"] = raw["at"]
     elif t == "note":
         text = _s(raw.get("text"), MAX_TEXT).strip()
         date = _ymd(raw.get("date"))
@@ -344,6 +346,21 @@ class Store:
         for small, data in ((True, thumb), (False, full)):
             write_once(self.pic_path(pid, small), data)
         return True
+
+    def due(self, today, hm) -> list:
+        """今天到這個時間為止該提醒、還沒做的待辦（早的在前）。"""
+        with self._lock:
+            out = [it for it in self.map.values() if not it.get("x") and it["t"] == "todo" and not it.get("done")
+                   and it.get("date") == today and it.get("at") and it["at"] <= hm]
+        return sorted(out, key=lambda it: (it["at"], it["c"]))
+
+    def notes(self, first="", last="", tag="") -> list:
+        """這段日期（含頭尾）的日誌，照時間排；tag：只要內容有 #tag 的（不分大小寫）。"""
+        want = re.compile("#" + re.escape(tag) + r"(?![^\s#，。、,.;；：:!?！？()（）\[\]{}<>\"'「」『』\\/])", re.I) if tag else None
+        with self._lock:
+            out = [it for it in self.map.values() if not it.get("x") and it["t"] == "note" and (not first or it["date"] >= first)
+                   and (not last or it["date"] <= last) and (not want or want.search(it.get("text", "")))]
+        return sorted(out, key=lambda it: (it["date"], it["time"], it["c"]))
 
     def stats(self, today) -> dict:
         out = {"today": 0, "late": 0, "done": 0, "someday": 0}

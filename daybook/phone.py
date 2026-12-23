@@ -26,6 +26,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import autostart, paths, server, tailnet
+from .store import clean, newer
 
 PORT = 48788
 CODE_TTL, MAX_WRONG, MAX_DEVICES = 300, 5, 10
@@ -42,6 +43,34 @@ def local_port() -> int:
 
 def _hash(token) -> str:
     return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def _words(it) -> str:
+    return "" if it.get("x") else (str(it.get("title") or "") + "\n" + str(it.get("text") or "")).strip()
+
+
+def spares(store, items, base, now_ms) -> list:
+    """手機送來的和電腦現在的「都從同一版改過、字不一樣」→ 沒被留下的那一版做成副本，字不會不見。
+    base：手機上次看到電腦那邊是哪一版（id → "時間|誰改的"）；沒有 base（第一次配對）就照平常合併。"""
+    out = []
+    for raw in items:
+        new = clean(raw)
+        cur = store.map.get(new["id"]) if new else None
+        seen = base.get(new["id"]) if new else None
+        if not cur or not isinstance(seen, str) or seen == f"{cur['u']}|{cur['by']}" or (new["u"], new["by"]) == (cur["u"], cur["by"]):
+            continue
+        lost = cur if newer(new, cur) else new
+        kept = new if lost is cur else cur
+        if not _words(lost) or _words(lost) == _words(kept):
+            continue
+        one = dict(lost, id=hashlib.sha256(f"{lost['id']}:{lost['u']}:{lost['by']}".encode("utf-8")).hexdigest()[:16], u=now_ms, by=store.device)
+        one.pop("src", None)
+        if lost["t"] == "page":
+            one["title"] = (lost.get("title") or "沒有標題")[:100] + "（同時改的另一版）"
+        else:
+            one["text"] = lost["text"][:19000 if lost["t"] == "note" else 480] + "（同時改的另一版）"
+        out.append(one)
+    return out
 
 
 class Phone:
@@ -111,7 +140,7 @@ class Phone:
             return self.info()
         self.problem = ""
         self._save(on=True, url=got["url"])
-        self.auto.enable()
+        self.state.sync_autostart()
         return self.info()
 
     def turn_off(self) -> dict:
@@ -120,16 +149,11 @@ class Phone:
         self._save(on=False)
         self._code = None
         ok = self.net.turn_off(port)
-        self.auto.disable()
+        self.state.sync_autostart()
         self.stop()
         self.problem = "" if ok else "Daybook 已經不收手機的連線了，但 Tailscale 那邊的設定沒有拿掉（不影響安全）。"
         self.link = ""
         return self.info()
-
-    def refresh_autostart(self):
-        """程式資料夾搬過、Python 換過：開機啟動的指令跟著改。使用者自己在工作管理員關掉的不會被打開（那是另一個記號）。"""
-        if self.on and self.auto.supported() and self.auto.current() != self.auto.command():
-            self.auto.enable()
 
     # ------------------------------------------------------------ 配對
     def new_code(self) -> dict:
@@ -204,9 +228,11 @@ class Phone:
         items = body.get("items")
         if not isinstance(items, list) or len(items) > server.MAX_ITEMS:
             raise ValueError("items")
+        base = body.get("base") if isinstance(body.get("base"), dict) else {}
         with st.lock:
             changed = bool(st.store.refresh())                 # 別台電腦（同步資料夾）剛帶進來的，手機也一起拿到
-            changed = bool(st.store.put(items)) or changed
+            spare = spares(st.store, items, base, int(self.clock() * 1000))
+            changed = bool(st.store.put(items + spare)) or changed
             rev = body.get("rev")
             same = body.get("epoch") == st.store.epoch and isinstance(rev, int) and 0 <= rev <= st.store.rev
             out = {"epoch": st.store.epoch, "rev": st.store.rev, "full": not same, "items": st.store.since(rev) if same else st.store.all()}

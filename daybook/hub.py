@@ -89,6 +89,29 @@ def take_open() -> dict:
         return {}
 
 
+FRIENDS = {"magictool": "Magic Tool", "lowtempanalysis": "LowTempAnalysis"}
+_SAMPLE = re.compile(r"^[A-Za-z0-9_.-]{1,30}$")
+
+
+def friends() -> list:
+    """這台電腦上打開過、收得到樣品編號的軟體：[{"id", "name"}]。"""
+    try:
+        seen = yeepmsg.announced()
+        return [{"id": i, "name": n} for i, n in FRIENDS.items() if i in seen]
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def open_in(app_id, sample) -> bool:
+    """請那個軟體打開這個樣品（只傳編號；它打開或切回前面時才會去開）。"""
+    if app_id not in FRIENDS or not isinstance(sample, str) or not _SAMPLE.match(sample):
+        return False
+    try:
+        return bool(yeepmsg.send(app_id, "open", HUB_ID, {"sample": sample}))
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def theme():
     """"light"／"dark"；Yeep Hub 沒開共用外觀 → None。"""
     try:

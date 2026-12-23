@@ -61,6 +61,7 @@ class PhoneCase(unittest.TestCase):
         self.settings = {"device": "pc-test"}
         self.state = server.State(Store(paths.data_dir(self.settings), "pc-test").load(), self.settings)
         self.net, self.auto = Net(), Auto()
+        self.state.auto = self.auto
         self.p = self.state.phone = phone.Phone(self.state, net=self.net, auto=self.auto, clock=lambda: self.now)
         self.addCleanup(self.p.stop)
 
@@ -136,12 +137,6 @@ class SwitchTest(PhoneCase):
         with mock.patch.dict(os.environ, {"DAYBOOK_PHONE_PORT": str(s.getsockname()[1])}):
             self.assertFalse(self.p.start())
         self.assertIn("占用", self.p.problem)
-
-    def test_moved_program_folder_updates_the_sign_in_command(self):
-        self.on()
-        with mock.patch.object(self.auto, "enable") as again:
-            self.p.refresh_autostart()
-        again.assert_called_once()
 
 
 class PairTest(PhoneCase):

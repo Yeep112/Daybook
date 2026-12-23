@@ -535,6 +535,84 @@
     "tpl": true,
     "tags": []
    }
+  },
+  {
+   "name": "待辦的提醒時間",
+   "raw": {
+    "id": "aaaaaaaaat01",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "換液氮",
+    "done": false,
+    "date": "2036-01-02",
+    "at": "14:30"
+   },
+   "expect": {
+    "id": "aaaaaaaaat01",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "text": "換液氮",
+    "date": "2036-01-02",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": [],
+    "at": "14:30"
+   }
+  },
+  {
+   "name": "沒有日期就沒有提醒",
+   "raw": {
+    "id": "aaaaaaaaat02",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "換液氮",
+    "done": false,
+    "at": "14:30"
+   },
+   "expect": {
+    "id": "aaaaaaaaat02",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "text": "換液氮",
+    "date": "",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
+  },
+  {
+   "name": "時間不對的不要",
+   "raw": {
+    "id": "aaaaaaaaat03",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "換液氮",
+    "done": false,
+    "date": "2036-01-02",
+    "at": "24:00"
+   },
+   "expect": {
+    "id": "aaaaaaaaat03",
+    "t": "todo",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "text": "換液氮",
+    "date": "2036-01-02",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
   }
  ],
  "merges": [

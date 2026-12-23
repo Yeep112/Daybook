@@ -47,9 +47,9 @@
   function items(round) {
     var list = [], size = 0;
     unsent().some(function (it) { list.push(it); size += JSON.stringify(it).length; return size > CHUNK; });
-    var sent = {};
-    list.forEach(function (it) { sent[it.id] = it; });
-    return call("sync/run", { epoch: mem.epoch, rev: mem.rev, items: list }, 60000).then(json).then(function (got) {
+    var sent = {}, base = {};                                   // base：上次看到電腦那邊是哪一版（兩邊都改過的，電腦會把沒留下的做成副本）
+    list.forEach(function (it) { sent[it.id] = it; if (mem.pc[it.id]) base[it.id] = mem.pc[it.id]; });
+    return call("sync/run", { epoch: mem.epoch, rev: mem.rev, items: list, base: base }, 60000).then(json).then(function (got) {
       if (got.full) { mem.pc = {}; mem.pics = {}; }             // 電腦重開過、或換了資料夾：以它現在有的重新對一次
       list.forEach(function (it) { mem.pc[it.id] = stamp(it); });
       (got.items || []).forEach(function (raw) {                // 電腦那邊比較舊的（時鐘不一樣被拉回來）不算，免得一直重送

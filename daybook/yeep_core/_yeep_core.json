@@ -6,6 +6,7 @@
     "__init__.py": "682fb6c4e6d4",
     "ghauth.py": "00d3fdc28c2b",
     "hubstatus.py": "711471654183",
+    "pptx.py": "3dbacf616add",
     "prepush.py": "e66a3d515537",
     "receivemark.py": "830825604b78",
     "testguard.py": "875715cb47fd",
