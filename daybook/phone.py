@@ -26,7 +26,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import autostart, paths, server, tailnet
-from .store import clean, newer
+from .store import clean, newer, spare, ver, words
 
 PORT = 48788
 CODE_TTL, MAX_WRONG, MAX_DEVICES = 300, 5, 10
@@ -45,10 +45,6 @@ def _hash(token) -> str:
     return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
 
 
-def _words(it) -> str:
-    return "" if it.get("x") else (str(it.get("title") or "") + "\n" + str(it.get("text") or "")).strip()
-
-
 def spares(store, items, base, now_ms) -> list:
     """手機送來的和電腦現在的「都從同一版改過、字不一樣」→ 沒被留下的那一版做成副本，字不會不見。
     base：手機上次看到電腦那邊是哪一版（id → "時間|誰改的"）；沒有 base（第一次配對）就照平常合併。"""
@@ -57,19 +53,13 @@ def spares(store, items, base, now_ms) -> list:
         new = clean(raw)
         cur = store.map.get(new["id"]) if new else None
         seen = base.get(new["id"]) if new else None
-        if not cur or not isinstance(seen, str) or seen == f"{cur['u']}|{cur['by']}" or (new["u"], new["by"]) == (cur["u"], cur["by"]):
+        if not cur or not isinstance(seen, str) or seen == ver(cur) or ver(new) == ver(cur):
             continue
         lost = cur if newer(new, cur) else new
         kept = new if lost is cur else cur
-        if not _words(lost) or _words(lost) == _words(kept):
+        if not words(lost) or words(lost) == words(kept):
             continue
-        one = dict(lost, id=hashlib.sha256(f"{lost['id']}:{lost['u']}:{lost['by']}".encode("utf-8")).hexdigest()[:16], u=now_ms, by=store.device)
-        one.pop("src", None)
-        if lost["t"] == "page":
-            one["title"] = (lost.get("title") or "沒有標題")[:100] + "（同時改的另一版）"
-        else:
-            one["text"] = lost["text"][:19000 if lost["t"] == "note" else 480] + "（同時改的另一版）"
-        out.append(one)
+        out.append(spare(lost, now_ms, store.device))
     return out
 
 

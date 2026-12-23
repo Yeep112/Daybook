@@ -23,6 +23,7 @@
 from __future__ import annotations
 
 import glob
+import hashlib
 import json
 import os
 import re
@@ -31,7 +32,7 @@ import shutil
 import threading
 import time
 
-FORMAT = 3                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）。舊的檔照讀
+FORMAT = 4                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 PREFIX, SUFFIX = "daybook-", ".jsonl"
@@ -42,6 +43,7 @@ MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS = 500, 20000, 120, 40, 20
 DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
 _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_VER = re.compile(r"^\d+\|")
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -63,6 +65,39 @@ def _ymd(v):
     return v
 
 
+def _pics(raw) -> list:
+    out = []
+    for p in raw if isinstance(raw, list) else []:
+        if isinstance(p, str) and _ID.match(p) and p not in out and len(out) < MAX_PICS:
+            out.append(p)
+    return out
+
+
+def ver(it) -> str:
+    """這一版的記號：時間|誰改的。"""
+    return f"{it['u']}|{it['by']}"
+
+
+def words(it) -> str:
+    return "" if it.get("x") else (str(it.get("title") or "") + "\n" + str(it.get("text") or "")).strip()
+
+
+def spare_id(lost) -> str:
+    return hashlib.sha256(f"{lost['id']}:{lost['u']}:{lost['by']}".encode("utf-8")).hexdigest()[:16]
+
+
+def spare(lost, now_ms, device) -> dict:
+    """兩邊同時改過、沒被留下的那一版 → 副本。id 用算的：兩台電腦各自做也只會有一份。"""
+    one = dict(lost, id=spare_id(lost), u=now_ms, by=device)
+    for k in ("src", "b"):
+        one.pop(k, None)
+    if lost["t"] == "page":
+        one["title"] = (lost.get("title") or "沒有標題")[:100] + "（同時改的另一版）"
+    else:
+        one["text"] = lost["text"][:19000 if lost["t"] == "note" else 480] + "（同時改的另一版）"
+    return one
+
+
 def clean(raw):
     """檔案裡、畫面送來的一個項目 → 整理好的 dict；看不懂的回 None。畫面那邊（core.js 的 clean）會再整理一次。"""
     if not isinstance(raw, dict):
@@ -71,6 +106,8 @@ def clean(raw):
     if not (isinstance(iid, str) and _ID.match(iid)) or t not in TYPES or not _num(u):
         return None
     out = {"id": iid, "t": t, "u": int(u), "by": _s(raw.get("by"), MAX_BY), "c": int(raw["c"]) if _num(raw.get("c")) else int(u)}
+    if isinstance(raw.get("b"), str) and len(raw["b"]) <= 60 and _VER.match(raw["b"]):
+        out["b"] = raw["b"]                                # 從哪一版改來的（時間|誰）：看得出兩台是不是同時改
     if raw.get("x"):
         out["x"] = 1
         return out
@@ -91,10 +128,7 @@ def clean(raw):
         text = _s(raw.get("text"), MAX_TEXT).strip()
         date = _ymd(raw.get("date"))
         hm = raw.get("time")
-        pics = []
-        for p in raw.get("pics") if isinstance(raw.get("pics"), list) else []:
-            if isinstance(p, str) and _ID.match(p) and p not in pics and len(pics) < MAX_PICS:
-                pics.append(p)
+        pics = _pics(raw.get("pics"))
         if not (text or pics) or not date or not (isinstance(hm, str) and _HM.match(hm)):
             return None
         out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
@@ -103,9 +137,12 @@ def clean(raw):
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
-        if not title and not text.strip():
+        pics = _pics(raw.get("pics"))
+        if not title and not text.strip() and not pics:
             return None
         out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)
+        if pics:
+            out["pics"] = pics
         if raw.get("tpl"):
             out["tpl"] = True
     return out
@@ -189,6 +226,8 @@ class Store:
         self.rev = 0
         self.epoch = ""                      # 這一次讀進來的代號：換了（重開、換資料夾）手機就知道 rev 要重新算
         self._seen = {}
+        self._from = {}                      # 每一版是從哪一版改來的：id → {記號: 上一版的記號}
+        self._heads = {}                     # 每個檔（每台裝置）裡，每一項最後的樣子：路徑 → {id: 項目}
         self._own_lines = 0
         self._lock = threading.RLock()
 
@@ -216,17 +255,60 @@ class Store:
             os.makedirs(self.folder, exist_ok=True)
             self.map, self.revs, self.rev, self._seen = {}, {}, 0, {}
             self.epoch = secrets.token_hex(6)
+            self._from, self._heads = {}, {}
             own, pulled = [], []
             for path in self.files():
                 rows = read_lines(path)
                 if path == self.own_path:
                     own = rows
                 self._take(rows, pulled)
+                self._learn(path, rows)
                 self._seen[path] = _sig(path)
             self._own_lines = len(own)
             self._fix_pulled(pulled)
             self._compact_if_long(own)
+            self._keep_both()
         return self
+
+    # ------------------------------------------------------------ 兩台電腦同時改了同一項
+    def _learn(self, path, rows) -> set:
+        """記下這個檔裡每一版的來歷和最後那一版。回傳最後那一版變了的 id。"""
+        heads, moved = self._heads.setdefault(path, {}), set()
+        for raw in rows:
+            it = clean(raw)
+            if it is None:
+                continue
+            if it.get("b"):
+                self._from.setdefault(it["id"], {})[ver(it)] = it["b"]
+            if newer(it, heads.get(it["id"])):
+                heads[it["id"]] = it
+                moved.add(it["id"])
+        return moved
+
+    def _before(self, it) -> list:
+        """這一版之前的每一版（照紀錄檔裡看得到的往回找）。"""
+        links, out, at = self._from.get(it["id"], {}), [], it.get("b")
+        while at and at not in out:
+            out.append(at)
+            at = links.get(at)
+        return out
+
+    def _keep_both(self, only=None) -> list:
+        """每台裝置的檔裡最後那一版，如果和現在留下的是「從同一版分開改的」、字又不一樣 → 做成副本。回傳新做的。
+        看不出來是不是同時改的（舊版寫的、紀錄整理過）就不做：寧可少一份副本，也不要一直冒出來。"""
+        made = []
+        for heads in list(self._heads.values()):
+            for iid in (only if only is not None else list(heads)):
+                lost, kept = heads.get(iid), self.map.get(iid)
+                if lost is None or kept is None or ver(lost) == ver(kept) or not words(lost) or words(lost) == words(kept):
+                    continue
+                if spare_id(lost) in self.map:                 # 做過了（或使用者已經把副本刪掉）
+                    continue
+                before, after = self._before(lost), self._before(kept)
+                if ver(lost) in after or ver(kept) in before or not set(before) & set(after):
+                    continue
+                made += self.put([spare(lost, self._now_ms(), self.device)])
+        return made
 
     def _fix_pulled(self, pulled):
         """時間被拉回現在的項目（某台電腦的時鐘快太多）：把拉回後的版本寫進自己的檔，之後每次讀到的都一樣。"""
@@ -237,14 +319,18 @@ class Store:
     def refresh(self) -> list:
         """有沒有哪個檔變了（別台電腦同步進來的、或有人放了檔）；回傳因此變了的項目。"""
         with self._lock:
-            changed = []
+            changed, moved = [], set()                         # moved：別台改過的，就算這台的比較新也要看是不是同時改
             for path in self.files():
                 sig = _sig(path)
                 if sig != self._seen.get(path):
                     self._seen[path] = sig
                     pulled = []
-                    changed += self._take(read_lines(path), pulled)
+                    rows = read_lines(path)
+                    changed += self._take(rows, pulled)
+                    moved |= self._learn(path, rows)
                     self._fix_pulled(pulled)
+            if moved:
+                changed += self._keep_both(moved)
             return changed
 
     def _append(self, items):
@@ -273,6 +359,7 @@ class Store:
                 os.fsync(f.fileno())
             except OSError:
                 pass
+        self._learn(path, items)
         self._own_lines += len(items)
         self._seen[path] = _sig(path)
 
@@ -330,6 +417,50 @@ class Store:
             return target
 
     # ------------------------------------------------------------ 照片
+    def photos(self, now=None) -> dict:
+        """照片佔多少、哪些沒有人用。剛存一天內的不算沒人用（日誌可能還在同步過來的路上）。"""
+        now = self.clock() if now is None else now
+        with self._lock:
+            used = {p for it in self.map.values() if not it.get("x") for p in it.get("pics") or []}
+        full, size, loose = {}, 0, []
+        try:
+            entries = list(os.scandir(os.path.join(self.folder, PHOTOS)))
+        except OSError:
+            entries = []
+        for e in entries:
+            m = re.match(r"^([a-z0-9]{8,32})(-s)?\.jpg$", e.name)
+            if not m:
+                continue
+            try:
+                st = e.stat()
+            except OSError:
+                continue
+            size += st.st_size
+            one = full.setdefault(m.group(1), [0, 0.0])
+            one[0] += st.st_size
+            one[1] = max(one[1], st.st_mtime)
+        for pid, (n, t) in full.items():
+            if pid not in used and now - t > 86400:
+                loose.append({"id": pid, "bytes": n, "day": time.strftime("%Y-%m-%d", time.localtime(t))})
+        loose.sort(key=lambda x: (x["day"], x["id"]), reverse=True)
+        return {"count": len(full), "bytes": size, "loose": loose}
+
+    def drop_photos(self, ids) -> int:
+        """刪掉沒有人用的照片（使用者按了才會叫）。先重讀一次別台的檔，有人在用的、剛存的一律不刪。回傳刪了幾張。"""
+        self.refresh()
+        ok = {x["id"] for x in self.photos()["loose"]}
+        n = 0
+        for pid in ids if isinstance(ids, list) else []:
+            if isinstance(pid, str) and pid in ok:
+                for small in (True, False):
+                    try:
+                        os.remove(self.pic_path(pid, small))
+                    except FileNotFoundError:
+                        pass
+                ok.discard(pid)
+                n += 1
+        return n
+
     def pic_path(self, pid, small=False) -> str:
         """照片的路徑；代號不對 → ""（不會跑出 photos 資料夾）。"""
         if not (isinstance(pid, str) and _ID.match(pid)):

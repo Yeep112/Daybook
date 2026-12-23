@@ -110,13 +110,15 @@
     });
   }
 
-  function idbRun(stores, mode, work) {
+  /** 送出就 commit：畫面先顯示、硬碟慢幾毫秒，這時關掉頁面會漏存（v0.6.0 量過：60 次漏 10 次）。work 會等回應再送的（游標）要給 later。 */
+  function idbRun(stores, mode, work, later) {
     return new Promise(function (resolve, reject) {
       var tx, out;
       try { tx = S._db.transaction(stores, mode); } catch (e) { reject(e); return; }
       tx.oncomplete = function () { resolve(out); };
       tx.onerror = tx.onabort = function () { reject(tx.error || new Error("寫入被中斷")); };
       out = work(tx);
+      if (mode === "readwrite" && !later && tx.commit) try { tx.commit(); } catch (e) { /* 舊的瀏覽器自己會寫完，只是慢一點 */ }
     });
   }
 
@@ -241,7 +243,7 @@
         if (!used[cur.key] && cur.value.at < old) cur.delete();
         cur.continue();
       };
-    });
+    }, true);
   }
 
   // ------------------------------------------------------------ 背景圖片：只在這台裝置，不進備份檔
@@ -258,7 +260,7 @@
   // ------------------------------------------------------------ 電腦版：同一台電腦上的 Daybook 程式
   function api(path, body) {
     var opt = { method: body === undefined ? "GET" : "POST", headers: { "X-Daybook-Key": S._key }, cache: "no-store" };
-    if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+    if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); opt.keepalive = opt.body.length < 20000; }      // 關視窗的那一刻也送得完（瀏覽器規定 64 KB 以內）
     return root.fetch(path, opt).then(function (r) {
       if (!r.ok) throw new Error("HTTP " + r.status);
       return r.json();
@@ -308,6 +310,8 @@
         return r.json().then(function (d) { throw new Error(d.error || "簡報做不出來"); });
       });
     },
+    photos: function () { return api("/api/photos"); },
+    dropPhotos: function (ids) { return api("/api/photos", { ids: ids }); },
     phone: function (what, id) { return what ? api("/api/phone", { do: what, id: id || "" }) : api("/api/phone"); },
     bye: function () {
       try {

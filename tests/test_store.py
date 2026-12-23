@@ -1,9 +1,11 @@
 """電腦版的資料：每台各寫各的檔、合起來看；和畫面（docs/core.js）對同一組資料有一樣的結果。"""
 import json
 import os
+import shutil
 import unittest
 
 from daybook import store as S
+from daybook.store import Store
 from tests.helpers import ROOT, note, tmpdir, todo
 
 NOW = 1_800_000_000          # 固定一個時間（2027 年），不跟今天綁死
@@ -50,6 +52,112 @@ class ParityTest(unittest.TestCase):
                 self.assertEqual(len(pulled), m["pulled"], m["name"])
 
 
+class TwoComputersTest(unittest.TestCase):
+    """兩台電腦共用一個同步資料夾：各自離線時同時改了同一項，沒留下的那一版要留成副本。"""
+
+    def setUp(self):
+        self.a_dir, self.b_dir = tmpdir(self, "a"), tmpdir(self, "b")
+        self.now = 2_000_000_000.0
+        self.a, self.b = self.open("a"), self.open("b")
+
+    def open(self, who):
+        return Store(self.a_dir if who == "a" else self.b_dir, "pc-" + who, clock=lambda: self.now).load()
+
+    def carry(self):
+        """同步軟體：把每台自己的檔抄到另一邊。"""
+        for src, dst, name in ((self.a_dir, self.b_dir, "daybook-pc-a.jsonl"), (self.b_dir, self.a_dir, "daybook-pc-b.jsonl")):
+            if os.path.exists(os.path.join(src, name)):
+                shutil.copyfile(os.path.join(src, name), os.path.join(dst, name))
+
+    def write(self, store, text, u, **kw):
+        old = store.map.get(note(1)["id"])
+        store.put([note(1, text, u=u, by=store.device, **dict({"b": f"{old['u']}|{old['by']}"} if old else {}, **kw))])
+
+    def texts(self, store):
+        return sorted(i["text"] for i in store.all() if not i.get("x"))
+
+    def start(self):
+        self.write(self.a, "原本", 1000)
+        self.carry()
+        self.b.refresh()
+
+    def test_both_edited(self):
+        self.start()
+        self.write(self.a, "甲改", 2000)
+        self.write(self.a, "甲再改", 2500)
+        self.write(self.b, "乙改", 3000)
+        self.carry()
+        self.a.refresh()
+        self.b.refresh()
+        want = ["乙改", "甲再改（同時改的另一版）"]
+        self.assertEqual(self.texts(self.a), want)
+        self.assertEqual(self.texts(self.b), want)
+        self.carry()                                                       # 兩台各做了一份：代號一樣，合起來還是一份
+        self.a.refresh()
+        self.b.refresh()
+        self.assertEqual(self.texts(self.a), want)
+        self.assertEqual(self.texts(self.open("a")), want)
+        copy = next(i for i in self.a.all() if i["text"].startswith("甲"))
+        self.now += 10
+        self.a.put([{"id": copy["id"], "t": "note", "u": int(self.now * 1000) + 5, "c": 1, "by": "pc-a", "x": 1}])
+        self.assertEqual(self.texts(self.open("a")), ["乙改"])                # 副本刪掉了就不會再冒出來
+
+    def test_found_when_the_program_opens(self):
+        self.start()
+        self.write(self.a, "甲改", 2000)
+        self.write(self.b, "乙改", 3000)
+        self.carry()
+        self.assertEqual(self.texts(self.open("a")), ["乙改", "甲改（同時改的另一版）"])
+
+    def test_one_after_the_other_is_not_a_conflict(self):
+        self.start()
+        for i in range(4):
+            self.write(self.a, f"甲{i}", 2000 + i * 100)
+            self.carry()
+            self.b.refresh()
+            self.write(self.b, f"乙{i}", 2050 + i * 100)
+            self.carry()
+            self.a.refresh()
+        self.assertEqual(self.texts(self.a), ["乙3"])
+        self.assertEqual(self.texts(self.open("b")), ["乙3"])
+
+    def test_written_by_an_old_version_is_left_alone(self):
+        self.start()
+        self.write(self.a, "甲改", 2000, b=None)
+        self.write(self.b, "乙改", 3000, b=None)
+        self.carry()
+        self.a.refresh()
+        self.assertEqual(self.texts(self.a), ["乙改"])
+
+    def test_only_a_tick_differs(self):
+        self.start()
+        self.write(self.a, "原本", 2000, kind="exp")
+        self.write(self.b, "原本", 3000, kind="idea")
+        self.carry()
+        self.a.refresh()
+        self.assertEqual(self.texts(self.a), ["原本"])
+
+
+class PhotoSpaceTest(unittest.TestCase):
+    def test_only_unused_and_old_ones_can_go(self):
+        jpg, now = b"\xff\xd8\xff" + b"x" * 100, 2_000_000_000.0
+        s = Store(tmpdir(self, "ph"), "pc", clock=lambda: now).load()
+        self.assertEqual(s.photos(), {"count": 0, "bytes": 0, "loose": []})
+        for pid, age in (("usedbynote", 9), ("usedbypage", 9), ("oldloose01", 9), ("newloose01", 0.1), ("hersphoto1", 9)):
+            s.put_pic(pid, jpg, jpg)
+            for small in (True, False):
+                os.utime(s.pic_path(pid, small), (now - age * 86400,) * 2)
+        s.put([note(1, "a", pics=["usedbynote"]), {"id": "page000001", "t": "page", "u": 5, "c": 5, "by": "pc", "title": "p", "text": "", "pics": ["usedbypage"]}])
+        self.assertEqual((s.photos()["count"], s.photos()["bytes"]), (5, 5 * 206))
+        self.assertEqual({x["id"] for x in s.photos()["loose"]}, {"oldloose01", "hersphoto1"})
+        with open(os.path.join(s.folder, "daybook-other.jsonl"), "w", encoding="utf-8") as f:       # 按下刪除的時候，別台的日誌剛好同步進來
+            f.write(json.dumps(note(2, "b", by="other", pics=["hersphoto1"])) + "\n")
+        self.assertEqual(s.drop_photos(["oldloose01", "hersphoto1", "usedbynote", "newloose01", "../x", 5]), 1)
+        self.assertFalse(os.path.exists(s.pic_path("oldloose01")))
+        self.assertTrue(all(os.path.exists(s.pic_path(p)) for p in ("hersphoto1", "usedbynote", "usedbypage", "newloose01")))
+        self.assertEqual(s.drop_photos("x"), 0)
+
+
 class StoreTest(unittest.TestCase):
     def make(self, folder=None, device="pc-a"):
         return S.Store(folder or tmpdir(self), device, clock).load()
@@ -59,7 +167,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 3, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 4, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})

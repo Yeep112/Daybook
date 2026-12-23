@@ -383,6 +383,33 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .phone-row b { color: var(--ink); }
 .acts.gap { margin-top: 14px; }
 
+.thumbs.flat { margin-top: 0; }
+.thumb.kept { opacity: .35; outline: 2px solid var(--ok); }
+.editor .thumbs { margin: 8px 0 4px; }
+.head-tools.wrap { flex-wrap: wrap; flex: 0 1 auto; gap: 6px; }
+
+/* 每週回顧的數字 */
+.nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.nums div { font-size: 13px; color: var(--ink-2); }
+.nums b { display: block; font: 600 28px/1.1 var(--num); color: var(--ink); font-variant-numeric: tabular-nums; }
+.nums .warn b { color: var(--late); }
+
+/* 簡報：勾選、排順序 */
+.order { max-height: 34vh; overflow: auto; overscroll-behavior: contain; margin-top: 8px; border: 1px solid var(--rule); border-radius: 8px; }
+.order-row { display: flex; align-items: center; border-bottom: 1px solid var(--rule); }
+.order-row:last-child { border-bottom: 0; }
+.order-row .icon-btn { width: 36px; height: 40px; flex: none; }
+.order-row .icon-btn:disabled { opacity: .25; }
+.order-main { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 4px 4px 4px 10px; border: 0; background: transparent; text-align: left; }
+.order-main .dot-box { flex: none; }
+.order-main .dot-box.on { background: var(--margin); border-color: var(--margin); color: var(--sheet); }
+.order-main .dot-box svg { width: 14px; height: 14px; }
+.order-main .d { flex: none; font: 500 13px/1.4 var(--num); color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.order-main .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.order-main .s { flex: none; font-size: 13px; color: var(--ink-3); }
+.order-row.skip .t, .order-row.skip .d { color: var(--ink-3); text-decoration: line-through; }
+.row.plain .body { padding-left: 0; }
+
 /* 標註照片 */
 .draw { position: fixed; inset: 0; z-index: 80; display: flex; flex-direction: column; background: #14191c; color: #fff; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); }
 .draw-stage { flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; padding: 10px; }
@@ -485,7 +512,7 @@ html.has-bg[data-look="cute"] body::before { display: none; }
   .side { display: block; position: sticky; top: 0; height: 100vh; overflow: auto; padding: 28px 24px 28px 0; }
   .panel { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 16px; margin-bottom: 16px; }
   .panel h2 { font: 600 14px/1.4 var(--font); color: var(--ink-2); margin-bottom: 10px; }
-  .panel .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .panel .nums { grid-template-columns: repeat(3, 1fr); }
   .panel .nums div { font-size: 13px; color: var(--ink-2); }
   .panel .nums b { display: block; font: 600 26px/1.1 var(--num); color: var(--ink); font-variant-numeric: tabular-nums; }
   .panel .nums .warn b { color: var(--late); }

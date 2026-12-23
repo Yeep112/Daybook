@@ -613,6 +613,123 @@
     "rep": "",
     "tags": []
    }
+  },
+  {
+   "name": "記事的照片",
+   "raw": {
+    "id": "aaaaaaaapg01",
+    "t": "page",
+    "u": 5000,
+    "by": "pc-1",
+    "title": "",
+    "text": " ",
+    "pics": [
+     "abcdefgh01",
+     "bad"
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaapg01",
+    "t": "page",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "title": "",
+    "text": " ",
+    "pin": false,
+    "pics": [
+     "abcdefgh01"
+    ],
+    "tags": []
+   }
+  },
+  {
+   "name": "記事沒有字也沒有照片",
+   "raw": {
+    "id": "aaaaaaaapg01",
+    "t": "page",
+    "u": 5000,
+    "by": "pc-1",
+    "title": "",
+    "text": " ",
+    "pics": [
+     "bad"
+    ]
+   },
+   "expect": null
+  },
+  {
+   "name": "從哪一版改來的",
+   "raw": {
+    "id": "aaaaaaaabb01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "b": "4000|pc-2"
+   },
+   "expect": {
+    "id": "aaaaaaaabb01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "c": 5000,
+    "b": "4000|pc-2",
+    "tags": []
+   }
+  },
+  {
+   "name": "從哪一版：格式不對",
+   "raw": {
+    "id": "aaaaaaaabb01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "b": "x|pc"
+   },
+   "expect": {
+    "id": "aaaaaaaabb01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "c": 5000,
+    "tags": []
+   }
+  },
+  {
+   "name": "刪掉的也記得從哪一版",
+   "raw": {
+    "id": "aaaaaaaabb02",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "x": 1,
+    "b": "4000|"
+   },
+   "expect": {
+    "id": "aaaaaaaabb02",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "c": 5000,
+    "b": "4000|",
+    "x": 1
+   }
   }
  ],
  "merges": [

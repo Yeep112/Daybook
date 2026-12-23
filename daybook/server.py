@@ -18,7 +18,8 @@ API（都回 JSON）：
   GET／POST /api/phone {do}    手機同步的設定（開、關、配對碼、移除某一支；phone.py）
   POST /api/background-run {on}  關掉視窗後留在背景（提醒用）
   POST /api/open-in {app, sample}  請別的 Yeep 軟體打開這個樣品
-  POST /api/pptx {from, to, tag}   這段日誌做成 PowerPoint
+  POST /api/pptx {from, to, tag, ids, week}   日誌做成 PowerPoint（ids：照這個順序放這幾筆；week：前面加一頁回顧）
+  GET／POST /api/photos       照片佔多少；刪掉沒有人用的
   POST /api/alive、/api/bye    視窗還在、視窗要關了（帶視窗的代號 w；主程式據此決定什麼時候結束）
   POST /api/open-folder、/api/pick-folder、/api/reset-folder   資料夾：打開、換、放回預設
   POST /api/raise              第二次點圖示：請已經開著的那一個把視窗叫出來
@@ -329,6 +330,8 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 full = background_path()
             return self._file(full)
+        if path == "/api/photos":
+            return self._json(st.store.photos())
         if path == "/api/phone":
             return self._json(st.phone.info() if st.phone else {})
         if path == "/api/ping":
@@ -391,9 +394,15 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"info": st.info()})
         if path == "/api/open-in":                             # 用別的 Yeep 軟體打開這個樣品（只傳編號）
             return self._json({"ok": hub.open_in(body.get("app"), body.get("sample"))})
+        if path == "/api/photos":                              # 刪掉沒有人用的（使用者選的那幾張）
+            try:
+                n = st.store.drop_photos(body.get("ids"))
+            except OSError as e:
+                return self._json({"error": f"刪不掉：{e.strerror or e}"}, 500)
+            return self._json(dict(st.store.photos(), dropped=n))
         if path == "/api/pptx":
             try:
-                data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"))
+                data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")))
             except (OSError, ValueError) as e:
                 return self._json({"error": f"簡報做不出來：{e}"}, 500)
             return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})

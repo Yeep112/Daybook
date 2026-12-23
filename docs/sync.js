@@ -63,7 +63,7 @@
 
   function used() {                                             // 新的日誌先
     var out = [], seen = {};
-    S.items().filter(function (it) { return it.pics; }).sort(function (a, b) { return a.date < b.date ? 1 : -1; })
+    S.items().filter(function (it) { return it.pics; }).sort(function (a, b) { return (a.date || "") < (b.date || "") ? 1 : -1; })
       .forEach(function (it) { it.pics.forEach(function (p) { if (!seen[p]) { seen[p] = 1; out.push(p); } }); });
     return out;
   }

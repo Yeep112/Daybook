@@ -19,7 +19,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 3;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）。舊的檔照讀
+  var FORMAT = 4;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）。舊的檔照讀
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -161,10 +161,19 @@
 
   function okTime(v) { return typeof v === "number" && isFinite(v) && v > 0; }
 
+  function cleanPics(list) {
+    var out = [];
+    (Array.isArray(list) ? list : []).forEach(function (p) { if (okId(p) && out.indexOf(p) < 0 && out.length < MAX.pics) out.push(p); });
+    return out;
+  }
+
+  function verOf(it) { return it.u + "|" + it.by; }
+
   /** 來路不明的資料（匯入的檔、別台裝置的紀錄）→ 整理好的項目；看不懂的回 null。 */
   function clean(raw) {
     if (!raw || typeof raw !== "object" || !okId(raw.id) || TYPES.indexOf(raw.t) < 0 || !okTime(raw.u)) return null;
     var o = { id: raw.id, t: raw.t, u: Math.floor(raw.u), by: str(raw.by, MAX.by), c: okTime(raw.c) ? Math.floor(raw.c) : Math.floor(raw.u) };
+    if (typeof raw.b === "string" && raw.b.length <= 60 && /^\d+\|/.test(raw.b)) o.b = raw.b;      // 從哪一版改來的（時間|誰）：看得出兩台是不是同時改
     if (raw.x) { o.x = 1; return o; }
     if (o.t === "todo") {
       o.text = str(raw.text, MAX.todo).trim();
@@ -178,8 +187,7 @@
       o.tags = tagsOf(o.text);
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
-      var pics = [];
-      (Array.isArray(raw.pics) ? raw.pics : []).forEach(function (p) { if (okId(p) && pics.indexOf(p) < 0 && pics.length < MAX.pics) pics.push(p); });
+      var pics = cleanPics(raw.pics);
       if (!o.text && !pics.length) return null;
       if (pics.length) o.pics = pics;
       o.date = isYmd(raw.date) ? raw.date : ymd(new Date(o.c));
@@ -189,8 +197,10 @@
     } else {
       o.title = str(raw.title, MAX.title).trim();
       o.text = str(raw.text, MAX.text);
-      if (!o.title && !o.text.trim()) return null;
+      var shots = cleanPics(raw.pics);
+      if (!o.title && !o.text.trim() && !shots.length) return null;
       o.pin = !!raw.pin;
+      if (shots.length) o.pics = shots;
       if (raw.tpl) o.tpl = true;
       o.tags = tagsOf(o.title + " " + o.text);
     }
@@ -229,6 +239,7 @@
   function stamp(next, prev, ctx) {
     next.u = prev ? Math.max(ctx.now, prev.u + 1) : ctx.now;         // 時鐘被調回去也一定比上一版新
     next.by = ctx.dev;
+    if (prev) next.b = verOf(prev);
     return next;
   }
 
@@ -245,7 +256,7 @@
   }
 
   function makePage(f, ctx) {
-    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl }, null, ctx));
+    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -533,9 +544,57 @@
     var pgs = pages(items, "");
     if (pgs.length) {
       out.push("# 記事本", "");
-      pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", p.text, ""); });
+      pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", p.text + (p.pics ? "\n（照片 " + p.pics.length + " 張）" : ""), ""); });
     }
     return out.join("\n");
+  }
+
+  // ------------------------------------------------------------ 一個標籤（樣品）的時間軸、每週回顧
+  function noteOrder(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b); }
+
+  /** 有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
+  function tagLine(items, tag) {
+    var out = { name: tag, days: [], someday: [], pages: [], pics: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase();
+    function put(date, it) { (slots[date] = slots[date] || []).push(it); }
+    items.forEach(function (it) {
+      if (!hasTag(it, tag)) return;
+      if (it.t === "note") { out.notes++; put(it.date, it); }
+      else if (it.t === "page") out.pages.push(it);
+      else { out.todos++; if (!it.done) out.open++; var d = it.done ? it.doneOn : it.date; if (d) put(d, it); else out.someday.push(it); }
+      if (it.t === "note") (it.tags || []).forEach(function (x) { if (x.toLowerCase() === key) out.name = x; });
+    });
+    out.days = Object.keys(slots).sort().reverse().map(function (d) {
+      return { date: d, items: slots[d].sort(function (a, b) { return (a.t === "note" ? 1 : 0) - (b.t === "note" ? 1 : 0) || (a.t === "note" ? noteOrder(a, b) : byCreated(a, b)); }) };
+    });
+    out.days.forEach(function (d) { d.items.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); }); });
+    out.pages.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); });
+    return out;
+  }
+
+  /** 那一天所在的那一週：星期一到星期日。 */
+  function weekOf(date) {
+    var from = addDays(date, -((parseYmd(date).getDay() + 6) % 7));
+    return { from: from, to: addDays(from, 6) };
+  }
+
+  /** 每週回顧：done（這週做完的）、notes、tags（這週寫到的標籤和次數）、pics（幾張）、late（到今天還沒做的）、next（下週排了的）。 */
+  function week(items, date, today) {
+    var w = weekOf(date), out = { from: w.from, to: w.to, done: [], notes: [], late: [], next: [], tags: [], pics: 0 }, count = {}, after = addDays(w.to, 7);
+    items.forEach(function (it) {
+      if (it.t === "todo") {
+        if (it.done) { if (it.doneOn >= w.from && it.doneOn <= w.to) out.done.push(it); }
+        else if (it.date && it.date < today && it.date <= w.to) out.late.push(it);
+        else if (it.date > w.to && it.date <= after) out.next.push(it);
+      } else if (it.t === "note" && it.date >= w.from && it.date <= w.to) {
+        out.notes.push(it);
+        out.pics += (it.pics || []).length;
+        (it.tags || []).forEach(function (t) { var k = t.toLowerCase(); count[k] = count[k] || { tag: t, n: 0 }; count[k].n++; });
+      }
+    });
+    out.done.sort(function (a, b) { return a.doneOn < b.doneOn ? -1 : a.doneOn > b.doneOn ? 1 : byCreated(a, b); });
+    out.late.sort(byDateThenCreated); out.next.sort(byDateThenCreated); out.notes.sort(noteOrder);
+    out.tags = Object.keys(count).map(function (k) { return count[k]; }).sort(function (a, b) { return b.n - a.n || (a.tag < b.tag ? -1 : 1); });
+    return out;
   }
 
   // ------------------------------------------------------------ 日誌範本
@@ -596,6 +655,7 @@
   }
 
   return {
+    tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,

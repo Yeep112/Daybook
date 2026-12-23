@@ -101,6 +101,27 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual((n, len(pages)), (0, 1))
         self.assertIn("沒有日誌", pages[0])
 
+    def test_chosen_order(self):
+        for i, (d, t) in enumerate((("2036-03-12", "甲"), ("2036-03-12", "乙"), ("2036-03-13", "丙")), 1):
+            self.store.put([note(i, t, date=d)])
+        ids = [note(i)["id"] for i in (3, 1, 2)]
+        n, pages, _ = self.build("", "", "", ids + ids + ["nothere01", 5])
+        self.assertEqual((n, len(pages)), (3, 2))
+        self.assertIn("丙", pages[0])
+        self.assertLess(pages[1].index("甲"), pages[1].index("乙"))
+        self.assertEqual(self.build("", "", "", [ids[1], ids[0], ids[2]])[1][2].count("乙"), 1)       # 中間隔了別天的：不併回去
+        self.assertEqual(self.build("2036-03-12", "2036-03-13", "", [])[0], 0)
+
+    def test_week_page_comes_first(self):
+        self.store.put([note(1, "量 #A012 和 #a012", date="2036-03-12"), todo(1, "做完的", date="2036-03-11", done=True, doneOn="2036-03-12"),
+                        todo(2, "拖著的\n第二行", date="2036-03-10"), todo(3, "之後的", date="2036-03-20")] + [todo(10 + i, f"第{i}項", date="2036-03-11", done=True, doneOn="2036-03-11") for i in range(20)])
+        n, pages, _ = self.build("2036-03-10", "2036-03-16", "", None, True, "2036-03-14")
+        self.assertEqual((n, len(pages)), (1, 2))
+        for want in ("完成 21 項", "還沒做 1 項", "3/10 拖著的", "#A012（1）", "一共 21 項", "3/10（一） – 3/16（日）"):
+            self.assertIn(want, pages[0])
+        self.assertNotIn("之後的", pages[0])
+        self.assertEqual(len(self.build("2030-01-01", "2030-01-07", "", [], True, "2036-03-14")[1]), 1)      # 沒有日誌也有回顧頁
+
     def test_odd_input(self):
         self.store.put([note(1, "字", date="2036-03-12")])
         self.assertEqual(self.build(None, 5, ["x"])[0], 1)

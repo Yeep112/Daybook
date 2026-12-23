@@ -331,3 +331,28 @@ test("備份檔的照片：不是 JPEG 的不收；舊格式照讀", () => {
   assert.deepEqual(C.picsUsed({ a: n, b: { x: 1 } }), { abcdefgh01: 1 });
   assert.match(C.toMarkdown([n]), /照片 1 張/);
 });
+
+test("樣品的時間軸：日誌、待辦、記事排在一起，大小寫不分", () => {
+  const x = ctx(), n = C.makeNote({ text: "量 #a012", date: "2026-12-20", time: "10:00", pics: ["abcdefgh01"] }, x);
+  const done = C.edit(C.makeTodo({ text: "蒸鍍 #A012", date: "2026-12-01" }, x), { done: true, doneOn: "2026-12-20" }, x);
+  const L = C.tagLine([n, done, C.makeTodo({ text: "#A0123" }, x), C.makeTodo({ text: "沒日期 #A012" }, x), C.makePage({ title: "盒 #A012", text: "", pics: ["abcdefgh02"] }, x)], "A012");
+  assert.deepEqual(L.days.map((d) => [d.date, d.items.map((i) => i.t)]), [["2026-12-20", ["todo", "note"]]]);      // 做完的排在做完那天
+  assert.deepEqual([L.name, L.notes, L.todos, L.open, L.someday.length, L.pages.length], ["a012", 1, 2, 1, 1, 1]);
+  assert.deepEqual(L.pics.map((p) => p.id), ["abcdefgh01", "abcdefgh02"]);
+});
+
+test("每週回顧：星期一到星期日", () => {
+  assert.deepEqual(C.weekOf("2036-03-16"), { from: "2036-03-10", to: "2036-03-16" });          // 星期日算前面那一週
+  assert.deepEqual(C.weekOf("2036-03-10"), { from: "2036-03-10", to: "2036-03-16" });
+  assert.deepEqual(C.weekOf("2036-01-01").from, "2035-12-31");
+  const x = ctx(), t = (date) => C.makeTodo({ text: date, date }, x);
+  const w = C.week([t("2036-03-01"), t("2036-03-11"), t("2036-03-12"), t("2036-03-17"), t("2036-03-23"), t("2036-03-24")], "2036-03-12", "2036-03-12");
+  assert.deepEqual([w.late.map((i) => i.date), w.next.map((i) => i.date)], [["2036-03-01", "2036-03-11"], ["2036-03-17", "2036-03-23"]]);
+});
+
+test("每一版記得是從哪一版改來的", () => {
+  const a = C.makeTodo({ text: "a" }, ctx()), b = C.edit(a, { text: "b" }, ctx({ now: T0 + 5 }));
+  assert.equal(a.b, undefined);
+  assert.equal(b.b, C.verOf(a));
+  assert.equal(C.clean(C.remove(b, ctx({ now: T0 + 9 }))).b, C.verOf(b));
+});
