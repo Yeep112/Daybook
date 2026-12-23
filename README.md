@@ -7,7 +7,7 @@
 - **手機**：打開 [yeep112.github.io/Daybook](https://yeep112.github.io/Daybook/)，再加到主畫面（iPhone 用 **Safari** → 分享 → 加入主畫面；Android 用 Chrome → 選單 → 安裝應用程式）
 - **Mac**：往下看「電腦」
 
-目前版本：v0.8.0
+目前版本：v0.8.1
 
 ## 適合誰、不適合誰
 

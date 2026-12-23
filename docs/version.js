@@ -1,15 +1,16 @@
 /* 這個檔由 tools/gen_news.py 從 release.json 產生，不要手改。畫面「設定 → 關於」用它。 */
-self.DAYBOOK_VERSION = "0.8.0";
+self.DAYBOOK_VERSION = "0.8.1";
 self.DAYBOOK_NEWS = [
  {
-  "version": "0.8.0",
+  "version": "0.8.1",
   "date": "2026-12-23",
   "notes": [
    "Windows 免安裝版：下載一個檔、解壓縮、雙擊 Daybook.bat 就開，不用先裝 Python",
    "「給別人看」：選好的日誌存成一個網頁檔，字和照片都在裡面，教授用瀏覽器就能看，改不到你的；手機和電腦都可以",
    "示範：網站版網址後面加 ?demo 就能玩，內容都是編的，不會動到自己的資料",
    "第一次用時有三步帶著寫下第一筆，做完就不再出現",
-   "電腦的 Python 沒有選資料夾視窗時，改用 Windows 自己的"
+   "電腦的 Python 沒有選資料夾視窗時，改用 Windows 自己的",
+   "修好：iPhone 的儲存空間偶爾沒有回應時，畫面會停在空白；現在會自己再試"
   ]
  },
  {

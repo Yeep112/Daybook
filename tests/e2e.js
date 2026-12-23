@@ -104,7 +104,14 @@ async function until(page, fn, arg) {
 }
 
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
-const ready = (page) => page.waitForSelector("html[data-ready]");
+/** 等畫面好了。沒有好就說卡在哪一步（iPhone 的 Safari 才有的問題，本機看不到）。 */
+async function ready(page) {
+  try { await page.waitForSelector("html[data-ready]"); } catch (e) {
+    const at = await Promise.race([page.evaluate(() => JSON.stringify({ state: document.readyState, stage: self.DaybookStore && DaybookStore.stage, main: (document.getElementById("main") || {}).childElementCount,
+      scripts: ["DaybookCore", "DaybookStore", "DaybookSync", "DaybookTouch", "DaybookShare", "DaybookDemo"].filter((k) => !self[k]), sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), url: location.href })), new Promise((r) => setTimeout(() => r("頁面沒有回應"), 5000))]);
+    throw new Error("畫面沒有出來：" + at);
+  }
+}
 async function goto(page, base, hash) {
   await page.evaluate((h) => { location.hash = h; }, hash);
   await until(page, (h) => location.hash === h, hash);
@@ -867,6 +874,14 @@ async function sampleFlow(kind, browser, base) {
   await ready(page);
   await shown(page, ".editor .thumb img");
   eq(label + "：重新整理後照片和字都在", [await page.locator(".editor .thumb").count(), await page.inputValue(".page-text")], [2, "接頭在左邊"]);
+  // 儲存空間打開了卻不回應（Safari 偶爾會）：會再試一次，不會停在空白
+  const stuck = await ctx.newPage();
+  await stuck.addInitScript(() => { const real = IDBFactory.prototype.open; let n = 0; IDBFactory.prototype.open = function (...a) { return ++n === 1 ? {} : real.apply(this, a); }; });
+  await stuck.goto(base);
+  await ready(stuck);
+  ok(label + "：儲存空間第一次沒回應也打得開", await stuck.evaluate(() => DaybookStore.items().length > 0 && !DaybookStore.problem));
+  await stuck.close();
+
   // 記完馬上關掉（重新整理）：不能漏存
   await goto(page, base, "#/day");
   const lost = [];

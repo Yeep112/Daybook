@@ -102,7 +102,24 @@
   };
 
   // ------------------------------------------------------------ 手機、瀏覽器：IndexedDB
+  /** iPhone 的 Safari 偶爾打開儲存空間卻一直不回應（畫面就停在空白）：等一下沒有回應就再開一次，誰先好用誰。 */
   function idbOpen() {
+    return new Promise(function (resolve, reject) {
+      var tries = 0, done = false, timer = 0;
+      function end(fn) { return function (v) { if (done) { if (v && v.close) v.close(); return; } done = true; root.clearTimeout(timer); fn(v); }; }
+      function again() {
+        if (done) return;
+        if (tries === 4) { end(reject)(new Error("儲存空間沒有回應，請把 Daybook 關掉再開一次")); return; }
+        tries++;
+        S.stage = "open " + tries;
+        idbTry().then(end(resolve), end(reject));
+        timer = root.setTimeout(again, 2500);
+      }
+      again();
+    });
+  }
+
+  function idbTry() {
     return new Promise(function (resolve, reject) {
       if (!root.indexedDB) { reject(new Error("這個瀏覽器沒有儲存空間可以用")); return; }
       var req;
@@ -176,13 +193,15 @@
   function idbInit() {
     return idbOpen().then(function (db) {
       S._db = db;
+      S.stage = "device";
       return idbMeta("device");
     }).then(function (dev) {
       if (typeof dev === "string" && /^[a-z0-9-]{3,40}$/.test(dev)) { S.device = dev; return null; }
       S.device = "m-" + C.newId().slice(0, 8);
       return idbMeta("device", S.device);
-    }).then(idbAll).then(function (rows) {
+    }).then(function () { S.stage = "items"; return idbAll(); }).then(function (rows) {
       var pulled = [];
+      S.stage = "";
       S.map = {};
       C.merge(S.map, rows, Date.now(), pulled);
       if (pulled.length) idbPut(pulled).catch(function () {});     // 時鐘快太多的：拉回來的版本存起來，下次讀到的就一樣
