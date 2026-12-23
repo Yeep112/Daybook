@@ -28,6 +28,9 @@ jobs:
           - os: windows-latest
             label: Windows
             python: "3.12"
+          - os: windows-latest        # 使用者電腦的 py -3 會用最新裝的那一個
+            label: Windows Python 3.14
+            python: "3.14"
           - os: macos-latest
             label: Mac
             python: "3.12"

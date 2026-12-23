@@ -112,6 +112,20 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(self.build("", "", "", [ids[1], ids[0], ids[2]])[1][2].count("乙"), 1)       # 中間隔了別天的：不併回去
         self.assertEqual(self.build("2036-03-12", "2036-03-13", "", [])[0], 0)
 
+    def test_process_steps_page(self):
+        self.store.put([note(1, "#A012 量測", date="2036-03-12")])
+        steps = [{"date": "", "time": "", "what": "舊資料", "text": "", "who": ""}] + [{"date": f"2036-03-{i:02d}", "time": "10:00", "what": "RIE", "text": f"第{i}步 <CHF3>", "who": "王" if i == 2 else ""} for i in range(1, 16)]
+        n, data = 0, None
+        data, n = slides.build(self.store, "2036-03-01", "2036-03-31", "A012", steps=steps)
+        with zipfile.ZipFile(BytesIO(data)) as z:
+            pages = [z.read(f"ppt/slides/slide{i}.xml").decode("utf-8") for i in range(1, 4)]
+        self.assertEqual(n, 1)
+        for want in ("#A012 製程步驟", "日期不明　舊資料", "3/1　RIE　第1步 &lt;CHF3&gt;", "（王）"):
+            self.assertIn(want, pages[0])
+        self.assertIn("製程步驟（續）", pages[1])
+        self.assertIn("3/15", pages[1])
+        self.assertIn("量測", pages[2])
+
     def test_plan_and_captions(self):
         jpg = b"\xff\xd8\xff\xe0" + b"\0" * 9 + b"\xff\xc0\x00\x11\x08\x00\x20\x00\x30\x03" + b"\0" * 60 + b"\xff\xd9"
         self.store.put_pic("abcdefgh01", jpg, jpg)

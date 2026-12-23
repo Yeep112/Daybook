@@ -416,7 +416,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(dict(st.store.photos(), dropped=n))
         if path == "/api/pptx":
             try:
-                data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")))
+                data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")),
+                                           steps=magic.steps(body.get("tag")) if body.get("steps") else None)
             except (OSError, ValueError) as e:
                 return self._json({"error": f"簡報做不出來：{e}"}, 500)
             return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})

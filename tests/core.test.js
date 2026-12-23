@@ -431,3 +431,19 @@ test("存成網頁檔：字都跳脫、沒有程式、不能連外", () => {
   assert.ok(html.includes('src="data:image/jpeg;base64,QUJD"'));
   assert.ok(!html.includes("下週計畫") && html.includes("這週重點") && !html.includes("還沒做的"));
 });
+
+test("樣品總覽：最近動過的在前，數字和最近的一句都對", () => {
+  const T = "2036-03-12", at = Date.parse("2036-03-01T10:00:00"), x = ctx({ now: at }), n = (text, date, time, pics) => C.makeNote({ text, date, time, pics }, x);
+  const items = [n("#A012 舊的", "2036-01-05", "09:00", ["abcdefgh01"]), n("#a012 新的\n第二行 #A012", "2036-03-10", "09:00"), n("#A012 只有這筆有照片", "2036-03-10", "08:00", ["abcdefgh02"]),
+    C.makeTodo({ text: "#A012 逾期", date: "2036-03-02" }, x), C.edit(C.makeTodo({ text: "#B034 做完", date: "2036-03-11" }, x), { done: true, doneOn: "2036-03-11" }, x), n("#C1 先寫好以後的", "2036-05-01", "09:00")];
+  const s = C.samples(items, T);
+  assert.deepEqual(s.map((i) => [i.tag, i.last]), [["C1", T], ["B034", "2036-03-11"], ["A012", "2036-03-10"]]);
+  assert.deepEqual([s[2].open, s[2].late, s[2].notes, s[2].pics, s[2].pic, s[2].text], [1, 1, 3, 2, "abcdefgh02", "#a012 新的"]);
+  assert.deepEqual(C.samples([], T), []);
+});
+
+test("每週回顧：看得到上週寫的計畫", () => {
+  const map = {}, p = C.planWrite(map, "2036-03-03", { now: "a", next: "量磁場" }, ctx());
+  assert.equal(C.week([p], "2036-03-12", "2036-03-12").before, "量磁場");
+  assert.equal(C.week([p], "2036-03-05", "2036-03-12").before, "");
+});

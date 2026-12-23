@@ -892,6 +892,17 @@ async function sampleFlow(kind, browser, base) {
     if (!(await page.evaluate((t) => DaybookStore.items().some((x) => x.text === t), "馬上關 " + i))) lost.push(i);
   }
   eq(label + "：記完馬上關掉也不會漏存", lost, []);
+  // 樣品總覽（v0.9.0）
+  await goto(page, base, "#/journal");
+  await page.click('button:has-text("樣品總覽")');
+  await page.waitForSelector(".row.sample");
+  eq(label + "：樣品總覽", (await texts(page, ".row.sample .title-line")).slice(0, 2).sort(), ["#A012", "#B034"]);
+  ok(label + "：總覽寫幾項還沒做、最近寫的一句", /項還沒做/.test(await page.textContent('.row.sample:has-text("#A012")')) && (await page.textContent('.row.sample:has-text("#A012")')).includes("看起來乾淨"));
+  await shown(page, ".row.sample .thumb img");
+  eq(label + "：樣品總覽沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-樣品總覽");
+  await page.click('.row.sample:has-text("#B034") .title-line');
+  await until(page, () => location.hash === "#/tag/B034");
   eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
   await ctx.close();
 }
@@ -932,13 +943,20 @@ async function pickFlow(kind, browser, base) {
   ok(label + "：存的時候游標不會跑掉", (await page.inputValue('[data-keep="plan-next"]')) === "量好磁場");
   eq(label + "：每週重點沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-每週重點");
+  await goto(page, base, "#/week/2036-03-17");                       // 下一週：帶入上週寫的
+  eq(label + "：看得到上週說要做的", await page.textContent(".before"), "量好磁場");
+  await page.click('button:has-text("帶進這週重點")');
+  await until(page, () => DaybookStore.items().some((i) => i.id === "week20360317" && /量好磁場/.test(i.text)));
+  eq(label + "：帶進來就不用再按", [await page.inputValue('[data-keep="plan-now"]'), await page.locator('button:has-text("帶進這週重點")').count()], ["量好磁場", 0]);
+  await shot(page, kind + "-上週計畫");
+  await goto(page, base, "#/week");
   await page.fill('[data-keep="plan-next"]', "量好磁場、寫摘要");
   await goto(page, base, "#/week/2036-03-03");                       // 還沒到自動儲存的時間就離開
   eq(label + "：別週是空的", await page.inputValue('[data-keep="plan-now"]'), "");
   await page.reload();
   await ready(page);
   await goto(page, base, "#/book");
-  await page.click('.row.page:has-text("每週回顧")');
+  await page.click('.row.page:has-text("每週回顧 2036-03-10")');
   await until(page, () => { const e = document.querySelector('[data-keep="plan-next"]'); return e && e.value === "量好磁場、寫摘要"; });
   ok(label + "：離開前打的也存到了，從記事本點回那一週", true);
 
@@ -1314,6 +1332,14 @@ async function pcFlow(browser) {
     eq("電腦版：樣品頁看得到 Magic Tool 的步驟", await texts(page, ".row.magic .text"), ["Magic Tool舊資料　轉移 | Marker", "Magic ToolContact 1　Cr 5 / Au 50", "Magic ToolRIE　RIE_18s OE_3nm"]);
     eq("電腦版：樣品頁沒有超出畫面", await overflow(page), []);
     await shot(page, "電腦版-樣品頁");
+    await page.evaluate(() => DaybookStore.save([DaybookCore.makeNote({ text: "#A012 降溫", date: "2036-03-12" }, DaybookStore.ctx())]).then(() => 0));
+    await page.click('button:has-text("做成簡報、PDF")');
+    await until(page, () => { const e = document.querySelector(".check-line"); return e && !e.hidden && e.textContent.includes("3 步") && e.querySelector("input").checked; });
+    eq("電腦版：製程步驟的選項沒有超出畫面", await overflow(page), []);
+    await shot(page, "電腦版-製程步驟");
+    const [steps] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("存成 PowerPoint")')]);
+    const deck = spawnSync(PYTHON, ["-c", "import sys, zipfile; print('RIE_18s' in zipfile.ZipFile(sys.argv[1]).read('ppt/slides/slide1.xml').decode('utf-8'))", await steps.path()], { encoding: "utf8" });
+    eq("電腦版：簡報第一頁是製程步驟", deck.stdout.trim(), "True");
     await page.click('button:has-text("在 Magic Tool 打開")');
     await until(page, () => /已傳給 Magic Tool/.test(document.getElementById("toast").textContent));
     eq("電腦版：Magic Tool 收到樣品編號", py("from daybook.yeep_core import yeepmsg; print([m['context'] for m in yeepmsg.take('magictool')])", env), "[{'sample': 'A012'}]");

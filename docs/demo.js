@@ -57,6 +57,7 @@
       note("#A012 降到 1.5 K，3 K 附近電阻掉到零！", today, "10:40", "exp", { pics: [pics[1].id], caps: cap1 });
       note("想試試看把 #B034 的接點做寬一點，比較接觸電阻。", today, "13:15", "idea");
       list.push(C.makePage({ title: "降溫前檢查", text: "接地線接好\n確認液氦液位\n先用小電流測每一組接點", pin: true }, ctx()));
+      list.push(C.planWrite({}, C.addDays(monday, -7), { now: "#A012 蒸鍍完成", next: "#A012 降溫，看有沒有超導" }, ctx()));
       list.push(C.planWrite({}, monday, { now: "#A012 量到超導，Tc 大約 3 K", next: "量磁場掃描\n#B034 鍍電極" }, ctx()));
       S.map = {};
       C.merge(S.map, list, Date.now());

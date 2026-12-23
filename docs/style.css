@@ -442,6 +442,13 @@ html.kb-open .viewer .photo { max-height: 30vh; }
 .sides .lines p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
 .sides .lines .diff { background: var(--margin-wash); border-radius: 3px; }
 @media (min-width: 640px) { .sides { grid-template-columns: 1fr 1fr; } }
+.row.sample .body { display: flex; align-items: center; gap: 12px; }
+.row.sample .what { flex: 1 1 auto; min-width: 0; }
+.row.sample .thumb { flex: none; width: 56px; height: 56px; }
+.row.sample .excerpt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.before { white-space: pre-wrap; overflow-wrap: anywhere; margin-bottom: 8px; }
+.check-line { display: flex; align-items: center; gap: 10px; min-height: 44px; margin-top: 6px; }
+.check-line input { flex: none; width: 20px; height: 20px; accent-color: var(--margin); }
 .row.magic b { font-weight: 600; }
 .row.plain .body { padding-left: 0; }
 

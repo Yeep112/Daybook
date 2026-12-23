@@ -624,6 +624,30 @@
     return out;
   }
 
+  /** 樣品總覽：每個標籤最後一次動它是哪天、還有幾項沒做、幾筆、幾張、最近寫的一句、最近的照片。最近動過的在前。 */
+  function samples(items, today) {
+    var by = {};
+    allTags(items).forEach(function (t) { by[t.tag.toLowerCase()] = { tag: t.tag, last: "", open: 0, late: 0, notes: 0, pics: 0, pic: "", text: "", at: "" }; });
+    items.forEach(function (it) {
+      var day = it.t === "note" ? it.date : it.t === "page" ? ymd(new Date(it.u)) : it.done ? it.doneOn : ymd(new Date(it.c)), seen = {};
+      if (day > today) day = today;                            // 先寫好以後的：不算「之後動過」
+      (it.tags || []).forEach(function (t) {
+        var k = t.toLowerCase(), s = by[k], at;
+        if (!s || seen[k]) return;
+        seen[k] = 1;
+        if (day > s.last) s.last = day;
+        if (it.t === "todo" && !it.done) { s.open++; if (it.date && it.date < today) s.late++; }
+        if (it.t === "note") {
+          s.notes++;
+          at = it.date + " " + it.time;
+          if (at >= s.at && it.text) { s.at = at; s.text = it.text.split("\n")[0]; }
+        }
+        if (it.pics) { s.pics += it.pics.length; if (!s.pic || day >= s.last) s.pic = it.pics[it.pics.length - 1]; }
+      });
+    });
+    return Object.keys(by).map(function (k) { delete by[k].at; return by[k]; }).sort(function (a, b) { return a.last < b.last ? 1 : a.last > b.last ? -1 : a.tag < b.tag ? -1 : 1; });
+  }
+
   /** 照 ids 排 list；ids 裡沒有的（後來才寫的）排在它前一筆的後面。 */
   function reorder(list, ids) {
     var by = {}, out = [], prev = {};
@@ -714,7 +738,7 @@
 
   /** 每週回顧：done（這週做完的）、notes、tags（這週寫到的標籤和次數）、pics（幾張）、plan（自己寫的兩段：now、next）、late（到今天還沒做的）、next（下週排了的）。 */
   function week(items, date, today) {
-    var w = weekOf(date), out = { from: w.from, to: w.to, done: [], notes: [], late: [], next: [], tags: [], pics: 0, plan: { now: "", next: "" } }, count = {}, after = addDays(w.to, 7), id = planId(w.from), names = {};
+    var w = weekOf(date), out = { from: w.from, to: w.to, done: [], notes: [], late: [], next: [], tags: [], pics: 0, plan: { now: "", next: "" }, before: "" }, count = {}, after = addDays(w.to, 7), id = planId(w.from), prevId = planId(addDays(w.from, -7)), names = {};
     allTags(items).forEach(function (t) { names[t.tag.toLowerCase()] = t.tag; });
     items.forEach(function (it) {
       if (it.t === "todo") {
@@ -726,6 +750,7 @@
         out.pics += (it.pics || []).length;
         (it.tags || []).forEach(function (t) { var k = t.toLowerCase(); count[k] = count[k] || { tag: names[k], n: 0 }; count[k].n++; });
       } else if (it.id === id) out.plan = planRead(it);
+      else if (it.id === prevId) out.before = planRead(it).next;       // 上週寫的「下週計畫」
     });
     out.done.sort(function (a, b) { return a.doneOn < b.doneOn ? -1 : a.doneOn > b.doneOn ? 1 : byCreated(a, b); });
     out.late.sort(byDateThenCreated); out.next.sort(byDateThenCreated); out.notes.sort(noteOrder);
@@ -792,7 +817,7 @@
 
   return {
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
+    samples: samples, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,

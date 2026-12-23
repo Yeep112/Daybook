@@ -144,8 +144,23 @@ def _review(deck, store, first, last, today):
         s.text(0.75, 6.35, 11.9, 0.7, ["寫到：" + "　".join(f"#{names[k]}（{count[k]}）" for k in top)], size=14, color=SOFT)
 
 
-def build(store, first="", last="", tag="", ids=None, week=False, today=None):
-    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
+def _steps(deck, steps, tag):
+    """Magic Tool 裡這個樣品做過的步驟（magic.steps 的樣子），一行一步；太多接到下一頁。"""
+    lines = []
+    for s in steps:
+        when = f"{int(s['date'][5:7])}/{int(s['date'][8:])}" if s["date"] else "日期不明"
+        lines += wrap(f"{when}　{s['what']}" + (f"　{s['text']}" if s["text"] else "") + (f"（{s['who']}）" if s["who"] else ""), 96)
+    k = 0
+    while lines:
+        p = deck.slide("製程步驟")
+        p.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
+        p.text(0.75, 0.5, 11.9, 0.8, [[(f"#{tag} 製程步驟" + ("（續）" if k else ""), {"bold": True})]], size=26, color=INK, anchor="m")
+        p.text(0.75, 1.6, 12.0, 5.4, lines[:LINES], size=SIZE, color=INK, autofit=False)
+        lines, k = lines[LINES:], k + 1
+
+
+def build(store, first="", last="", tag="", ids=None, week=False, today=None, steps=None):
+    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。steps：前面加一頁製程步驟。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
     first, last = _date(first), _date(last)
     tag = tag[:30] if isinstance(tag, str) else ""
     if isinstance(ids, list):
@@ -158,6 +173,8 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None):
     if week and first and last:
         _plan(deck, store, first)
         _review(deck, store, first, last, today or time.strftime("%Y-%m-%d"))
+    if steps:
+        _steps(deck, steps, tag)
     pages = []                                                # [日期, 右上角, 字, 照片, 照片說明]
     merged = {}                                               # 沒有照片的：同一天併在一起（自己排過順序的，只併相鄰的）
     for n in notes:

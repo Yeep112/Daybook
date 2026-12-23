@@ -9,7 +9,7 @@
   "use strict";
   var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, P = root.DaybookPics, Y = root.DaybookSync, D = root.DaybookDraw, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar;
-  var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", fold: {}, calMonth: "" };
+  var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "" };
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [] };
   var composingNow = false, waiting = false;       // 中文輸入法選字中：這時候同步進來的先不重畫，選完再畫
   var sel = null;                       // 多選中：{ 待辦的 id: 1 }；null = 沒有在選
@@ -882,7 +882,7 @@
     var head = h("header", { class: "sheet-head" },
       h("div", { class: "head-main" }, h("h1", { class: "title", text: "日誌" }),
         h("p", { class: "subtitle", text: filtered ? "找到 " + total + " 筆" : total ? "一共 " + total + " 筆" : "每天寫的都會排在這裡" })),
-      total ? h("div", { class: "head-tools" }, h("button", { class: "btn small", type: "button", text: "每週回顧", onclick: function () { go("#/week"); } }), exportBtn({ tag: state.jtag })) : null);
+      total ? h("div", { class: "head-tools" }, h("button", { class: "btn small", type: "button", text: "樣品總覽", onclick: function () { go("#/samples"); } }), h("button", { class: "btn small", type: "button", text: "每週回顧", onclick: function () { go("#/week"); } }), exportBtn({ tag: state.jtag })) : null);
 
     var rows = h("div", { class: "rows" });
     var q = h("input", { class: "line-input", type: "search", "data-keep": "journal-q", placeholder: "找日誌、待辦、記事本", "aria-label": "搜尋", value: state.jq });
@@ -965,6 +965,37 @@
     return h("div", { class: "row note magic" }, h("div", { class: "gut", text: m.time }), h("div", { class: "body" },
       h("div", { class: "text" }, h("span", { class: "kind", text: "Magic Tool" }), h("b", { text: m.what }), m.text ? "　" + m.text : ""),
       m.who ? h("div", { class: "meta" }, h("span", { text: m.who + " 的樣品" })) : null));
+  }
+
+  /** 樣品總覽：每個樣品一列，最近動過的在前；30 天沒動的收在下面。 */
+  function viewSamples() {
+    var today = S.today(), all = C.samples(S.items(), today), q = state.sq.trim().toLowerCase(), list = all.filter(function (s) { return !q || (s.tag + " " + s.text).toLowerCase().indexOf(q) >= 0; });
+    var limit = C.addDays(today, -30), now = list.filter(function (s) { return s.last >= limit || s.open || q; }), old = list.filter(function (s) { return now.indexOf(s) < 0; });
+    var head = h("header", { class: "sheet-head" }, h("div", { class: "head-main" }, h("h1", { class: "title", text: "樣品總覽" }), h("p", { class: "subtitle", text: all.length ? all.length + " 個樣品和標籤，最近動過的在前" : "" })));
+    var rows = h("div", { class: "rows" });
+    if (all.length > 6) {
+      var box = h("input", { class: "line-input", type: "search", "data-keep": "sample-q", placeholder: "找編號或最近寫的內容", "aria-label": "找樣品", value: state.sq }), wait = 0;
+      box.addEventListener("input", function () { state.sq = box.value; root.clearTimeout(wait); wait = root.setTimeout(function () { render(true); }, 180); });
+      add(rows, h("div", { class: "row add" }, h("div", { class: "gut" }, icon("search")), h("div", { class: "body" }, box)));
+    }
+    function one(s) {
+      var meta = [];
+      if (s.open) meta.push(h("span", { class: s.late ? "late" : "", text: s.open + " 項還沒做" }));
+      if (s.notes) meta.push(h("span", { text: s.notes + " 筆日誌" }));
+      if (s.pics) meta.push(h("span", { text: s.pics + " 張照片" }));
+      return tap(h("div", { class: "row sample tap", "aria-label": "打開 #" + s.tag }, h("div", { class: "gut", text: C.fmtShort(s.last) }),
+        h("div", { class: "body" }, h("div", { class: "what" }, h("div", { class: "title-line", text: "#" + s.tag }), s.text ? h("div", { class: "excerpt", text: s.text }) : null, h("div", { class: "meta" }, meta)),
+          s.pic ? thumb(s.pic, "#" + s.tag + " 最近的照片", function () { goTag(s.tag); }) : null)), function () { goTag(s.tag); });
+    }
+    now.forEach(function (s) { add(rows, one(s)); });
+    if (old.length) {
+      var open = !!state.fold.oldSamples;
+      add(rows, foldRow("oldSamples", open, "30 天以上沒動、也沒有待辦的 " + old.length + " 個"));
+      if (open) old.forEach(function (s) { add(rows, one(s)); });
+    }
+    if (!list.length) add(rows, hint(q ? "沒有符合的。" : "在日誌或待辦裡寫 #A012 這樣的編號，就會出現在這裡。"));
+    add(rows, endRow());
+    return h("section", { class: "sheet" }, head, rows);
   }
 
   function viewTag() {
@@ -1064,6 +1095,18 @@
         return h("div", { class: i === 3 && x[0] ? "warn" : "" }, h("b", { text: String(x[0]) }), x[1]);
       })))));
     if (!plan || plan.from !== w.from || !plan.dirty) { flushPlan(); plan = { from: w.from, now: w.plan.now, next: w.plan.next, dirty: false, timer: 0 }; }
+    if (w.before) {
+      add(rows, label("上週說這週要做", ""));
+      add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("p", { class: "before", text: w.before }),
+        plan.now.indexOf(w.before) < 0 ? h("button", { class: "btn small", type: "button", text: "帶進這週重點", onclick: function () {
+          plan.now = (plan.now.trim() ? plan.now.replace(/\s+$/, "") + "\n" : "") + w.before;
+          plan.dirty = true;
+          flushPlan();
+          render(true);
+          var ta = $main.querySelector('[data-keep="plan-now"]');
+          if (ta) { grow(ta); ta.focus(); caretEnd(ta); }
+        } }) : null)));
+    }
     add(rows, planRow("now", "這週重點", "組會想講的一兩句", w));
     add(rows, planRow("next", "下週計畫", "下週要做什麼", w));
     if (w.tags.length) {
@@ -1107,6 +1150,20 @@
       if (!tag.value) f.tag = tag.value = "";
       var say = h("p", { class: "say" }), quick = h("div", { class: "chips" }), acts = h("div", { class: "acts" }), pickList = h("div", { class: "order", role: "list", "aria-label": "要放的日誌" });
       var again = h("button", { class: "btn small", type: "button", hidden: true, text: "恢復成全部、照時間排", onclick: function () { kept = kept.filter(function (d) { return d.k !== key; }); writeDecks(kept); key = ""; paint(); } });
+      var steps = [], withSteps = h("input", { type: "checkbox" }), stepRow = h("label", { class: "check-line", hidden: true }, withSteps, h("span")), asked = "";
+      function askSteps() {                                    // 這個樣品在 Magic Tool 做過的步驟：簡報、PDF 可以多一頁
+        if (asked === f.tag) return;
+        asked = f.tag; steps = []; stepRow.hidden = true;
+        if (!f.tag || (S.mode !== "pc" && !S.demo)) return;
+        (S.demo ? Promise.resolve(S.demoMagic(f.tag)) : S.pc.magic(f.tag)).then(function (got) {
+          if (asked !== f.tag || !got.length) return;
+          steps = got;
+          withSteps.checked = !got.some(function (s) { return s.who; });      // 同一個編號有兩個人用：預設不放別人的
+          stepRow.lastChild.textContent = "加一頁製程步驟（Magic Tool 的 " + got.length + " 步）";
+          stepRow.hidden = false;
+        }).catch(function () {});
+      }
+      function useSteps() { return !stepRow.hidden && withSteps.checked ? steps : []; }
       function list() { return order.filter(function (n) { return !off[n.id]; }); }
       function fresh() {                                       // 日期、標籤換了才重新排；只是勾選、移動不會被打亂
         var k = [f.from, f.to, f.tag].join("|");
@@ -1162,6 +1219,7 @@
       }
       function paint() {
         fresh();
+        askSteps();
         paintList();
         a.value = f.from; b.value = f.to;
         quick.textContent = "";
@@ -1181,13 +1239,13 @@
       add(acts, [S.mode === "pc" ? h("button", { class: "btn primary", type: "button", "data-need": "ppt", text: "存成 PowerPoint", onclick: function (e) {
           var btn = e.currentTarget;
           btn.disabled = true;
-          S.pc.pptx({ from: f.from, to: f.to, tag: f.tag, week: f.week, ids: list().map(function (n) { return n.id; }) }).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
+          S.pc.pptx({ from: f.from, to: f.to, tag: f.tag, week: f.week, steps: useSteps().length > 0, ids: list().map(function (n) { return n.id; }) }).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
             .catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
         } }) : null,
         h("button", { class: "btn" + (T.coarse() ? " primary" : ""), type: "button", "data-need": true, text: "存成網頁檔", onclick: function () { var l = list(); closeDialog(); sharePage(l, f); } }),
-        T.coarse() ? null : h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(); closeDialog(); printNotes(l, f); } }),
+        T.coarse() ? null : h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(), st = useSteps(); closeDialog(); printNotes(l, f, st); } }),
         h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })]);
-      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again,
+      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again, stepRow,
         h("p", { class: "say small", text: "網頁檔：一個檔，字和照片都在裡面，對方用瀏覽器就能看、改不到你的。拿到檔的人都看得到，傳出去就收不回來。" }), acts]);
       paint();
     });
@@ -1224,9 +1282,10 @@
     }).catch(function () { toast("網頁檔做不出來，請再試一次"); });
   }
 
-  function printNotes(list, f) {
+  function printNotes(list, f, steps) {
     var box = h("div", { class: "print", id: "print" }, h("h1", { text: "日誌" + (f.tag ? "　#" + f.tag : "") }), h("p", { text: C.fmtLong(f.from) + (f.from === f.to ? "" : " 到 " + C.fmtLong(f.to)) }));
     var day = "", urls = [], waits = [];
+    if (steps && steps.length) add(box, [h("h2", { text: "製程步驟" }), h("div", { class: "print-note" }, steps.map(function (s) { return h("p", { text: (s.date ? C.fmtShort(s.date) : "日期不明") + "　" + s.what + (s.text ? "　" + s.text : "") + (s.who ? "（" + s.who + "）" : "") }); }))]);
     if (f.week) {
       var w = C.week(S.items(), f.from, S.today());
       function part(title, rows) { if (rows.length) add(box, [h("h2", { text: title }), h("div", { class: "print-note" }, rows.map(function (r) { return h("p", { text: r }); }))]); }
@@ -2019,7 +2078,7 @@
       state.view = "tag"; state.jlimit = 60;
       try { state.tag = decodeURIComponent(p[1]).slice(0, 30); } catch (e) { state.tag = p[1].slice(0, 30); }
     } else if (v === "week") { state.view = "week"; state.week = C.weekOf(C.isYmd(p[1]) ? p[1] : S.today()).from; }
-    else if (v === "todos" || v === "journal" || v === "settings") state.view = v;
+    else if (v === "todos" || v === "journal" || v === "settings" || v === "samples") state.view = v;
     else if (v === "book") { state.view = "book"; state.pageId = p[1] && /^[a-z0-9]{3,32}$/.test(p[1]) ? p[1] : ""; if (C.planWeek(p[1])) { state.view = "week"; state.week = C.weekOf(C.planWeek(p[1])).from; state.pageId = ""; } }
     else { state.view = "day"; state.day = C.isYmd(p[1]) ? p[1] : S.today(); }
   }
@@ -2027,13 +2086,13 @@
   function renderNav() {
     var links = doc.querySelectorAll("#nav a[data-nav]");
     for (var i = 0; i < links.length; i++) {
-      var on = links[i].getAttribute("data-nav") === (state.view === "tag" || state.view === "week" ? "journal" : state.view);
+      var on = links[i].getAttribute("data-nav") === (state.view === "tag" || state.view === "week" || state.view === "samples" ? "journal" : state.view);
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
     var gear = doc.querySelector('#nav a[data-nav="settings"]'), due = backupDue();
     gear.classList.toggle("due", !!due);
     if (due) gear.setAttribute("aria-label", "設定（該備份了）"); else gear.removeAttribute("aria-label");
-    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", settings: "設定", tag: "#" + state.tag, week: "每週回顧" };
+    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", settings: "設定", tag: "#" + state.tag, week: "每週回顧", samples: "樣品總覽" };
     doc.title = (state.view === "day" ? C.fmtShort(state.day) : names[state.view]) + "｜Daybook";
   }
 
@@ -2046,7 +2105,7 @@
     var y = root.scrollY, key = null, act = doc.activeElement;
     if (keep && act && act.getAttribute) key = act.getAttribute("data-keep");
     var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "book" ? viewBook()
-      : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "settings" ? viewSettings() : viewDay();
+      : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "samples" ? viewSamples() : state.view === "settings" ? viewSettings() : viewDay();
     if (!keep) view.classList.add("enter");
     $main.textContent = "";
     $main.appendChild(view);
