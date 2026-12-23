@@ -79,22 +79,32 @@ async function overflow(page) {
   });
 }
 
+/** 等到頁面裡的 fn 回傳真的。（不用 Playwright 的 waitForFunction：舊版會在頁面裡用 eval，被這一頁的 CSP 擋掉。） */
+async function until(page, fn, arg) {
+  const end = Date.now() + 30000;
+  for (;;) {
+    if (await page.evaluate(fn, arg)) return;
+    if (Date.now() > end) throw new Error("等了 30 秒等不到：" + String(fn).replace(/\s+/g, " ").slice(0, 160));
+    await new Promise((r) => setTimeout(r, 40));
+  }
+}
+
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
 const ready = (page) => page.waitForSelector("html[data-ready]");
 async function goto(page, base, hash) {
   await page.evaluate((h) => { location.hash = h; }, hash);
-  await page.waitForFunction((h) => location.hash === h, hash);
+  await until(page, (h) => location.hash === h, hash);
 }
 async function addTodo(page, text) {
   await page.fill('[data-keep="day-todo"]', text);
   await page.press('[data-keep="day-todo"]', "Enter");
-  await page.waitForFunction((t) => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === t), text);
+  await until(page, (t) => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === t), text);
 }
 async function addNote(page, text, kind) {
   await page.fill('[data-keep="day-note"]', text);
   if (kind) await page.click('.composer .chip:has-text("' + kind + '")');
   await page.click('button:has-text("記下來")');
-  await page.waitForFunction((t) => [...document.querySelectorAll(".row.note .text")].some((e) => e.textContent.includes(t)), text);
+  await until(page, (t) => [...document.querySelectorAll(".row.note .text")].some((e) => e.textContent.includes(t)), text);
 }
 /** 文字完全一樣的那一列待辦（文字裡有標籤時是好幾段，所以用整段文字比）。 */
 async function row(page, text) {
@@ -107,7 +117,7 @@ async function row(page, text) {
 }
 async function toggle(page, text) {
   await page.click((await row(page, text)) + " .check");
-  await page.waitForFunction(() => !document.querySelector(".row.todo[data-busy]"));
+  await until(page, () => !document.querySelector(".row.todo[data-busy]"));
 }
 const isDone = async (page, text) => page.$eval(await row(page, text), (el) => el.classList.contains("done"));
 
@@ -150,11 +160,11 @@ async function pwaFlow(kind, browser, base, size) {
   // 展開／收起：整列都可以點（點最左邊的格子、點文字都算）
   const fold = page.locator(".row.fold");
   await fold.click({ position: { x: 8, y: 12 } });
-  await page.waitForFunction(() => document.querySelector(".row.fold").getAttribute("aria-expanded") === "false");
+  await until(page, () => document.querySelector(".row.fold").getAttribute("aria-expanded") === "false");
   eq(label + "：收起來以後看不到做完的", (await texts(page, ".row.todo .text")).length, 2);
   const box = await fold.boundingBox();
   await fold.click({ position: { x: box.width - 12, y: box.height / 2 } });
-  await page.waitForFunction(() => document.querySelector(".row.fold").getAttribute("aria-expanded") === "true");
+  await until(page, () => document.querySelector(".row.fold").getAttribute("aria-expanded") === "true");
   eq(label + "：點列的最右邊也能展開", (await texts(page, ".row.todo .text")).length, 3);
   await toggle(page, "訂 Cr 靶");
   ok(label + "：再點一次取消完成", !(await isDone(page, "訂 Cr 靶")));
@@ -188,7 +198,7 @@ async function pwaFlow(kind, browser, base, size) {
   eq(label + "：刪掉了", await texts(page, ".row.todo .text"), ["訂 Cr 靶"]);
   eq(label + "：提示沒有超出畫面", await overflow(page), []);
   await page.click('#toast button:has-text("復原")');
-  await page.waitForFunction(() => document.querySelectorAll(".row.todo").length === 2);
+  await until(page, () => document.querySelectorAll(".row.todo").length === 2);
   eq(label + "：復原回來", await texts(page, ".row.todo .text"), ["量 #A012 降溫到 4 K", "訂 Cr 靶"]);
 
   // 日誌
@@ -201,7 +211,7 @@ async function pwaFlow(kind, browser, base, size) {
 
   // 明天：重複的待辦做完會排下一次
   await page.click('button[aria-label="後一天"]');
-  await page.waitForFunction(() => document.querySelector(".date-num").textContent === "3/13");
+  await until(page, () => document.querySelector(".date-num").textContent === "3/13");
   eq(label + "：明天看得到改過去的那一項", await texts(page, ".row.todo .text"), ["換液氮（兩桶）"]);
   await toggle(page, "換液氮（兩桶）");
   await goto(page, base, "#/todos");
@@ -212,7 +222,7 @@ async function pwaFlow(kind, browser, base, size) {
   await page.fill('[data-keep="list-todo"]', "找時間整理樣品盒");
   await page.selectOption('select[aria-label="排在哪一天"]', "none");
   await page.press('[data-keep="list-todo"]', "Enter");
-  await page.waitForFunction(() => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === "找時間整理樣品盒"));
+  await until(page, () => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === "找時間整理樣品盒"));
   eq(label + "：待辦頁的分段", await texts(page, ".row.label h2"), ["今天", "之後", "沒排日期"]);
   eq(label + "：待辦頁沒有超出畫面", await overflow(page), []);
   await shot(page, label.replace(" ", "-") + "-todos");
@@ -224,16 +234,16 @@ async function pwaFlow(kind, browser, base, size) {
   eq(label + "：日誌頁沒有超出畫面", await overflow(page), []);
   await shot(page, label.replace(" ", "-") + "-journal");
   await page.fill('[data-keep="journal-q"]', "hBN");
-  await page.waitForFunction(() => document.querySelectorAll(".row.note").length === 1);
+  await until(page, () => document.querySelectorAll(".row.note").length === 1);
   eq(label + "：搜尋找得到", (await texts(page, ".row.note .text"))[0].includes("hBN"), true);
   ok(label + "：搜尋時打字的框沒有被重畫（還在打字）", await page.$eval('[data-keep="journal-q"]', (el) => document.activeElement === el && el.value === "hBN"));
   await page.fill('[data-keep="journal-q"]', "");
-  await page.waitForFunction(() => document.querySelectorAll(".row.note").length === 2);
+  await until(page, () => document.querySelectorAll(".row.note").length === 2);
   await page.click('.chips .chip:text-is("實驗")');
-  await page.waitForFunction(() => document.querySelectorAll(".row.note").length === 1);
+  await until(page, () => document.querySelectorAll(".row.note").length === 1);
   await page.click('.chips .chip:text-is("全部")');
   await page.click('.chips .chip:text-is("#A012")');
-  await page.waitForFunction(() => document.querySelectorAll(".row.note").length === 1);
+  await until(page, () => document.querySelectorAll(".row.note").length === 1);
   ok(label + "：按標籤篩", (await texts(page, ".row.note .text"))[0].includes("contact"));
   await page.click('.chips .chip:text-is("#A012")');
 
@@ -242,7 +252,7 @@ async function pwaFlow(kind, browser, base, size) {
   await page.waitForSelector(".page-title");
   await page.fill(".page-title", "PPMS 注意事項");
   await page.fill(".page-text", "換樣品前先升到 300 K。\n關機前確認 He level。");
-  await page.waitForFunction(() => /已儲存/.test(document.querySelector(".saved").textContent));
+  await until(page, () => /已儲存/.test(document.querySelector(".saved").textContent));
   eq(label + "：記事的編輯頁沒有超出畫面", await overflow(page), []);
   await shot(page, label.replace(" ", "-") + "-page");
   await goto(page, base, "#/book");
@@ -295,7 +305,7 @@ async function pwaFlow(kind, browser, base, size) {
   // 沒有網路：打得開、資料在、還能記
   if (kind === "chromium") {
     await page.evaluate(() => navigator.serviceWorker.ready);
-    await page.waitForFunction(() => !!navigator.serviceWorker.controller);
+    await until(page, () => !!navigator.serviceWorker.controller);
     await ctx.setOffline(true);
     await page.reload();
     await ready(page);
@@ -399,14 +409,14 @@ async function pcFlow(browser) {
     const theirs = { id: "otherpc00001", t: "todo", u: NOW.getTime() - 5000, c: NOW.getTime() - 5000, by: "lab-pc", text: "量測電腦記的", date: TODAY, done: false };
     fs.writeFileSync(path.join(dataDir, "daybook-lab-pc.jsonl"), JSON.stringify({ daybook: 1, device: "lab-pc" }) + "\n" + JSON.stringify(theirs) + "\n");
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForFunction(() => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === "量測電腦記的"));
+    await until(page, () => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === "量測電腦記的"));
     ok("電腦版：別台電腦的檔會合進來", true);
     eq("電腦版：沒有去改別台的檔", fs.readFileSync(path.join(dataDir, "daybook-lab-pc.jsonl"), "utf8").trim().split("\n").length, 2);
 
     // Yeep Hub 帶著日期打開
     py("from daybook.yeep_core import yeepmsg; print(yeepmsg.send('daybook', 'open', 'yeephub', {'date': '2036-03-20'}))", env);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await page.waitForFunction(() => location.hash === "#/day/2036-03-20");
+    await until(page, () => location.hash === "#/day/2036-03-20");
     eq("電腦版：Yeep Hub 帶著日期打開就到那一天", await page.textContent(".date-num"), "3/20");
 
     // 設定頁：資料夾

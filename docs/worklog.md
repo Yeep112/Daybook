@@ -54,6 +54,9 @@
   （`test_starting_never_asks_dns_for_a_name`）。真的在使用者的電腦（公司網路、VPN）上也可能卡，不只是測試的問題。
 - 雲端的 Linux 換成 Ubuntu 26.04 之後 Playwright 1.49 的 WebKit 裝不起來 → 畫面那一台固定 `ubuntu-24.04`（之後要升 Playwright 再一起換）。
 - Mac 的瀏覽器路徑在 Windows 上會被接成反斜線（只影響測試）→ 用 `posixpath`。
+- 雲端的 Playwright 1.49 的 `waitForFunction` 會在頁面裡用 `eval`，被這一頁的 CSP 擋掉（我本機的 1.63 不會）→ `tests/e2e.js` 自己寫 `until()` 一直問到好。
+  **CSP 不放寬、測試也不繞過 CSP**（`bypassCSP` 不要開：開了就測不到「連不到別的地方」）。之後本機用 `npm install playwright@1.49.1` 那一版跑，和雲端一樣。
+- 雲端 Windows「真的開一次視窗」第一次就全過：Edge 的 App 視窗開得起來、畫面有回報、視窗的工作列身分是 `Yeep112.Daybook`、關掉後程式自己結束。
 
 ### 檔案
 
