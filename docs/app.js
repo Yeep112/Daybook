@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, P = root.DaybookPics, Y = root.DaybookSync, D = root.DaybookDraw, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, P = root.DaybookPics, Y = root.DaybookSync, D = root.DaybookDraw, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar;
   var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", fold: {}, calMonth: "" };
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [] };
@@ -694,6 +694,24 @@
 
   function endRow() { return h("div", { class: "row end" }, h("div", { class: "gut" }), h("div", { class: "body" })); }
 
+  /** 第一次用：三步帶人寫下第一筆。做完、按「不用了」、或已經寫了不少就不再出現。 */
+  function starter(items) {
+    if (S.demo || S.getPref("started", "")) return null;
+    var tagged = items.filter(function (x) { return x.t === "note" && (x.tags || []).length; })[0], did = [items.some(function (x) { return x.t === "todo"; }), !!tagged, !!S.getPref("saw-tag", "")];
+    if (items.length > 12 || (did[0] && did[1] && did[2])) { S.setPref("started", "1"); return null; }
+    function focus(key) { var el = $main.querySelector('[data-keep="' + key + '"]'); if (el) { el.scrollIntoView({ block: "center" }); el.focus(); caretEnd(el); } }
+    var steps = [["加一項今天要做的事", "例如「量 #A012 的降溫曲線」", function () { focus("day-todo"); }],
+      ["寫一筆日誌，用 # 標上樣品編號", "例如「#A012 降到 4 K」。照片也可以一起放", function () { if (!draft.note) { draft.note = "#"; render(true); } focus("day-note"); }],
+      ["點那個 #編號", tagged ? "這個樣品的待辦、日誌、照片都會排在一起" : "先寫好第 2 步，就有得點了", function () { if (tagged) goTag(tagged.tags[0]); else steps[1][2](); }]];
+    return h("div", { class: "starter", role: "note" }, h("h2", { text: "從這三步開始" }),
+      h("ol", null, steps.map(function (s, i) {
+        return h("li", { class: did[i] ? "done" : "" }, h("button", { type: "button", onclick: s[2] }, h("span", { class: "dot-box" + (did[i] ? " on" : "") }, did[i] ? svg("check") : null),
+          h("span", { class: "t" }, h("b", { text: s[0] }), h("span", { text: s[1] }))));
+      })),
+      h("div", { class: "acts" }, S.mode === "pwa" && !Y.on ? h("button", { class: "btn small", type: "button", text: "先看示範", onclick: function () { root.location.href = root.location.pathname + "?demo"; } }) : null,
+        h("button", { class: "btn small", type: "button", text: "不用了", onclick: function () { S.setPref("started", "1"); render(true); } })));
+  }
+
   // ------------------------------------------------------------ 那一天
   function viewDay() {
     var today = S.today(), day = state.day, items = S.items();
@@ -776,7 +794,7 @@
                     pics.button, iconBtn("form", "日誌範本", template)))));
     add(rows, endRow());
     root.setTimeout(function () { if (doc.contains(ta)) grow(ta); }, 0);
-    return h("section", { class: "sheet" }, head, rows);
+    return h("section", { class: "sheet" }, head, rel === 0 ? starter(items) : null, rows);
   }
 
   // ------------------------------------------------------------ 待辦（全部）
@@ -932,6 +950,7 @@
   var magic = {};                                              // Magic Tool 的步驟（電腦版）：標籤 → { steps, at }
   function askMagic(tag) {
     var k = tag.toLowerCase(), was = magic[k];
+    if (S.demo) return S.demoMagic(tag);
     if (S.mode !== "pc" || (was && Date.now() - was.at < 15000)) return was ? was.steps : [];
     magic[k] = { steps: was ? was.steps : [], at: Date.now() };
     S.pc.magic(tag).then(function (steps) {
@@ -949,6 +968,7 @@
   }
 
   function viewTag() {
+    if (!S.getPref("started", "") && !S.getPref("saw-tag", "") && C.tagForms(S.items(), state.tag).length) S.setPref("saw-tag", "1");
     var today = S.today(), tag = state.tag, made = askMagic(tag).map(function (m) { return { t: "magic", id: "", c: 0, date: m.date, time: m.time, what: m.what, text: m.text, who: m.who }; });
     var L = C.tagLine(S.items(), tag, made), forms = C.tagForms(S.items(), tag), n = L.days.length;
     var bits = [];
@@ -1071,15 +1091,15 @@
   }
 
   // ------------------------------------------------------------ 匯出給組會：PowerPoint（電腦版）、PDF（瀏覽器的列印）
-  function exportBtn(f, name) {                                // 手機的瀏覽器列印不好用，只放在電腦
-    return T.coarse() ? null : h("button", { class: "btn small", type: "button", text: name || (S.mode === "pc" ? "做成簡報、PDF" : "存成 PDF"), onclick: function () { openExport(f); } });
+  function exportBtn(f, name) {
+    return h("button", { class: "btn small", type: "button", text: T.coarse() ? "給別人看" : name || (S.mode === "pc" ? "做成簡報、PDF" : "存成 PDF"), onclick: function () { openExport(f); } });
   }
 
   function openExport(want) {
     var today = S.today(), f = { from: want.from || C.addDays(today, -6), to: want.to || today, tag: want.tag || "", week: !!want.week };
     var kept = readDecks(), was = null;                         // 上次同一段時間選好的
     var order = [], off = {}, key = "";                         // order：排好的 id；off：不放的
-    openDialog("把日誌做成簡報、PDF", function (dlg) {
+    openDialog(T.coarse() ? "給別人看" : "把日誌做成簡報、PDF", function (dlg) {
       var a = h("input", { class: "pick", type: "date", "aria-label": "從哪一天", value: f.from }), b = h("input", { class: "pick", type: "date", "aria-label": "到哪一天", value: f.to });
       var tag = h("select", { class: "pick", "aria-label": "哪個標籤" }, h("option", { value: "", text: "全部的日誌" }),
         C.allTags(S.items()).map(function (t) { return h("option", { value: t.tag, text: "只要 #" + t.tag }); }));
@@ -1164,9 +1184,11 @@
           S.pc.pptx({ from: f.from, to: f.to, tag: f.tag, week: f.week, ids: list().map(function (n) { return n.id; }) }).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
             .catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
         } }) : null,
-        h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(); closeDialog(); printNotes(l, f); } }),
+        h("button", { class: "btn" + (T.coarse() ? " primary" : ""), type: "button", "data-need": true, text: "存成網頁檔", onclick: function () { var l = list(); closeDialog(); sharePage(l, f); } }),
+        T.coarse() ? null : h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(); closeDialog(); printNotes(l, f); } }),
         h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })]);
-      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again, acts]);
+      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again,
+        h("p", { class: "say small", text: "網頁檔：一個檔，字和照片都在裡面，對方用瀏覽器就能看、改不到你的。拿到檔的人都看得到，傳出去就收不回來。" }), acts]);
       paint();
     });
   }
@@ -1179,6 +1201,27 @@
     list = list.slice(0, 8);
     while ((s = JSON.stringify(list)).length > 19000) list.pop();
     S.setPref("decks", s);
+  }
+
+  /** 選好的日誌 → 一個 .html 檔（docs/share.js）。照片一張一張放進去。 */
+  function sharePage(list, f) {
+    toast("正在準備…");
+    var days = [], w = f.week ? C.week(S.items(), f.from, S.today()) : null;
+    list.reduce(function (before, n) {
+      return before.then(function () {
+        var one = { when: n.time + (n.kind !== "log" ? "　" + C.kindName(n.kind) : ""), text: n.text, pics: [] }, name = C.fmtLong(n.date);
+        if (!days.length || days[days.length - 1].name !== name) days.push({ name: name, notes: [] });
+        days[days.length - 1].notes.push(one);
+        return (n.pics || []).reduce(function (b, id) {
+          return b.then(function () { return S.pic(id); }).then(function (p) { return p ? P.base64(p) : ""; }).then(function (d) { if (d) one.pics.push({ data: d, cap: (n.caps || {})[id] || "" }); });
+        }, Promise.resolve());
+      });
+    }, Promise.resolve()).then(function () {
+      var html = H.page({ title: w ? "每週回顧" : f.tag ? "#" + f.tag : "日誌", span: C.fmtLong(f.from) + (f.from === f.to ? "" : " 到 " + C.fmtLong(f.to)), made: C.fmtLong(S.today()) + " 用 Daybook 存的。這是那時候的一份，之後的修改不會出現在這裡。",
+        now: w ? w.plan.now : "", next: w ? w.plan.next : "", done: w ? w.done.map(function (t) { return t.text; }) : [], late: w ? w.late.map(function (t) { return C.fmtShort(t.date) + " " + t.text; }) : [], days: days });
+      hideToast();
+      giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".html", html, "text/html");
+    }).catch(function () { toast("網頁檔做不出來，請再試一次"); });
   }
 
   function printNotes(list, f) {
@@ -1508,6 +1551,14 @@
     if (at === "app" && Y.on && !Y.paired && state.view !== "settings") at = "pair";
     $tip.textContent = "";
     $tip.hidden = true;
+    if (S.demo) {
+      add($tip, h("div", { class: "tip-body" }, h("b", { text: "這是示範，內容都是編的" }), h("p", { text: "隨便點、隨便改，關掉就沒有，不會動到你的資料。先看這三個：" }),
+        h("div", { class: "chips" }, [["一個樣品的全部紀錄", function () { goTag("A012"); }], ["每週回顧", function () { go("#/week"); }], ["今天", function () { go("#/day"); }]].map(function (x) {
+          return h("button", { class: "chip", type: "button", text: x[0], onclick: x[1] });
+        }), h("button", { class: "btn small primary", type: "button", text: "開始用自己的", onclick: function () { root.location.href = root.location.pathname; } }))));
+      $tip.hidden = false;
+      return;
+    }
     if (at === "app" || at === "other" || S.getPref("tip-" + at, "")) return;
     var ios = !/Android/.test(root.navigator.userAgent), url = root.location.origin + root.location.pathname;
     var say = at === "pair" ? ["還沒和電腦配對", "輸入電腦上的配對碼，兩邊就會自動變成同一份。"]
@@ -2125,7 +2176,7 @@
       route();
       render(false);
       renderTip();
-      newsToast();
+      if (!S.demo) newsToast();
       Y.start(function (what) {
         if (what === "photo") { if (!composingNow && !$layer.firstChild && doc.querySelector(".thumb.gone")) render(true); return; }
         paintSync();

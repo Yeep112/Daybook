@@ -245,7 +245,7 @@ class FolderTest(ServerCase):
     def test_no_folder_dialog_on_this_python_says_so(self):
         self.picked.append(None)
         code, res = self.api("POST", "/api/pick-folder", {})
-        self.assertIn("tkinter", res["error"])
+        self.assertIn("python.org", res["error"])
 
     def test_refuses_the_program_folder(self):
         for bad in (ROOT, os.path.join(ROOT, "docs"), os.path.join(ROOT, "data")):

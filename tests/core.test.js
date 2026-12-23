@@ -419,3 +419,15 @@ test("照片說明：找得到、拿掉照片就跟著拿掉", () => {
   assert.equal(C.search([n], "接點").length, 1);
   assert.equal(C.edit(n, { text: "a", pics: [] }, ctx()).caps, undefined);
 });
+
+test("存成網頁檔：字都跳脫、沒有程式、不能連外", () => {
+  const H = require("../docs/share.js");
+  const evil = '<img src=x onerror=alert(1)>"\'&';
+  const html = H.page({ title: evil, span: evil, made: evil, now: evil, next: "", done: [evil], late: [], days: [{ name: evil, notes: [{ when: evil, text: evil, pics: [{ data: "QUJD", cap: evil }, { data: '"><script>', cap: "" }] }] }] });
+  assert.ok(html.startsWith("<!doctype html>"));
+  assert.equal((html.match(/<img /g) || []).length, 1);                       // 只有那一張真的照片
+  assert.ok(!/<script|<img src=x|https?:\/\//.test(html));
+  assert.ok(html.includes("default-src 'none'; img-src data:"));
+  assert.ok(html.includes('src="data:image/jpeg;base64,QUJD"'));
+  assert.ok(!html.includes("下週計畫") && html.includes("這週重點") && !html.includes("還沒做的"));
+});

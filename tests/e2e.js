@@ -983,6 +983,81 @@ async function pickFlow(kind, browser, base) {
   await ctx.close();
 }
 
+/** v0.8.0：示範、第一次用的三步、存成網頁檔。 */
+async function newcomerFlow(kind, browser, base) {
+  const label = kind + " 第一次用";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });
+  await page.goto(base);
+  await ready(page);
+  // 三步
+  await page.waitForSelector(".starter");
+  eq(label + "：三步都還沒做", await page.locator(".starter li").count() - await page.locator(".starter li.done").count(), 3);
+  eq(label + "：三步沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-第一次用");
+  await page.click(".starter li:nth-child(1) button");
+  await until(page, () => document.activeElement.getAttribute("data-keep") === "day-todo");
+  await addTodo(page, "量 #A012 的降溫曲線");
+  await until(page, () => document.querySelectorAll(".starter li.done").length === 1);
+  await page.click(".starter li:nth-child(2) button");
+  await until(page, () => document.activeElement.getAttribute("data-keep") === "day-note" && document.activeElement.value === "#");
+  await page.keyboard.type("A012 降到 4 K");
+  await page.click('button:has-text("記下來")');
+  await until(page, () => document.querySelectorAll(".starter li.done").length === 2);
+  await page.click(".starter li:nth-child(3) button");
+  await until(page, () => location.hash === "#/tag/A012");
+  await goto(page, base, "#/day");
+  eq(label + "：做完就不再出現", await page.locator(".starter").count(), 0);
+
+  // 示範：不碰真的資料
+  await page.goto(base + "?demo");
+  await ready(page);
+  ok(label + "：示範說清楚是編的", (await page.textContent("#tip")).includes("內容都是編的") && !(await page.textContent("#main")).includes("降到 4 K"));
+  await shown(page, ".row.note .thumb img");
+  eq(label + "：示範沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-示範");
+  await page.click('#tip .chip:has-text("一個樣品的全部紀錄")');
+  await until(page, () => document.querySelectorAll(".row.magic").length === 3);
+  await shown(page, ".thumbs.flat img");
+  await shot(page, kind + "-示範-樣品頁");
+  await page.click('#tip .chip:has-text("每週回顧")');
+  await until(page, () => /量到超導/.test((document.querySelector('[data-keep="plan-now"]') || {}).value || ""));
+  await page.click('#tip .chip:has-text("今天")');
+  await addTodo(page, "示範裡加的");
+  await page.click('.row.todo:has-text("示範裡加的") .check');
+  await page.evaluate(() => DaybookStore.setPref("look", "cute"));
+
+  // 存成網頁檔（用示範的內容）
+  await goto(page, base + "?demo", "#/tag/A012");
+  await page.click('button:has-text("給別人看")');
+  await page.waitForSelector(".order-row");
+  await page.waitForTimeout(260);
+  eq(label + "：給別人看沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-給別人看");
+  const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("存成網頁檔")')]);
+  ok(label + "：檔名", /^daybook-.*-A012\.html$/.test(dl.suggestedFilename()), dl.suggestedFilename());
+  const html = fs.readFileSync(await dl.path(), "utf8");
+  if (SHOTS) fs.writeFileSync(path.join(SHOTS, kind + "-share.html"), html);
+  const other = await ctx.newPage();
+  await other.setContent(html);
+  await until(other, () => { const l = [...document.images]; return l.length === 2 && l.every((i) => i.complete && i.naturalWidth); });
+  ok(label + "：網頁檔打開看得到字、照片、說明", (await other.textContent("main")).includes("3 K 附近電阻掉到零") && (await other.textContent("main")).includes("四個接點都接得上") && !(await other.textContent("main")).includes("組會：老師"));
+  eq(label + "：網頁檔沒有超出畫面", await other.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await shot(other, kind + "-網頁檔");
+  await other.close();
+
+  // 回到自己的：剛剛示範裡做的都不在
+  await page.click('#tip button:has-text("開始用自己的")');
+  await until(page, () => !location.search && document.documentElement.getAttribute("data-ready") && document.querySelector(".row.todo"));
+  eq(label + "：示範沒有動到自己的資料", await page.evaluate(() => [DaybookStore.items().map((i) => i.text).sort(), DaybookStore.getPref("look", "")]), [["#A012 降到 4 K", "量 #A012 的降溫曲線"], ""]);
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
 /** 電腦：快捷鍵、找東西、捲到哪、更新後的新功能。 */
 async function keysFlow(kind, browser, base) {
   const label = kind + " 快捷鍵";
@@ -1467,6 +1542,7 @@ else: open(f, "w").write(a[-1])
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
+        if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
         await pwaFlow(kind, browser, base, { name: "電腦", w: 1280, h: 860, touch: false });
@@ -1477,6 +1553,7 @@ else: open(f, "w").write(a[-1])
         await drawFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
+        await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
         await syncFlow(kind, browser);
       } finally {

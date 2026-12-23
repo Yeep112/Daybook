@@ -41,7 +41,7 @@
 1. **程式不連任何網站。** 畫面 `docs/index.html` 有 CSP（`default-src 'self'; connect-src 'self'`，不能加 `unsafe-*`、不能加外面的網域）；
    `docs/` 的檔案裡不能出現外面的網址（`tests/test_repo.py` 的 `ALLOWED_URLS`）；`tests/e2e.js` 會記下每個請求，連到別的地方就失敗。
    不加統計、字型 CDN、錯誤回報、線上圖片。`daybook/` 裡不能用 `urllib.request`／`http.client`（`app.py` 連 127.0.0.1 問「已經開著的那一個」除外）。
-   只有 `tools/receive.py`（擁有者發佈用）會連 GitHub，而且不讀使用者的資料。
+   只有 `tools/receive.py`（擁有者發佈用）會連 GitHub、`tools/make_portable.py`（雲端做免安裝版）會連 python.org，都不讀使用者的資料。
 2. **資料不放在程式資料夾、不進 repo。** 電腦：`%LOCALAPPDATA%\Daybook\data`（或使用者選的資料夾）；手機：那支手機的 IndexedDB。
    伺服器拒絕把資料夾設在程式資料夾裡（更新會把它換掉）。`.gitignore` 擋 `daybook-*.jsonl`、`daybook-backup-*`。測試資料、截圖一律用編的。
 3. **Yeep Hub 卡片只給數字**（今天幾項、逾期幾項），不給待辦和日誌的內容、不給 `context`（`daybook/hub.py`；卡片可能在別人看得到的螢幕上）。
@@ -57,7 +57,7 @@
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
 8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
-   `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`app.js`（畫面）。
+   `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
    `tests/fixtures/parity.json` 兩邊的測試都讀（`tests/core.test.js`、`tests/test_store.py`）。改格式時兩邊一起改，`FORMAT` 加一，舊資料要讀得進來。
@@ -83,6 +83,10 @@
 
 23. 讀別的軟體的資料（`daybook/magic.py` 讀 Magic Tool 的日誌）：只讀、只在電腦版的視窗顯示，不寫進 Daybook 的資料、不給手機、不給 Yeep Hub 卡片（裡面有實驗室其他人的紀錄）。
 24. 加新的欄位：`core.js` 的 `clean` 和 `store.py` 的 `clean` 一起加、`FORMAT` 加一、`parity.json` 加例子；是使用者打的字就要算進 `store.words`（同時改才看得出來）和 `core.textOf`（才找得到）。
+
+25. 示範（`?demo`）不能讀寫真的資料和偏好：會存東西的新函式都要先看 `S.demo`。`demo.js` 的內容一律是編的。做了值得給人看的新功能，順便放進示範。
+26. 「存成網頁檔」（`share.js`）：字一律 `esc`；不放程式、不放外面的網址、不放別的軟體讀來的資料。
+27. 免安裝版：換 Python 版本時 `PYTHON`、`SHA256` 一起改；不要打包成自己的 .exe；新的頂層檔案要給使用者的話加進 `KEEP`。嵌入式 Python 沒有 tkinter：用到它的地方要有別的做法。
 
 ### 測試（交付前全部要過）
 

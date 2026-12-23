@@ -69,6 +69,14 @@ jobs:
       - name: 自我檢查（在暫存資料夾真的開一次伺服器）
         run: python -m daybook --selftest
 
+      - name: Windows 免安裝版：做一份、驗簽章、當作沒有 Python 真的打開
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        run: |
+          python tools/make_portable.py --out dist
+          ./tools/check_signature.ps1 dist/Daybook-Windows.zip
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tools/make_portable.py --check dist/Daybook-Windows.zip
+
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:

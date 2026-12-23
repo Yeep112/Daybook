@@ -73,7 +73,7 @@
   S.hasPic = function (id) { return getPic(id).then(function (r) { return !!r; }); };
   S.storePic = function (pic) { return putPic(pic); };
 
-  function persist(applied) { return S.mode === "pc" ? pcPut(applied) : idbPut(applied); }
+  function persist(applied) { return S.demo ? Promise.resolve() : S.mode === "pc" ? pcPut(applied) : idbPut(applied); }
 
   // ------------------------------------------------------------ 偏好（外觀…）：只存在這台裝置，不進備份檔
   function readUi() {                                         // 電腦版每次的埠不一樣，瀏覽器記不住，所以由程式記
@@ -83,11 +83,20 @@
   }
   readUi();
 
+  // 示範（網址 ?demo，只有網站版）：全部只在記憶體，不碰這台裝置上真的資料和偏好
+  (function () {
+    var m = root.document && root.document.querySelector('meta[name="daybook-pc"]');
+    S.demo = !!(m && m.getAttribute("content") === "__DAYBOOK_PC__" && /[?&]demo\b/.test((root.location || {}).search || ""));
+  })();
+  var demoUi = {};
+
   S.getPref = function (key, def) {
+    if (S.demo) return Object.prototype.hasOwnProperty.call(demoUi, key) ? demoUi[key] : def;
     if (S._ui) return Object.prototype.hasOwnProperty.call(S._ui, key) ? S._ui[key] : def;
     try { var v = root.localStorage.getItem("daybook." + key); return v === null ? def : v; } catch (e) { return def; }
   };
   S.setPref = function (key, value) {
+    if (S.demo) { demoUi[key] = String(value); return; }
     if (S._ui) { S._ui[key] = String(value); api("/api/prefs", { k: key, v: String(value) }).catch(function () {}); return; }
     try { root.localStorage.setItem("daybook." + key, String(value)); } catch (e) { /* 存不了就算了：下次用預設 */ }
   };
@@ -196,12 +205,14 @@
 
   /** 把選好的照片真的存起來（日誌存之前叫：先有照片、再有指到它的日誌）。 */
   S.keepPics = function (ids) {
+    if (S.demo) return Promise.resolve();
     return ids.filter(function (id) { return S._held[id]; }).reduce(function (before, id) {
       return before.then(function () { return putPic(S._held[id]); }).then(function () { delete S._held[id]; });
     }, Promise.resolve());
   };
 
   function putPic(pic) {
+    if (S.demo) { S.holdPic(pic); return Promise.resolve(); }
     if (S.mode === "pc") {
       return Promise.all([P.base64(pic.full), P.base64(pic.thumb)]).then(function (b) { return api("/api/pic", { id: pic.id, full: b[0], thumb: b[1] }); });
     }
@@ -373,6 +384,7 @@
       });
     }
     S.mode = "pwa";
+    if (S.demo) { S.device = "demo"; return root.DaybookDemo.load(S); }
     return idbInit();
   };
 

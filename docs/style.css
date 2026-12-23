@@ -413,6 +413,21 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .order-row.drag .grip { cursor: grabbing; }
 .order-row .order-main { padding-left: 2px; }
 
+/* 第一次用：三步 */
+.starter { padding: 16px var(--pad); background: var(--margin-wash); border-bottom: 1px solid var(--rule); }
+.starter h2 { font: 600 16px/1.4 var(--font); }
+.starter ol { list-style: none; margin: 8px 0 0; padding: 0; }
+.starter li button { display: flex; align-items: flex-start; gap: 12px; width: 100%; min-height: 48px; padding: 7px 0; border: 0; background: transparent; text-align: left; }
+.starter .dot-box { flex: none; margin-top: 2px; }
+.starter .dot-box.on { background: var(--ok); border-color: var(--ok); color: var(--sheet); }
+.starter .dot-box svg { width: 14px; height: 14px; }
+.starter .t { min-width: 0; }
+.starter .t b, .starter .t span { display: block; }
+.starter .t b { font-weight: 600; }
+.starter .t span { font-size: 14px; color: var(--ink-2); }
+.starter .done b { color: var(--ink-3); text-decoration: line-through; }
+.starter .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+
 /* 照片說明、兩版比較、Magic Tool 的步驟 */
 .caps { margin-top: 6px; font-size: 13px; color: var(--ink-2); }
 .dialog .box-input.cap { margin-top: 10px; }

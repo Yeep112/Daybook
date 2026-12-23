@@ -169,14 +169,26 @@ def background_path() -> str:
     return os.path.join(paths.home(), "background.jpg")
 
 
+# 沒有 tkinter 的 Python（免安裝版）：用 Windows 自己的選資料夾視窗
+PICK_PS = ("Add-Type -AssemblyName System.Windows.Forms;"
+           "$d = New-Object System.Windows.Forms.FolderBrowserDialog;"
+           "$d.Description = 'Daybook'; $d.ShowNewFolderButton = $true;"
+           "$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true;"
+           "$p = ''; if ($d.ShowDialog($o) -eq 'OK') { $p = $d.SelectedPath };"
+           "[IO.File]::WriteAllText($env:DAYBOOK_PICK, $p)")
+
+
 def pick_folder(timeout=900):
-    """跳出選資料夾的視窗（另一個小程序跑 tkinter，才不會卡住伺服器）。回傳路徑；取消 → ""；沒有 tkinter → None。
+    """跳出選資料夾的視窗（另一個小程序跑，才不會卡住伺服器；沒有 tkinter 就用 Windows 自己的）。回傳路徑；取消 → ""；跳不出來 → None。
     結果寫在一個小檔裡再讀回來（用 pythonw 開的時候子程序沒有標準輸出可以用）。"""
     answer = os.path.join(paths.home(), "pick.tmp")
     try:
         os.makedirs(paths.home(), exist_ok=True)
-        r = subprocess.run([sys.executable, "-c", PICK_CODE, answer], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                           stdin=subprocess.DEVNULL, timeout=timeout, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=timeout,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        r = subprocess.run([sys.executable, "-c", PICK_CODE, answer], **quiet)
+        if r.returncode != 0 and sys.platform.startswith("win"):
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", PICK_PS], env=dict(os.environ, DAYBOOK_PICK=answer), **quiet)
         if r.returncode != 0:
             return None
         with open(answer, encoding="utf-8") as f:
@@ -451,7 +463,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/pick-folder":
             chosen = st.pick()
             if chosen is None:
-                return self._json({"error": "這台電腦的 Python 沒有選資料夾的視窗（tkinter）。請改用 python.org 或 Anaconda 的 Python。"})
+                return self._json({"error": "跳不出選資料夾的視窗。請改用 python.org 或 Anaconda 的 Python 打開 Daybook 再試。"})
             if not chosen:
                 return self._json({"changed": False, "info": st.info()})
             return self._json(st.move_data(chosen))
