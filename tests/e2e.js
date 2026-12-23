@@ -292,7 +292,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 4]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 5]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -700,7 +700,7 @@ async function photoFlow(kind, browser, base) {
   await shot(page, kind + "-備份提醒");
   const text = await page.evaluate(() => DaybookStore.exportBlob().then((b) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsText(b); })));
   const data = JSON.parse(text);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [4, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [5, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -836,7 +836,7 @@ async function sampleFlow(kind, browser, base) {
   eq(label + "：這一週是星期一到星期日", await page.textContent(".title"), "3/10 – 3/16");
   eq(label + "：做完、日誌、照片、還沒做", await texts(page, ".nums b"), ["1", "3", "1", "1"]);
   ok(label + "：寫到哪些樣品", (await texts(page, "#main .chip")).join().startsWith("#A012　2") || (await texts(page, "#main .chip")).join().toLowerCase().startsWith("#a012　2"), await texts(page, "#main .chip"));
-  eq(label + "：分段", await texts(page, ".row.label h2"), ["寫到的樣品、標籤", "還沒做的", "做完的", "下週排了的"]);
+  eq(label + "：分段", await texts(page, ".row.label h2"), ["這週重點", "下週計畫", "寫到的樣品、標籤", "還沒做的", "做完的", "下週排了的"]);
   eq(label + "：回顧頁沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-每週回顧");
   await page.click('button[aria-label="上一週"]');
@@ -877,6 +877,108 @@ async function sampleFlow(kind, browser, base) {
     if (!(await page.evaluate((t) => DaybookStore.items().some((x) => x.text === t), "馬上關 " + i))) lost.push(i);
   }
   eq(label + "：記完馬上關掉也不會漏存", lost, []);
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
+/** v0.7.0：標籤改成一樣、每週重點、照片說明、兩版比較。 */
+async function pickFlow(kind, browser, base) {
+  const label = kind + " 回顧重點和兩版比較";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });
+  await page.goto(base);
+  await ready(page);
+  const all = () => page.evaluate(() => DaybookStore.items().map((i) => [i.t, i.title || i.text]));
+  await page.evaluate(() => {
+    const S = DaybookStore, C = DaybookCore, x = S.ctx(), n = (text) => C.makeNote({ text, date: "2036-03-11", time: "09:30" }, x);
+    return S.save([n("#a012 第一筆"), n("#A012 第二筆"), n("#A012 第三筆")]).then(() => 0);
+  });
+  // 標籤寫法
+  await goto(page, base, "#/tag/a012");
+  ok(label + "：有兩種寫法會說", (await page.textContent("#main")).includes("有 2 種寫法：#A012（2）、#a012（1）"));
+  await page.click('button:has-text("全部改成 #A012")');
+  await until(page, () => DaybookStore.items().every((i) => i.text.includes("#A012")) && !/種寫法/.test(document.getElementById("main").textContent));
+  await page.click('#toast button:has-text("復原")');
+  await until(page, () => DaybookStore.items().some((i) => i.text.includes("#a012")));
+  ok(label + "：改標籤可以復原", true);
+
+  // 每週重點：自動存、游標不亂跑、重新整理還在、記事本點下去回到那一週
+  await goto(page, base, "#/week");
+  await page.fill('[data-keep="plan-now"]', "#A012 量到超導");
+  await page.fill('[data-keep="plan-next"]', "量磁場");
+  await page.keyboard.press("ArrowLeft"); await page.keyboard.press("ArrowLeft");
+  await until(page, () => DaybookStore.items().some((i) => i.id === "week20360310" && /量磁場/.test(i.text)));
+  await page.keyboard.type("好");
+  await until(page, () => DaybookStore.items().some((i) => /量好磁場/.test(i.text)));
+  ok(label + "：存的時候游標不會跑掉", (await page.inputValue('[data-keep="plan-next"]')) === "量好磁場");
+  eq(label + "：每週重點沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-每週重點");
+  await page.fill('[data-keep="plan-next"]', "量好磁場、寫摘要");
+  await goto(page, base, "#/week/2036-03-03");                       // 還沒到自動儲存的時間就離開
+  eq(label + "：別週是空的", await page.inputValue('[data-keep="plan-now"]'), "");
+  await page.reload();
+  await ready(page);
+  await goto(page, base, "#/book");
+  await page.click('.row.page:has-text("每週回顧")');
+  await until(page, () => { const e = document.querySelector('[data-keep="plan-next"]'); return e && e.value === "量好磁場、寫摘要"; });
+  ok(label + "：離開前打的也存到了，從記事本點回那一週", true);
+
+  // 照片說明
+  await goto(page, base, "#/day");
+  await page.setInputFiles('.composer input[type="file"]', [await PNG(page, 900, 600), await PNG(page, 600, 900)]);
+  await until(page, () => document.querySelectorAll(".composer .held").length === 2);
+  await page.click('button:has-text("記下來")');
+  await shown(page, ".row.note .thumb img");
+  await page.click(".row.note .thumb");
+  await page.waitForSelector(".viewer .cap");
+  await page.fill(".viewer .cap", "左邊的接點");
+  await page.click('.viewer button[aria-label="下一張"]');           // 沒等自動儲存就換張
+  eq(label + "：換一張是空的說明", await page.inputValue(".viewer .cap"), "");
+  await page.fill(".viewer .cap", "右邊的接點");
+  eq(label + "：看照片沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-照片說明");
+  await page.click('.viewer button:has-text("關閉")');
+  await until(page, () => { const e = document.querySelector(".row.note .caps"); return e && e.textContent === "左邊的接點；右邊的接點"; });
+  await page.click(".row.note .body");
+  await page.fill(".dialog textarea", "接點看起來乾淨");
+  await page.click('.dialog button:text-is("儲存")');
+  await page.waitForSelector(".dialog", { state: "detached" });
+  eq(label + "：改日誌的字，照片說明還在", await page.textContent(".row.note .caps"), "左邊的接點；右邊的接點");
+
+  // 兩台同時改過
+  const pair = (now, other) => page.evaluate(([now, other]) => {
+    const S = DaybookStore, C = DaybookCore, x = S.ctx(), a = C.makeNote({ text: now, date: "2036-03-12", time: "08:00" }, x), b = C.makeNote({ text: other + "（同時改的另一版）", date: "2036-03-12", time: "08:00" }, x);
+    b.of = a.id;
+    return S.save([a, b]).then(() => a.id);
+  }, [now, other]);
+  const one = await pair("降溫\n到 4 K\n沒問題", "降溫\n到 1.5 K\n沒問題");
+  await page.click(".row.twins");
+  await page.waitForSelector(".sides");
+  await page.waitForTimeout(260);
+  eq(label + "：只標出不一樣的行", await texts(page, ".sides .diff"), ["到 4 K", "到 1.5 K"]);
+  eq(label + "：兩版比較沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-兩版比較");
+  await page.click('.dialog button:has-text("合在一起")');
+  eq(label + "：合在一起先都放進來", await page.inputValue(".dialog textarea"), "降溫\n到 4 K\n到 1.5 K\n沒問題");
+  await page.fill(".dialog textarea", "降溫\n到 1.5 K，中間停在 4 K\n沒問題");
+  await page.click('.dialog button:has-text("存成一項")');
+  await until(page, (id) => DaybookStore.map[id].text.includes("中間停在") && !DaybookCore.twins(DaybookStore.map).length, one);
+  eq(label + "：合好就沒有提示了", await page.locator(".row.twins, .twin").count(), 0);
+  await page.click('#toast button:has-text("復原")');
+  await until(page, () => DaybookCore.twins(DaybookStore.map).length === 1);
+  await page.click('.twin:has-text("比較兩版")');
+  await page.click('.dialog button:has-text("換成另一版")');
+  await until(page, (id) => DaybookStore.map[id].text === "降溫\n到 1.5 K\n沒問題", one);
+  ok(label + "：可以復原，再換成另一版", !(await page.textContent("#main")).includes("同時改的另一版"));
+  await pair("甲", "乙");
+  await page.click(".row.twins");
+  await page.click('.dialog button:has-text("兩個都留")');
+  await until(page, () => !DaybookCore.twins(DaybookStore.map).length);
+  ok(label + "：兩個都留", (await all()).filter((i) => i[1] === "甲" || i[1] === "乙").length === 2);
   eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
   await ctx.close();
 }
@@ -971,7 +1073,7 @@ function py(code, env) {
 async function pcFlow(browser) {
   console.log("電腦版：真的開 python -m daybook");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-e2e-"));
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"),
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), DAYBOOK_MAGIC: path.join(tmp, "magic"),
                                                YEEP_MSG_DIR: path.join(tmp, "inbox"), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
   const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
   let exited = null;
@@ -1078,6 +1180,22 @@ async function pcFlow(browser) {
     await page.click('.order-row:nth-child(2) button[aria-label="往前移"]');
     eq("電腦版：可以換順序", await texts(page, ".order-main .t"), before.slice().reverse());
     await shot(page, "pc-export");
+    const grip = await page.locator(".order-row:nth-child(1) .grip").boundingBox(), low = await page.locator(".order-row:nth-child(2)").boundingBox();
+    await page.mouse.move(grip.x + 15, grip.y + 20);
+    await page.mouse.down();
+    await page.mouse.move(grip.x + 15, low.y + low.height - 4, { steps: 6 });
+    await page.mouse.up();
+    eq("電腦版：用拖的換順序", await texts(page, ".order-main .t"), before);
+    await page.click('.order-row:nth-child(2) button[aria-label="往前移"]');
+    await page.click('.dialog button:text-is("取消")');
+    await page.reload();
+    await ready(page);
+    await goto(page, base, "#/journal");
+    await page.click('button:has-text("做成簡報、PDF")');
+    await page.waitForSelector(".order-row");
+    eq("電腦版：重新打開還記得順序", await texts(page, ".order-main .t"), before.slice().reverse());
+    await page.click('button:has-text("恢復成全部")');
+    eq("電腦版：可以恢復", [await texts(page, ".order-main .t"), await page.isVisible('button:has-text("恢復成全部")')], [before, false]);
     const [ppt] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("存成 PowerPoint")')]);
     ok("電腦版：簡報的檔名有日期", ppt.suggestedFilename() === "daybook-2036-03-06-2036-03-12.pptx", ppt.suggestedFilename());
     const saved = await ppt.path();
@@ -1096,7 +1214,16 @@ async function pcFlow(browser) {
     py("from daybook.yeep_core import yeepmsg; print(yeepmsg.announce('magictool', '0.98.0'))", env);
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await until(page, () => (DaybookStore.info.apps || []).length === 1);
+    fs.mkdirSync(path.join(tmp, "magic"), { recursive: true });
+    fs.writeFileSync(path.join(tmp, "magic", "journal_cache.json"), JSON.stringify([
+      { id: "e1", time: "2036-03-05 14:00", user: "me", samples: ["A012"], kind: "rie", raw: "RIE_18s OE_3nm", state: "ok" },
+      { id: "e2", time: "2036-03-12 09:00", user: "me", samples: ["a012"], kind: "contact", n: 1, raw: "Cr 5 / Au 50", state: "ok" },
+      { id: "e3", time: "", user: "me", samples: ["A012"], kind: "import", raw: "轉移 | Marker", state: "ok" }]));
     await goto(page, base, "#/tag/A012");
+    await until(page, () => document.querySelectorAll(".row.magic").length === 3);
+    eq("電腦版：樣品頁看得到 Magic Tool 的步驟", await texts(page, ".row.magic .text"), ["Magic Tool舊資料　轉移 | Marker", "Magic ToolContact 1　Cr 5 / Au 50", "Magic ToolRIE　RIE_18s OE_3nm"]);
+    eq("電腦版：樣品頁沒有超出畫面", await overflow(page), []);
+    await shot(page, "電腦版-樣品頁");
     await page.click('button:has-text("在 Magic Tool 打開")');
     await until(page, () => /已傳給 Magic Tool/.test(document.getElementById("toast").textContent));
     eq("電腦版：Magic Tool 收到樣品編號", py("from daybook.yeep_core import yeepmsg; print([m['context'] for m in yeepmsg.take('magictool')])", env), "[{'sample': 'A012'}]");
@@ -1159,7 +1286,7 @@ elif a[:2] == ["serve", "status"]: print(json.dumps({"Web": {"my-pc.tail1234.ts.
 elif a[-1] == "off": os.remove(f)
 else: open(f, "w").write(a[-1])
 `, { mode: 0o755 });
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"),
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_MAGIC: "",
                                                PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DAYBOOK_TAILSCALE: fake, DAYBOOK_PHONE_PORT: String(port), DAYBOOK_RUN_VALUE: "off" });
   const run = () => new Promise((resolve, reject) => {
     const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
@@ -1340,7 +1467,7 @@ else: open(f, "w").write(a[-1])
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
-        if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
         await pwaFlow(kind, browser, base, { name: "電腦", w: 1280, h: 860, touch: false });
         await phoneWidths(kind, browser, base);
@@ -1349,6 +1476,7 @@ else: open(f, "w").write(a[-1])
         await photoFlow(kind, browser, base);
         await drawFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);
+        await pickFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
         await syncFlow(kind, browser);
       } finally {

@@ -129,6 +129,37 @@ class TwoComputersTest(unittest.TestCase):
         self.a.refresh()
         self.assertEqual(self.texts(self.a), ["乙改"])
 
+    def test_the_copy_knows_whose_it_is(self):
+        self.start()
+        self.write(self.a, "甲改", 2000)
+        self.write(self.b, "乙改", 3000)
+        self.carry()
+        self.a.refresh()
+        self.assertEqual([i.get("of") for i in self.a.all()].count(note(1)["id"]), 1)
+
+    def test_both_wrote_the_same_week(self):
+        def page(store, text, u, c, **kw):
+            store.put([dict({"id": "week20360310", "t": "page", "u": u, "c": c, "by": store.device, "title": "每週回顧", "text": text}, **kw)])
+        page(self.a, "這週重點\n甲", 1000, 1000)
+        page(self.b, "這週重點\n乙", 2000, 2000)
+        self.carry()
+        self.a.refresh()
+        self.b.refresh()
+        for s in (self.a, self.b, self.open("a")):
+            self.assertEqual(sorted(i["text"][-1] for i in s.all()), ["乙", "甲"])
+        page(self.a, "這週重點\n丙", 5000, 2000, b="2000|pc-b")                 # 接著改同一頁：不是同時改
+        self.carry()
+        self.b.refresh()
+        self.assertEqual(len(self.b.all()), 2)
+
+    def test_only_a_caption_differs(self):
+        self.start()
+        self.write(self.a, "原本", 2000, pics=["abcdefgh01"], caps={"abcdefgh01": "左"})
+        self.write(self.b, "原本", 3000, pics=["abcdefgh01"], caps={"abcdefgh01": "右"})
+        self.carry()
+        self.a.refresh()
+        self.assertEqual(len(self.texts(self.a)), 2)
+
     def test_only_a_tick_differs(self):
         self.start()
         self.write(self.a, "原本", 2000, kind="exp")
@@ -167,7 +198,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 4, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 5, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})

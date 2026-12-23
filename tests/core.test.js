@@ -337,7 +337,7 @@ test("樣品的時間軸：日誌、待辦、記事排在一起，大小寫不�
   const done = C.edit(C.makeTodo({ text: "蒸鍍 #A012", date: "2026-12-01" }, x), { done: true, doneOn: "2026-12-20" }, x);
   const L = C.tagLine([n, done, C.makeTodo({ text: "#A0123" }, x), C.makeTodo({ text: "沒日期 #A012" }, x), C.makePage({ title: "盒 #A012", text: "", pics: ["abcdefgh02"] }, x)], "A012");
   assert.deepEqual(L.days.map((d) => [d.date, d.items.map((i) => i.t)]), [["2026-12-20", ["todo", "note"]]]);      // 做完的排在做完那天
-  assert.deepEqual([L.name, L.notes, L.todos, L.open, L.someday.length, L.pages.length], ["a012", 1, 2, 1, 1, 1]);
+  assert.deepEqual([L.name, L.notes, L.todos, L.open, L.someday.length, L.pages.length], ["A012", 1, 2, 1, 1, 1]);
   assert.deepEqual(L.pics.map((p) => p.id), ["abcdefgh01", "abcdefgh02"]);
 });
 
@@ -355,4 +355,67 @@ test("每一版記得是從哪一版改來的", () => {
   assert.equal(a.b, undefined);
   assert.equal(b.b, C.verOf(a));
   assert.equal(C.clean(C.remove(b, ctx({ now: T0 + 9 }))).b, C.verOf(b));
+});
+
+test("同一個標籤有好幾種寫法：顯示最常用的，可以一次改成一樣", () => {
+  const x = ctx(), n = (text) => C.makeNote({ text, date: "2026-12-20" }, x);
+  const items = [n("#a012 量到"), n("#A012 降溫，#A012 再一次"), n("#A012"), n("#A0123 不是"), C.makePage({ title: "#a012 盒", text: "x" }, x)];
+  assert.deepEqual(C.tagForms(items, "a012"), [{ tag: "A012", n: 2 }, { tag: "a012", n: 2 }]);
+  assert.deepEqual(C.allTags(items)[0], { tag: "A012", n: 4 });
+  assert.equal(C.tagLine(items, "a012").name, "A012");
+  const out = C.unifyTag(items, "A012", ctx({ now: T0 + 5 }));
+  assert.deepEqual(out.map((i) => i.title || i.text), ["#A012 量到", "#A012 盒"]);
+  assert.equal(C.allTags([]).length, 0);
+});
+
+test("每週回顧自己寫的兩段：存成同一頁，清空就拿掉", () => {
+  const map = {}, W = "2036-03-10", put = (f, c) => { const p = C.planWrite(map, W, f, ctx(c)); if (p) map[p.id] = p; return p; };
+  assert.equal(put({ now: " ", next: "" }), null);
+  const p = put({ now: "量到超導\n#A012 很好", next: "量 #B034" });
+  assert.equal(p.id, "week20360310");
+  assert.equal(C.planWeek(p.id), W);
+  assert.equal(C.planWeek("week20361340"), "");
+  assert.deepEqual(C.planRead(p), { now: "量到超導\n#A012 很好", next: "量 #B034" });
+  assert.deepEqual(C.week([p], "2036-03-12", "2036-03-12").plan, C.planRead(p));
+  assert.equal(put({ now: "量到超導\n#A012 很好", next: "量 #B034" }), null);                  // 沒變就不存
+  assert.equal(put({ now: "下週計畫", next: "" }, { now: T0 + 1 }).b, C.verOf(p));
+  assert.ok(put({ now: "", next: "" }, { now: T0 + 2 }).x);
+  const again = put({ now: "", next: "只有計畫" }, { now: T0 + 3 });
+  assert.deepEqual(C.planRead(again), { now: "", next: "只有計畫" });
+  assert.equal(again.c, p.c);                                                                   // 拿掉又寫回來：還是同一頁
+  assert.deepEqual(C.planRead({ text: "使用者把標題刪了" }), { now: "使用者把標題刪了", next: "" });
+});
+
+test("兩版比較：不一樣的行、合在一起、選哪一版", () => {
+  assert.deepEqual(C.diffLines("a\nb\nc", "a\nx\nc\nd").filter((d) => d.k === "same").map((d) => d.text), ["a", "c"]);
+  assert.deepEqual(C.mergeText("note", "a\nb", "a\nc"), "a\nb\nc");
+  assert.equal(C.mergeText("todo", "甲", "乙"), "甲 ／ 乙");
+  const x = ctx(), now = C.makeNote({ text: "a\nb", date: "2026-12-20", pics: ["abcdefgh01"], caps: { abcdefgh01: "左" } }, x);
+  const copy = C.clean(Object.assign({}, C.makeNote({ text: "a\nc（同時改的另一版）", date: "2026-12-21", pics: ["abcdefgh02"], caps: { abcdefgh02: "右" } }, x), { of: now.id }));
+  const map = { [now.id]: now, [copy.id]: copy };
+  assert.deepEqual(C.twins(map).map((p) => [p.now.id, p.copy.id]), [[now.id, copy.id]]);
+  const y = ctx({ now: T0 + 9 });
+  assert.deepEqual(C.settle(copy, now, "now", "", y).map((i) => [i.id, i.x]), [[copy.id, 1]]);
+  const took = C.settle(copy, now, "copy", "", y);
+  assert.deepEqual([took[0].id, took[0].text, took[0].date, took[0].pics, took[0].caps, took[0].of, took[1].x], [now.id, "a\nc", "2026-12-21", ["abcdefgh02"], { abcdefgh02: "右" }, undefined, 1]);
+  const both = C.settle(copy, now, "both", "", y);
+  assert.deepEqual([both.length, both[0].text, both[0].of], [1, "a\nc", undefined]);
+  const one = C.settle(copy, now, "merge", "a\nb\nc", y);
+  assert.deepEqual([one[0].text, one[0].pics, one[0].caps], ["a\nb\nc", ["abcdefgh01", "abcdefgh02"], { abcdefgh01: "左", abcdefgh02: "右" }]);
+  assert.deepEqual(C.settle(copy, now, "merge", " ", ctx()).length, 2);                         // 有照片：沒有字也可以
+  map[now.id] = C.remove(now, y);
+  assert.equal(C.twins(map).length, 0);
+});
+
+test("簡報的順序：後來才寫的插在原本的位置附近", () => {
+  const l = ["a", "b", "c", "d"].map((id) => ({ id }));
+  assert.deepEqual(C.reorder(l, ["d", "a", "x", "a"]).map((n) => n.id), ["d", "a", "b", "c"]);
+  assert.deepEqual(C.reorder(l, ["c", "b"]).map((n) => n.id), ["a", "c", "d", "b"]);
+});
+
+test("照片說明：找得到、拿掉照片就跟著拿掉", () => {
+  const n = C.makeNote({ text: "", date: "2026-12-20", pics: ["abcdefgh01"], caps: { abcdefgh01: " 接點\n乾淨 ", zzzzzzzz01: "x" } }, ctx());
+  assert.deepEqual(n.caps, { abcdefgh01: "接點 乾淨" });
+  assert.equal(C.search([n], "接點").length, 1);
+  assert.equal(C.edit(n, { text: "a", pics: [] }, ctx()).caps, undefined);
 });

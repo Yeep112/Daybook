@@ -53,7 +53,7 @@ def day_name(date) -> str:
     return f"{d.month}/{d.day}（{'一二三四五六日'[d.weekday()]}）"
 
 
-def _page(deck, title, sub, lines, pics, store):
+def _page(deck, title, sub, lines, pics, store, caps=None):
     s = deck.slide(title)
     s.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
     s.text(0.75, 0.5, 9.4, 0.8, [[(title, {"bold": True})]], size=26, color=INK, anchor="m")
@@ -66,9 +66,49 @@ def _page(deck, title, sub, lines, pics, store):
     n = len(pics)
     cols = 1 if n == 1 or (n == 2 and any(lines)) else 2
     rows = (n + cols - 1) // cols if n else 0
+    said = [_BAD.sub("", (caps or {}).get(p, "")) for p in pics]
+    foot = 0.55 if any(said) else 0                       # 有照片說明：圖矮一點，下面留兩行字
     for i, pid in enumerate(pics):
         cw, ch = (w - 0.2 * (cols - 1)) / cols, (5.4 - 0.2 * (rows - 1)) / rows
-        s.image(store.pic_path(pid), x + (i % cols) * (cw + 0.2), 1.6 + (i // cols) * (ch + 0.2), cw, ch)
+        s.image(store.pic_path(pid), x + (i % cols) * (cw + 0.2), 1.6 + (i // cols) * (ch + 0.2), cw, ch - foot)
+        if said[i]:
+            two = wrap(said[i], int(cw * 14))
+            s.text(x + (i % cols) * (cw + 0.2), 1.6 + (i // cols) * (ch + 0.2) + ch - foot, cw, foot, two[:1] + [two[1] + ("…" if len(two) > 2 else "")] if len(two) > 1 else two,
+                   size=12, color=SOFT, align="c", autofit=False)
+
+
+PLAN_A, PLAN_B = "這週重點", "下週計畫"
+
+
+def read_plan(text) -> tuple:
+    """每週回顧自己寫的兩段（和 core.js 的 planRead 一樣）。"""
+    a, b, second = [], [], False
+    for line in text.split("\n"):
+        if line.strip() == PLAN_A and not second and not "".join(a).strip():
+            a = []
+        elif line.strip() == PLAN_B and not second:
+            second = True
+        else:
+            (b if second else a).append(line)
+    return "\n".join(a).strip(), "\n".join(b).strip()
+
+
+def _plan(deck, store, first):
+    """自己寫的「這週重點、下週計畫」一頁，左右各一欄；太長的接到下一頁。"""
+    page = store.map.get("week" + first.replace("-", ""))
+    if not page or page.get("x") or page["t"] != "page":
+        return
+    left, right = (wrap(x, 46) if x else [] for x in read_plan(page["text"]))
+    k = 0
+    while left or right:
+        s = deck.slide(PLAN_A)
+        s.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
+        s.text(0.75, 0.5, 11.9, 0.8, [[("這週重點、下週計畫" + ("（續）" if k else ""), {"bold": True})]], size=26, color=INK, anchor="m")
+        for x, name, lines in ((0.75, PLAN_A, left), (6.95, PLAN_B, right)):
+            if lines:
+                s.text(x, 1.55, 5.7, 0.45, [[(name, {"bold": True})]], size=18, color=INK)
+                s.text(x, 2.05, 5.7, 4.9, lines[:LINES - 1], size=SIZE, color=INK, autofit=False)
+        left, right, k = left[LINES - 1:], right[LINES - 1:], k + 1
 
 
 def _review(deck, store, first, last, today):
@@ -76,11 +116,14 @@ def _review(deck, store, first, last, today):
     items = [it for it in store.all() if not it.get("x")]
     done = sorted((it for it in items if it["t"] == "todo" and it.get("done") and first <= it.get("doneOn", "") <= last), key=lambda it: (it["doneOn"], it["c"]))
     late = sorted((it for it in items if it["t"] == "todo" and not it.get("done") and it.get("date") and it["date"] < today and it["date"] <= last), key=lambda it: (it["date"], it["c"]))
-    count, names = {}, {}
+    count, forms = {}, {}
+    for it in items:                                          # 同一個標籤有好幾種寫法：用最多的那一種（和畫面一樣）
+        for t in {t.lower(): t for t in reversed(TAG.findall(str(it.get("title") or "") + " " + it["text"]))}.values():
+            here = forms.setdefault(t.lower(), {})
+            here[t] = here.get(t, 0) + 1
+    names = {k: min(f, key=lambda t: (-f[t], t)) for k, f in forms.items()}
     for n in store.notes(first, last):
         found = TAG.findall(n.get("text", ""))
-        for t in found:
-            names.setdefault(t.lower(), t)
         for k in {t.lower() for t in found}:                  # 一筆裡寫好幾次算一次
             count[k] = count.get(k, 0) + 1
 
@@ -102,7 +145,7 @@ def _review(deck, store, first, last, today):
 
 
 def build(store, first="", last="", tag="", ids=None, week=False, today=None):
-    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加一頁回顧。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
+    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
     first, last = _date(first), _date(last)
     tag = tag[:30] if isinstance(tag, str) else ""
     if isinstance(ids, list):
@@ -113,14 +156,15 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None):
     span = " – ".join(day_name(d) for d in dict.fromkeys(x for x in (first, last) if x))
     deck = Deck(title="日誌" + (f" #{tag}" if tag else ""), author="Daybook")
     if week and first and last:
+        _plan(deck, store, first)
         _review(deck, store, first, last, today or time.strftime("%Y-%m-%d"))
-    pages = []                                                # [日期, 右上角, 字, 照片]
+    pages = []                                                # [日期, 右上角, 字, 照片, 照片說明]
     merged = {}                                               # 沒有照片的：同一天併在一起（自己排過順序的，只併相鄰的）
     for n in notes:
         kind = KINDS.get(n.get("kind"), "")
         pics = [p for p in n.get("pics") or [] if os.path.isfile(store.pic_path(p))]
         if pics:
-            pages.append([n["date"], n["time"] + (f"　{kind}" if kind else ""), wrap(n["text"], 46), pics])
+            pages.append([n["date"], n["time"] + (f"　{kind}" if kind else ""), wrap(n["text"], 46), pics, n.get("caps")])
             if isinstance(ids, list):
                 merged = {}
             continue
@@ -130,12 +174,12 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None):
         else:
             if isinstance(ids, list):
                 merged = {}
-            merged[n["date"]] = [n["date"], "", lines, []]
+            merged[n["date"]] = [n["date"], "", lines, [], None]
             pages.append(merged[n["date"]])
-    for date, sub, lines, pics in pages:
+    for date, sub, lines, pics, caps in pages:
         k = 0
         while k == 0 or lines or pics:
-            _page(deck, day_name(date) + ("（續）" if k else ""), sub or (f"#{tag}" if tag else ""), lines[:LINES], pics[:4], store)
+            _page(deck, day_name(date) + ("（續）" if k else ""), sub or (f"#{tag}" if tag else ""), lines[:LINES], pics[:4], store, caps)
             lines, pics, k = lines[LINES:], pics[4:], k + 1
     if not deck.slides:
         deck.slide("沒有日誌").text(0.75, 3, 11.8, 1.5, [f"{span} 這段時間沒有日誌" if span else "沒有日誌"], size=24, color=SOFT, align="c")

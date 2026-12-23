@@ -32,18 +32,19 @@ import shutil
 import threading
 import time
 
-FORMAT = 4                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）。舊的檔照讀
+FORMAT = 5                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 PREFIX, SUFFIX = "daybook-", ".jsonl"
 TYPES = ("todo", "note", "page")
 KINDS = ("log", "exp", "idea", "meet", "lit")
 REPS = ("day", "week", "month")
-MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS = 500, 20000, 120, 40, 20
+MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS, MAX_CAP = 500, 20000, 120, 40, 20, 200
 DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
 _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VER = re.compile(r"^\d+\|")
+_WEEK = re.compile(r"^week\d{8}$")                  # 每週回顧自己寫的那一頁：id 用日期算，兩台會各自建一頁
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -73,13 +74,28 @@ def _pics(raw) -> list:
     return out
 
 
+def _caps(raw, pics) -> dict:
+    """照片說明：只留這一筆真的有的照片。"""
+    out = {}
+    for p in pics if isinstance(raw, dict) else []:
+        t = re.sub(r"\s+", " ", _s(raw.get(p), MAX_CAP)).strip()
+        if t:
+            out[p] = t
+    return out
+
+
 def ver(it) -> str:
     """這一版的記號：時間|誰改的。"""
     return f"{it['u']}|{it['by']}"
 
 
 def words(it) -> str:
-    return "" if it.get("x") else (str(it.get("title") or "") + "\n" + str(it.get("text") or "")).strip()
+    return "" if it.get("x") else "\n".join([str(it.get("title") or ""), str(it.get("text") or "")] + sorted((it.get("caps") or {}).values())).strip()
+
+
+def made_apart(a, b) -> bool:
+    """同一週的回顧，兩台各自建了一頁（建立時間不一樣）：沒有共同的上一版，但真的是分開寫的。"""
+    return bool(_WEEK.match(a["id"])) and a["c"] != b["c"]
 
 
 def spare_id(lost) -> str:
@@ -88,7 +104,7 @@ def spare_id(lost) -> str:
 
 def spare(lost, now_ms, device) -> dict:
     """兩邊同時改過、沒被留下的那一版 → 副本。id 用算的：兩台電腦各自做也只會有一份。"""
-    one = dict(lost, id=spare_id(lost), u=now_ms, by=device)
+    one = dict(lost, id=spare_id(lost), of=lost["id"], u=now_ms, by=device)
     for k in ("src", "b"):
         one.pop(k, None)
     if lost["t"] == "page":
@@ -111,6 +127,8 @@ def clean(raw):
     if raw.get("x"):
         out["x"] = 1
         return out
+    if isinstance(raw.get("of"), str) and _ID.match(raw["of"]) and raw["of"] != iid:
+        out["of"] = raw["of"]                              # 這是「同時改的另一版」：原來那一項的 id
     tags = [x[:30] for x in raw.get("tags") or [] if isinstance(x, str)][:MAX_TAGS] if isinstance(raw.get("tags"), list) else []
     if t == "todo":
         text = _s(raw.get("text"), MAX_TODO).strip()
@@ -134,6 +152,9 @@ def clean(raw):
         out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
         if pics:
             out["pics"] = pics
+            caps = _caps(raw.get("caps"), pics)
+            if caps:
+                out["caps"] = caps
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
@@ -143,6 +164,9 @@ def clean(raw):
         out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)
         if pics:
             out["pics"] = pics
+            caps = _caps(raw.get("caps"), pics)
+            if caps:
+                out["caps"] = caps
         if raw.get("tpl"):
             out["tpl"] = True
     return out
@@ -305,7 +329,7 @@ class Store:
                 if spare_id(lost) in self.map:                 # 做過了（或使用者已經把副本刪掉）
                     continue
                 before, after = self._before(lost), self._before(kept)
-                if ver(lost) in after or ver(kept) in before or not set(before) & set(after):
+                if ver(lost) in after or ver(kept) in before or not (set(before) & set(after) or made_apart(lost, kept)):
                     continue
                 made += self.put([spare(lost, self._now_ms(), self.device)])
         return made

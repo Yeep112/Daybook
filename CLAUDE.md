@@ -81,6 +81,9 @@
 
 22. 改一項一律走 `core.edit`／`remove`（會記下 `b`：從哪一版改來的）；不要自己組項目，不然兩台電腦同時改的時候看不出來、另一版的字會不見。
 
+23. 讀別的軟體的資料（`daybook/magic.py` 讀 Magic Tool 的日誌）：只讀、只在電腦版的視窗顯示，不寫進 Daybook 的資料、不給手機、不給 Yeep Hub 卡片（裡面有實驗室其他人的紀錄）。
+24. 加新的欄位：`core.js` 的 `clean` 和 `store.py` 的 `clean` 一起加、`FORMAT` 加一、`parity.json` 加例子；是使用者打的字就要算進 `store.words`（同時改才看得出來）和 `core.textOf`（才找得到）。
+
 ### 測試（交付前全部要過）
 
 ```

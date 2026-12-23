@@ -730,6 +730,143 @@
     "b": "4000|",
     "x": 1
    }
+  },
+  {
+   "name": "照片說明",
+   "raw": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "caps": {
+     "abcdefgh01": " 左\n邊 ",
+     "zzzzzzzz01": "x"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "c": 5000,
+    "caps": {
+     "abcdefgh01": "左 邊"
+    },
+    "tags": []
+   }
+  },
+  {
+   "name": "照片說明：空的、格式不對",
+   "raw": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "caps": {
+     "abcdefgh01": "  "
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "c": 5000,
+    "tags": []
+   }
+  },
+  {
+   "name": "另一版是誰的",
+   "raw": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "of": "aaaaaaaacp00"
+   },
+   "expect": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "c": 5000,
+    "of": "aaaaaaaacp00",
+    "tags": []
+   }
+  },
+  {
+   "name": "另一版是誰的：指到自己",
+   "raw": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "of": "aaaaaaaacp01"
+   },
+   "expect": {
+    "id": "aaaaaaaacp01",
+    "t": "note",
+    "u": 5000,
+    "by": "pc-1",
+    "text": "字",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "pics": [
+     "abcdefgh01"
+    ],
+    "c": 5000,
+    "tags": []
+   }
   }
  ],
  "merges": [

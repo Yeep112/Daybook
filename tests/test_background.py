@@ -112,6 +112,18 @@ class SlidesTest(unittest.TestCase):
         self.assertEqual(self.build("", "", "", [ids[1], ids[0], ids[2]])[1][2].count("乙"), 1)       # 中間隔了別天的：不併回去
         self.assertEqual(self.build("2036-03-12", "2036-03-13", "", [])[0], 0)
 
+    def test_plan_and_captions(self):
+        jpg = b"\xff\xd8\xff\xe0" + b"\0" * 9 + b"\xff\xc0\x00\x11\x08\x00\x20\x00\x30\x03" + b"\0" * 60 + b"\xff\xd9"
+        self.store.put_pic("abcdefgh01", jpg, jpg)
+        self.store.put([note(1, "接點", date="2036-03-12", pics=["abcdefgh01"], caps={"abcdefgh01": "左邊的接點很乾淨 & 沒有殘膠"}),
+                        {"id": "week20360310", "t": "page", "u": 5, "c": 5, "by": "pc", "title": "每週回顧", "text": "這週重點\n量到超導\n\n下週計畫\n" + "\n".join(f"第{i}件" for i in range(20))}])
+        n, pages, _ = self.build("2036-03-10", "2036-03-16", "", None, True, "2036-03-14")
+        self.assertEqual((n, len(pages)), (1, 4))                                   # 重點、重點（續）、回顧、日誌
+        self.assertIn("量到超導", pages[0])
+        self.assertIn("第19件", pages[1])
+        self.assertIn("左邊的接點很乾淨 &amp; 沒有殘膠", pages[3])
+        self.assertNotIn("量到超導", "".join(self.build("2036-03-10", "2036-03-16", "")[1]))        # 不是每週回顧就不放
+
     def test_week_page_comes_first(self):
         self.store.put([note(1, "量 #A012 和 #a012", date="2036-03-12"), todo(1, "做完的", date="2036-03-11", done=True, doneOn="2036-03-12"),
                         todo(2, "拖著的\n第二行", date="2036-03-10"), todo(3, "之後的", date="2036-03-20")] + [todo(10 + i, f"第{i}項", date="2036-03-11", done=True, doneOn="2036-03-11") for i in range(20)])

@@ -44,7 +44,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ROOT, __version__, hub, paths, slides
+from . import ROOT, __version__, hub, magic, paths, slides
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -99,7 +99,7 @@ class State:
         return {k: v for k, v in got.items() if isinstance(k, str) and UI_KEY.match(k) and isinstance(v, str)} if isinstance(got, dict) else {}
 
     def set_ui(self, key, value) -> bool:
-        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= 100):
+        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= (20000 if key == "decks" else 100)):      # decks：簡報上次勾選的
             return False
         with self.lock:
             cur = self.ui()
@@ -332,6 +332,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(full)
         if path == "/api/photos":
             return self._json(st.store.photos())
+        if path == "/api/magic":                               # Magic Tool 裡這個樣品的步驟（只讀這台電腦上的檔）
+            return self._json({"steps": magic.steps((query.get("tag") or [""])[0])})
         if path == "/api/phone":
             return self._json(st.phone.info() if st.phone else {})
         if path == "/api/ping":

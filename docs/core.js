@@ -19,7 +19,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 4;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）。舊的檔照讀
+  var FORMAT = 5;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）。舊的檔照讀
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -35,7 +35,7 @@
     { id: "month", name: "每月" }
   ];
   var WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
-  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12 };
+  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12, cap: 200 };
   var DAY_MS = 86400000;
 
   // ---------------------------------------------------------------- 日期（一律用「YYYY-MM-DD」字串，不跨時區）
@@ -167,6 +167,16 @@
     return out;
   }
 
+  /** 照片說明：照片代號 → 一句話。只留這一筆真的有的照片；都沒有 → undefined。 */
+  function cleanCaps(raw, pics) {
+    var out = {}, any = false;
+    if (raw && typeof raw === "object") pics.forEach(function (p) {
+      var t = Object.prototype.hasOwnProperty.call(raw, p) ? str(raw[p], MAX.cap).replace(/\s+/g, " ").trim() : "";
+      if (t) { out[p] = t; any = true; }
+    });
+    return any ? out : undefined;
+  }
+
   function verOf(it) { return it.u + "|" + it.by; }
 
   /** 來路不明的資料（匯入的檔、別台裝置的紀錄）→ 整理好的項目；看不懂的回 null。 */
@@ -175,6 +185,8 @@
     var o = { id: raw.id, t: raw.t, u: Math.floor(raw.u), by: str(raw.by, MAX.by), c: okTime(raw.c) ? Math.floor(raw.c) : Math.floor(raw.u) };
     if (typeof raw.b === "string" && raw.b.length <= 60 && /^\d+\|/.test(raw.b)) o.b = raw.b;      // 從哪一版改來的（時間|誰）：看得出兩台是不是同時改
     if (raw.x) { o.x = 1; return o; }
+    if (okId(raw.of) && raw.of !== raw.id) o.of = raw.of;                                          // 這是「同時改的另一版」：原來那一項的 id
+    var caps;
     if (o.t === "todo") {
       o.text = str(raw.text, MAX.todo).trim();
       if (!o.text) return null;
@@ -190,6 +202,8 @@
       var pics = cleanPics(raw.pics);
       if (!o.text && !pics.length) return null;
       if (pics.length) o.pics = pics;
+      caps = cleanCaps(raw.caps, pics);
+      if (caps) o.caps = caps;
       o.date = isYmd(raw.date) ? raw.date : ymd(new Date(o.c));
       o.time = isHm(raw.time) ? raw.time : hm(new Date(o.c));
       o.kind = kindName(raw.kind) === KINDS[0].name ? "log" : raw.kind;
@@ -201,6 +215,8 @@
       if (!o.title && !o.text.trim() && !shots.length) return null;
       o.pin = !!raw.pin;
       if (shots.length) o.pics = shots;
+      caps = cleanCaps(raw.caps, shots);
+      if (caps) o.caps = caps;
       if (raw.tpl) o.tpl = true;
       o.tags = tagsOf(o.title + " " + o.text);
     }
@@ -251,12 +267,12 @@
 
   function makeNote(f, ctx) {
     var d = new Date(ctx.now);
-    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, pics: f.pics, kind: f.kind || "log",
+    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, pics: f.pics, caps: f.caps, kind: f.kind || "log",
                          date: isYmd(f.date) ? f.date : ctx.today, time: isHm(f.time) ? f.time : hm(d) }, null, ctx));
   }
 
   function makePage(f, ctx) {
-    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics }, null, ctx));
+    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics, caps: f.caps }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -367,7 +383,11 @@
     return out;
   }
 
-  function textOf(it) { return ((it.title || "") + " " + (it.text || "")).toLowerCase(); }
+  function textOf(it) {
+    var s = (it.title || "") + " " + (it.text || "");
+    for (var k in it.caps || {}) s += " " + it.caps[k];
+    return s.toLowerCase();
+  }
 
   /** 找字：空白分開的每個字都要有（不分大小寫）。 */
   function matches(it, q) {
@@ -426,17 +446,47 @@
     return items.filter(function (it) { return matches(it, q); }).sort(function (a, b) { return b.u - a.u; });
   }
 
-  /** 用過的標籤：[{ tag, n }]，用最多的在前。 */
+  /** 同一個標籤有好幾種寫法（#A012、#a012）：{ 寫法: 次數 } → 用最多的；一樣多就大寫的。 */
+  function topName(forms) {
+    return Object.keys(forms).sort(function (a, b) { return forms[b] - forms[a] || (a < b ? -1 : 1); })[0];
+  }
+
+  /** 一個標籤有哪些寫法：[{ tag, n }]（n = 幾項這樣寫），用最多的在前。 */
+  function tagForms(items, tag) {
+    var key = String(tag).toLowerCase(), forms = {};
+    items.forEach(function (it) {
+      var here = {};
+      tagSplit((it.title || "") + "\n" + (it.text || "")).forEach(function (p) { if (p.tag && p.tag.toLowerCase() === key) here[p.tag] = 1; });
+      for (var f in here) forms[f] = (forms[f] || 0) + 1;
+    });
+    return Object.keys(forms).map(function (f) { return { tag: f, n: forms[f] }; }).sort(function (a, b) { return b.n - a.n || (a.tag < b.tag ? -1 : 1); });
+  }
+
+  /** 把這個標籤的每一種寫法都改成 to。回傳改過的項目。 */
+  function unifyTag(items, to, ctx) {
+    var key = String(to).toLowerCase(), out = [];
+    function swap(s) { return tagSplit(s).map(function (p) { return p.tag && p.tag.toLowerCase() === key ? "#" + to : p.text; }).join(""); }
+    items.forEach(function (it) {
+      var text = swap(it.text), title = it.t === "page" ? swap(it.title) : undefined, next;
+      if (text === it.text && (it.t !== "page" || title === it.title)) return;
+      next = edit(it, it.t === "page" ? { text: text, title: title } : { text: text }, ctx);
+      if (next) out.push(next);
+    });
+    return out;
+  }
+
+  /** 用過的標籤：[{ tag, n }]，用最多的在前；同一個標籤顯示最常用的寫法。 */
   function allTags(items) {
-    var count = {}, name = {};
+    var count = {}, forms = {};
     items.forEach(function (it) {
       (it.tags || []).forEach(function (t) {
         var k = t.toLowerCase();
         count[k] = (count[k] || 0) + 1;
-        if (!name[k]) name[k] = t;
+        forms[k] = forms[k] || {};
+        forms[k][t] = (forms[k][t] || 0) + 1;
       });
     });
-    return Object.keys(count).map(function (k) { return { tag: name[k], n: count[k] }; })
+    return Object.keys(count).map(function (k) { return { tag: topName(forms[k]), n: count[k] }; })
       .sort(function (a, b) { return b.n - a.n || (a.tag < b.tag ? -1 : 1); });
   }
 
@@ -552,22 +602,34 @@
   // ------------------------------------------------------------ 一個標籤（樣品）的時間軸、每週回顧
   function noteOrder(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b); }
 
-  /** 有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
-  function tagLine(items, tag) {
-    var out = { name: tag, days: [], someday: [], pages: [], pics: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase();
+  /** more：Magic Tool 的步驟（{ t: "magic", date, time… }），排進同一條時間軸；沒有日期的放 undated。
+   *  有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
+  function tagLine(items, tag, more) {
+    var out = { name: tag, days: [], someday: [], pages: [], pics: [], undated: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase(), forms = {};
     function put(date, it) { (slots[date] = slots[date] || []).push(it); }
     items.forEach(function (it) {
       if (!hasTag(it, tag)) return;
       if (it.t === "note") { out.notes++; put(it.date, it); }
       else if (it.t === "page") out.pages.push(it);
       else { out.todos++; if (!it.done) out.open++; var d = it.done ? it.doneOn : it.date; if (d) put(d, it); else out.someday.push(it); }
-      if (it.t === "note") (it.tags || []).forEach(function (x) { if (x.toLowerCase() === key) out.name = x; });
+      (it.tags || []).forEach(function (x) { if (x.toLowerCase() === key) forms[x] = (forms[x] || 0) + 1; });
     });
+    out.name = topName(forms) || tag;
+    (more || []).forEach(function (m) { if (isYmd(m.date)) put(m.date, m); else out.undated.push(m); });
     out.days = Object.keys(slots).sort().reverse().map(function (d) {
-      return { date: d, items: slots[d].sort(function (a, b) { return (a.t === "note" ? 1 : 0) - (b.t === "note" ? 1 : 0) || (a.t === "note" ? noteOrder(a, b) : byCreated(a, b)); }) };
+      return { date: d, items: slots[d].sort(function (a, b) { return (a.t === "todo" ? 0 : 1) - (b.t === "todo" ? 0 : 1) || (a.t === "todo" ? byCreated(a, b) : a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b)); }) };
     });
     out.days.forEach(function (d) { d.items.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); }); });
     out.pages.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); });
+    return out;
+  }
+
+  /** 照 ids 排 list；ids 裡沒有的（後來才寫的）排在它前一筆的後面。 */
+  function reorder(list, ids) {
+    var by = {}, out = [], prev = {};
+    list.forEach(function (n, i) { by[n.id] = n; prev[n.id] = i ? list[i - 1].id : ""; });
+    ids.forEach(function (id) { if (by[id] && out.indexOf(by[id]) < 0) out.push(by[id]); });
+    list.forEach(function (n) { if (out.indexOf(n) < 0) out.splice(prev[n.id] ? out.indexOf(by[prev[n.id]]) + 1 : 0, 0, n); });
     return out;
   }
 
@@ -577,9 +639,83 @@
     return { from: from, to: addDays(from, 6) };
   }
 
-  /** 每週回顧：done（這週做完的）、notes、tags（這週寫到的標籤和次數）、pics（幾張）、late（到今天還沒做的）、next（下週排了的）。 */
+  // 每週回顧自己寫的那兩段：存成記事本裡的一頁，id 用日期算（兩台裝置同一週是同一頁）
+  var PLAN_A = "這週重點", PLAN_B = "下週計畫";
+  function planId(from) { return "week" + from.replace(/-/g, ""); }
+  /** 記事的 id 是不是某一週的回顧 → 那一週的星期一；不是 → ""。 */
+  function planWeek(id) {
+    var m = /^week(\d{4})(\d{2})(\d{2})$/.exec(id || ""), d = m ? m[1] + "-" + m[2] + "-" + m[3] : "";
+    return isYmd(d) ? d : "";
+  }
+  function planRead(it) {
+    var a = [], b = [], to = a;
+    String(it && !it.x && it.text || "").split("\n").forEach(function (l) {
+      if (l.trim() === PLAN_A && to === a && !a.join("").trim()) a = to = [];
+      else if (l.trim() === PLAN_B && to === a) to = b;
+      else to.push(l);
+    });
+    return { now: a.join("\n").trim(), next: b.join("\n").trim() };
+  }
+  /** 存那一週的兩段；都清空 → 拿掉那一頁。沒有變 → null。 */
+  function planWrite(map, from, f, ctx) {
+    var id = planId(from), cur = map[id], was = planRead(cur), now = String(f.now || "").trim(), next = String(f.next || "").trim();
+    if (was.now === now && was.next === next) return null;
+    if (!now && !next) return cur && !cur.x ? remove(cur, ctx) : null;
+    var one = { id: id, t: "page", c: cur ? cur.c : ctx.now, title: "每週回顧 " + from, text: PLAN_A + "\n" + now + "\n\n" + PLAN_B + "\n" + next };
+    if (cur && !cur.x) ["pin", "pics", "caps", "title"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
+    return clean(stamp(one, cur || null, ctx));
+  }
+
+  // ------------------------------------------------------------ 兩台同時改過：留下的另一版和原來的比
+  var SPARE = "（同時改的另一版）";
+  function dropMark(s) { s = String(s || ""); return s.slice(-SPARE.length) === SPARE ? s.slice(0, -SPARE.length) : s; }
+  /** 還沒處理的：[{ copy, now }]（原來那一項還在的才算）。 */
+  function twins(map) {
+    var out = [];
+    for (var k in map) { var it = map[k], o = it.of && !it.x ? map[it.of] : null; if (o && !o.x && o.t === it.t) out.push({ copy: it, now: o }); }
+    return out.sort(function (a, b) { return a.copy.c - b.copy.c || (a.copy.id < b.copy.id ? -1 : 1); });
+  }
+  /** 一行一行比：[{ k: "same"｜"a"｜"b", text }]。 */
+  function diffLines(a, b) {
+    var x = String(a).split("\n"), y = String(b).split("\n"), n = x.length, m = y.length, i, j, out = [], L = [];
+    if (n * m > 400000) return x.map(function (t) { return { k: "a", text: t }; }).concat(y.map(function (t) { return { k: "b", text: t }; }));
+    for (i = n; i >= 0; i--) { L[i] = []; for (j = m; j >= 0; j--) L[i][j] = i === n || j === m ? 0 : x[i] === y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]); }
+    for (i = j = 0; i < n || j < m;) {
+      if (i < n && j < m && x[i] === y[j]) { out.push({ k: "same", text: x[i] }); i++; j++; }
+      else if (j >= m || (i < n && L[i + 1][j] >= L[i][j + 1])) out.push({ k: "a", text: x[i++] });
+      else out.push({ k: "b", text: y[j++] });
+    }
+    return out;
+  }
+  /** 合在一起的草稿：一樣的留一次，不一樣的兩邊都留。待辦只有一行 → 用「／」接。 */
+  function mergeText(t, a, b) {
+    if (a === b) return a;
+    return t === "todo" ? a + " ／ " + b : diffLines(a, b).map(function (d) { return d.text; }).join("\n");
+  }
+  /** 選好了 → 要存的兩項（原來的、副本）。how："now" 留現在的、"copy" 換成另一版、"both" 兩個都留、"merge" 用 text。 */
+  function settle(copy, now, how, text, ctx) {
+    var caps = {}, k;
+    if (how === "now") return [remove(copy, ctx)];
+    if (how === "both") return [edit(copy, copy.t === "page" ? { of: "", title: dropMark(copy.title) } : { of: "", text: dropMark(copy.text) }, ctx)].filter(Boolean);
+    var patch = {}, next;
+    if (how === "copy") {
+      for (k in copy) if (["id", "t", "u", "by", "c", "b", "of", "x", "tags"].indexOf(k) < 0) patch[k] = copy[k];
+      ["pics", "caps", "at", "tpl"].forEach(function (f) { if (!(f in patch)) patch[f] = undefined; });
+      patch[copy.t === "page" ? "title" : "text"] = dropMark(copy.t === "page" ? copy.title : copy.text);
+    } else {
+      patch.text = text;
+      if ((now.pics || copy.pics)) patch.pics = cleanPics((now.pics || []).concat(copy.pics || []));
+      [copy.caps, now.caps].forEach(function (c) { for (k in c || {}) caps[k] = c[k]; });
+      patch.caps = caps;
+    }
+    next = edit(now, patch, ctx);
+    return next ? [next, remove(copy, ctx)] : [];
+  }
+
+  /** 每週回顧：done（這週做完的）、notes、tags（這週寫到的標籤和次數）、pics（幾張）、plan（自己寫的兩段：now、next）、late（到今天還沒做的）、next（下週排了的）。 */
   function week(items, date, today) {
-    var w = weekOf(date), out = { from: w.from, to: w.to, done: [], notes: [], late: [], next: [], tags: [], pics: 0 }, count = {}, after = addDays(w.to, 7);
+    var w = weekOf(date), out = { from: w.from, to: w.to, done: [], notes: [], late: [], next: [], tags: [], pics: 0, plan: { now: "", next: "" } }, count = {}, after = addDays(w.to, 7), id = planId(w.from), names = {};
+    allTags(items).forEach(function (t) { names[t.tag.toLowerCase()] = t.tag; });
     items.forEach(function (it) {
       if (it.t === "todo") {
         if (it.done) { if (it.doneOn >= w.from && it.doneOn <= w.to) out.done.push(it); }
@@ -588,8 +724,8 @@
       } else if (it.t === "note" && it.date >= w.from && it.date <= w.to) {
         out.notes.push(it);
         out.pics += (it.pics || []).length;
-        (it.tags || []).forEach(function (t) { var k = t.toLowerCase(); count[k] = count[k] || { tag: t, n: 0 }; count[k].n++; });
-      }
+        (it.tags || []).forEach(function (t) { var k = t.toLowerCase(); count[k] = count[k] || { tag: names[k], n: 0 }; count[k].n++; });
+      } else if (it.id === id) out.plan = planRead(it);
     });
     out.done.sort(function (a, b) { return a.doneOn < b.doneOn ? -1 : a.doneOn > b.doneOn ? 1 : byCreated(a, b); });
     out.late.sort(byDateThenCreated); out.next.sort(byDateThenCreated); out.notes.sort(noteOrder);
@@ -655,7 +791,8 @@
   }
 
   return {
-    tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
+    tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
+    reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,

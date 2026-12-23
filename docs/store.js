@@ -310,6 +310,7 @@
         return r.json().then(function (d) { throw new Error(d.error || "簡報做不出來"); });
       });
     },
+    magic: function (tag) { return api("/api/magic?tag=" + encodeURIComponent(tag)).then(function (r) { return r.steps || []; }); },
     photos: function () { return api("/api/photos"); },
     dropPhotos: function (ids) { return api("/api/photos", { ids: ids }); },
     phone: function (what, id) { return what ? api("/api/phone", { do: what, id: id || "" }) : api("/api/phone"); },

@@ -26,7 +26,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import autostart, paths, server, tailnet
-from .store import clean, newer, spare, ver, words
+from .store import clean, made_apart, newer, spare, ver, words
 
 PORT = 48788
 CODE_TTL, MAX_WRONG, MAX_DEVICES = 300, 5, 10
@@ -53,7 +53,7 @@ def spares(store, items, base, now_ms) -> list:
         new = clean(raw)
         cur = store.map.get(new["id"]) if new else None
         seen = base.get(new["id"]) if new else None
-        if not cur or not isinstance(seen, str) or seen == ver(cur) or ver(new) == ver(cur):
+        if not cur or ver(new) == ver(cur) or not (seen != ver(cur) if isinstance(seen, str) else made_apart(new, cur)):
             continue
         lost = cur if newer(new, cur) else new
         kept = new if lost is cur else cur
