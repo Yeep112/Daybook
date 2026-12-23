@@ -453,3 +453,30 @@ test("樣品頁：每週回顧裡提到的另外放，不混在記事本裡", ()
   const L = C.tagLine([a, b, C.makePage({ title: "盒 #A012", text: "" }, ctx())], "A012");
   assert.deepEqual([L.pages.length, L.weeks.map((w) => w.id)], [1, ["week20360310", "week20360303"]]);
 });
+
+test("樣品結案：一頁固定編號的記事，兩台各自結案也只有一頁；不算進動過、不出現在記事本", () => {
+  const n = C.makeNote({ text: "#A012 量完", date: "2026-12-20", time: "09:00" }, ctx()), t = C.makeTodo({ text: "寄 #a012" }, ctx());
+  const a = C.closeWrite({}, "A012", " 接觸電阻太大，見 #B034 ", ctx()), b = C.closeWrite({}, "a012", "", ctx());
+  assert.equal(a.id, b.id);
+  assert.ok(C.isClose(a.id) && !C.isClose(n.id) && !C.isClose("week20360310"));
+  const read = C.closeRead(a), items = [n, t, a], s = C.samples(items, ctx().today), one = s.find((x) => x.tag === "A012");
+  assert.equal(read.text, "接觸電阻太大，見 #B034");
+  assert.deepEqual([one.closed.text, one.last >= "2026-12-20", one.open, one.notes], [read.text, true, 1, 1]);
+  assert.equal(s.find((x) => x.tag === "B034").closed, null);
+  assert.deepEqual(C.pages(items, ""), []);
+  const L = C.tagLine(items, "a012");
+  assert.deepEqual([L.closed.text, L.pages.length], [read.text, 0]);
+  assert.equal(C.tagLine(items, "B034").pages.length, 1);                         // 別的樣品的結論提到它：看得到
+  assert.ok(C.toMarkdown(items).includes("接觸電阻太大"));
+  const map = { [a.id]: a };
+  assert.equal(C.closeWrite(map, "A012", read.text, ctx()), null);                // 沒有變
+  const again = C.closeWrite(map, "A012", "改了", Object.assign({}, ctx(), { today: "2037-01-01" }));
+  assert.deepEqual([C.closeRead(again).date, C.closeRead(again).text], [read.date, "改了"]);   // 改結論不改結案的日子
+  assert.equal(C.closeRead(C.remove(a, ctx())), null);
+});
+
+test("樣品排序：照編號時 A2 在 A10 前面；還沒做的多的在前", () => {
+  const list = [{ tag: "A10", open: 0, late: 0, last: "3" }, { tag: "a2", open: 5, late: 0, last: "2" }, { tag: "B1", open: 1, late: 1, last: "1" }];
+  const f = (how) => C.sortSamples(list, how).map((x) => x.tag);
+  assert.deepEqual([f("recent"), f("name"), f("open")], [["A10", "a2", "B1"], ["a2", "A10", "B1"], ["B1", "a2", "A10"]]);
+});

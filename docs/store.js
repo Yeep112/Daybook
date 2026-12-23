@@ -334,6 +334,9 @@
     },
     background: function (on) { return api("/api/background-run", { on: on }).then(function (r) { S.info = r.info; }); },
     openIn: function (app, sample) { return api("/api/open-in", { app: app, sample: sample }); },
+    template: function (name, blob) { return (blob ? P.base64(blob) : Promise.resolve("")).then(function (b) { 
+      return root.fetch("/api/template", { method: "POST", headers: { "X-Daybook-Key": S._key, "Content-Type": "application/json" }, body: JSON.stringify({ name: name || "", data: b }) });
+    }).then(function (r) { return r.json().then(function (j) { if (!r.ok || j.error) throw new Error(j.error || "這份不能當範本"); S.info = j.info; }); }); },
     pptx: function (f) {
       return root.fetch("/api/pptx", { method: "POST", headers: { "X-Daybook-Key": S._key, "Content-Type": "application/json" }, body: JSON.stringify(f) }).then(function (r) {
         if (r.ok) return r.blob();

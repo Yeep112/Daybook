@@ -837,6 +837,32 @@ async function sampleFlow(kind, browser, base) {
   eq(label + "：樣品頁沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-樣品頁");
 
+  // 結案：寫一句結論 → 收到總覽最下面；重新打開 → 復原
+  await page.click('.head-tools button:text-is("結案")');
+  await page.keyboard.type("量完了，Tc 大約 4 K");
+  eq(label + "：結案的視窗沒有超出畫面", await overflow(page), []);
+  await page.click('.dialog button:text-is("結案")');
+  await page.waitForSelector(".row.closed");
+  ok(label + "：樣品頁最上面有結論", (await page.textContent(".row.closed")).includes("2036") && (await page.textContent(".row.closed")).includes("Tc 大約 4 K"), await page.textContent(".row.closed"));
+  await shot(page, kind + "-結案");
+  await goto(page, base, "#/samples");
+  await until(page, () => document.querySelectorAll(".row.sample").length === 1);
+  await page.click(".row.fold");
+  await until(page, () => document.querySelectorAll(".row.sample").length === 2);
+  ok(label + "：總覽寫著結論和結案的日期", /Tc 大約 4 K/.test(await page.textContent(".row.sample:nth-last-child(2)")) && /3\/12 結案/.test(await page.textContent(".row.sample:nth-last-child(2)")), await page.textContent(".row.sample:nth-last-child(2)"));
+  await page.click('.chip:text-is("照編號")');
+  await until(page, () => document.querySelector('.chip[aria-pressed="true"]').textContent === "照編號");
+  eq(label + "：總覽沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-總覽結案");
+  await page.click(".row.sample:nth-last-child(2)");
+  await page.click('.row.closed button:text-is("重新打開")');
+  await page.waitForSelector(".row.closed", { state: "detached" });
+  await page.click('#toast button:text-is("復原")');
+  await page.waitForSelector(".row.closed");
+  await page.click('.row.closed button:text-is("重新打開")');
+  await page.waitForSelector(".row.closed", { state: "detached" });
+  ok(label + "：可以重新打開、復原", true);
+
   // 每週回顧
   await goto(page, base, "#/week");
   await page.waitForSelector(".nums");
@@ -1309,6 +1335,20 @@ async function pcFlow(browser) {
     const saved = await ppt.path();
     eq("電腦版：下載的是 PowerPoint", fs.readFileSync(saved).subarray(0, 2).toString(), "PK");
     if (SHOTS) fs.copyFileSync(saved, path.join(SHOTS, "export.pptx"));
+    // 自己的範本：剛做好的那一份就是一份真的 .pptx
+    await page.click('button:has-text("做成簡報、PDF")');
+    await page.setInputFiles('.look-row input[type="file"]', { name: "壞掉.pptx", mimeType: "application/octet-stream", buffer: Buffer.from("不是") });
+    await until(page, () => /打不開/.test(document.getElementById("toast").textContent));
+    await page.setInputFiles('.look-row input[type="file"]', { name: "實驗室 (2036).pptx", mimeType: "application/octet-stream", buffer: fs.readFileSync(saved) });
+    await until(page, () => /實驗室 \(2036\)\.pptx/.test(document.querySelector(".look-row").textContent));
+    eq("電腦版：選了範本，視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, "電腦版-簡報範本");
+    const [styled] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("存成 PowerPoint")')]);
+    ok("電腦版：用範本做的是另一份檔", Buffer.compare(fs.readFileSync(await styled.path()), fs.readFileSync(saved)) !== 0 && fs.readFileSync(await styled.path()).includes("ppt/media/daybook-"));
+    await page.click('button:has-text("做成簡報、PDF")');
+    await page.click('.look-row button:text-is("不用了")');
+    await until(page, () => /用自己的/.test(document.querySelector(".look-row").textContent));
+    await page.click('.dialog button:text-is("取消")');
     await page.evaluate(() => { window.print = () => { window.__printed = document.getElementById("print").textContent + "|" + document.querySelectorAll("#print img").length; }; });
     await page.click('button:has-text("做成簡報、PDF")');
     await page.click('button:has-text("列印、存成 PDF")');

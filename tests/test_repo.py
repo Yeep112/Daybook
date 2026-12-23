@@ -312,6 +312,9 @@ class PrivacyTest(unittest.TestCase):
             if r in ("daybook/tailnet.py", "daybook/phone.py"):  # 手機同步：只有 Tailscale 自己的同意頁、和這台電腦自己的名字
                 src = src.replace("https://login\\.tailscale\\.com/", "").replace("https://{host}:{PORT}/", "")
                 self.assertNotRegex(src, r"""["']funnel["']""", r)    # 絕不對整個網路公開
+            if r == "daybook/template.py":                       # PowerPoint 檔案格式規定的名稱（XML namespace），不是拿來連的
+                src = re.sub(r"http://(schemas\.openxmlformats\.org|purl\.org/dc|www\.w3\.org/2001)/", "", src)
+                self.assertNotRegex(src, r"\b(urllib|socket|http\.|ssl|webbrowser|subprocess)\b", r)
             self.assertNotRegex(src, r"https?://(?!127\.0\.0\.1)", r)
             if r != "daybook/app.py":                            # app.py 只用 urllib 連 127.0.0.1（問開著的那一個）
                 self.assertNotIn("urllib.request", src, r)

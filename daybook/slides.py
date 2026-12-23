@@ -11,6 +11,7 @@ import tempfile
 import time
 import unicodedata
 
+from . import template
 from .yeep_core.pptx import Deck
 
 TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
@@ -53,12 +54,19 @@ def day_name(date) -> str:
     return f"{d.month}/{d.day}（{'一二三四五六日'[d.weekday()]}）"
 
 
-def _page(deck, title, sub, lines, pics, store, caps=None):
-    s = deck.slide(title)
+def _head(s, title, sub=""):
+    """一頁的標題。用自己的範本時放進範本的標題框（template.TSlide.head）。"""
+    if hasattr(s, "head"):
+        return s.head(title, sub)
     s.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
-    s.text(0.75, 0.5, 9.4, 0.8, [[(title, {"bold": True})]], size=26, color=INK, anchor="m")
+    s.text(0.75, 0.5, 9.4 if sub else 11.9, 0.8, [[(title, {"bold": True})]], size=26, color=INK, anchor="m")
     if sub:
         s.text(10.0, 0.5, 2.75, 0.8, [sub], size=14, color=SOFT, align="r", anchor="m")
+
+
+def _page(deck, title, sub, lines, pics, store, caps=None):
+    s = deck.slide(title)
+    _head(s, title, sub)
     wide = 6.0 if pics else 12.0
     if any(lines):
         s.text(0.75, 1.6, wide, 5.4, lines, size=SIZE, color=INK, autofit=False)
@@ -102,8 +110,7 @@ def _plan(deck, store, first):
     k = 0
     while left or right:
         s = deck.slide(PLAN_A)
-        s.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
-        s.text(0.75, 0.5, 11.9, 0.8, [[("這週重點、下週計畫" + ("（續）" if k else ""), {"bold": True})]], size=26, color=INK, anchor="m")
+        _head(s, "這週重點、下週計畫" + ("（續）" if k else ""))
         for x, name, lines in ((0.75, PLAN_A, left), (6.95, PLAN_B, right)):
             if lines:
                 s.text(x, 1.55, 5.7, 0.45, [[(name, {"bold": True})]], size=18, color=INK)
@@ -133,8 +140,7 @@ def _review(deck, store, first, last, today):
             lines += [("・" if k == 0 else "　") + x for k, x in enumerate(wrap(r, 42))]
         return lines if len(lines) <= 11 else lines[:10] + [f"…（一共 {len(rows)} 項）"]
     s = deck.slide("回顧")
-    s.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
-    s.text(0.75, 0.5, 11.9, 0.8, [[(f"{day_name(first)} – {day_name(last)}", {"bold": True})]], size=26, color=INK, anchor="m")
+    _head(s, f"{day_name(first)} – {day_name(last)}")
     for x, title, rows, empty in ((0.75, f"完成 {len(done)} 項", [it["text"].split("\n")[0] for it in done], "這段時間沒有做完的待辦"),
                                   (6.95, f"還沒做 {len(late)} 項", [f"{day_name(it['date'])[:-3]} {it['text']}".split("\n")[0] for it in late], "沒有逾期的")):
         s.text(x, 1.55, 5.7, 0.45, [[(title, {"bold": True})]], size=18, color=INK)
@@ -153,14 +159,13 @@ def _steps(deck, steps, tag):
     k = 0
     while lines:
         p = deck.slide("製程步驟")
-        p.rect(0.6, 0.62, 0.05, 0.62, fill="D8455F")
-        p.text(0.75, 0.5, 11.9, 0.8, [[(f"#{tag} 製程步驟" + ("（續）" if k else ""), {"bold": True})]], size=26, color=INK, anchor="m")
+        _head(p, f"#{tag} 製程步驟" + ("（續）" if k else ""))
         p.text(0.75, 1.6, 12.0, 5.4, lines[:LINES], size=SIZE, color=INK, autofit=False)
         lines, k = lines[LINES:], k + 1
 
 
-def build(store, first="", last="", tag="", ids=None, week=False, today=None, steps=None):
-    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。steps：前面加一頁製程步驟。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
+def build(store, first="", last="", tag="", ids=None, week=False, today=None, steps=None, look=None):
+    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。steps：前面加一頁製程步驟。look：自己的範本（檔案內容）。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
     first, last = _date(first), _date(last)
     tag = tag[:30] if isinstance(tag, str) else ""
     if isinstance(ids, list):
@@ -169,7 +174,8 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None, st
     else:
         notes = store.notes(first, last, tag)
     span = " – ".join(day_name(d) for d in dict.fromkeys(x for x in (first, last) if x))
-    deck = Deck(title="日誌" + (f" #{tag}" if tag else ""), author="Daybook")
+    name = "日誌" + (f" #{tag}" if tag else "")
+    deck = template.TDeck(look, title=name) if look else Deck(title=name, author="Daybook")
     if week and first and last:
         _plan(deck, store, first)
         _review(deck, store, first, last, today or time.strftime("%Y-%m-%d"))

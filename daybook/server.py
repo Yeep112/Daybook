@@ -18,7 +18,8 @@ API（都回 JSON）：
   GET／POST /api/phone {do}    手機同步的設定（開、關、配對碼、移除某一支；phone.py）
   POST /api/background-run {on}  關掉視窗後留在背景（提醒用）
   POST /api/open-in {app, sample}  請別的 Yeep 軟體打開這個樣品
-  POST /api/pptx {from, to, tag, ids, week}   日誌做成 PowerPoint（ids：照這個順序放這幾筆；week：前面加一頁回顧）
+  POST /api/pptx {from, to, tag, ids, week, look}   日誌做成 PowerPoint（ids：照這個順序放這幾筆；week：前面加一頁回顧；look：用自己的範本）
+  POST /api/template {name, data}   簡報的範本（只存在這台電腦；沒有 data → 拿掉）
   GET／POST /api/photos       照片佔多少；刪掉沒有人用的
   POST /api/alive、/api/bye    視窗還在、視窗要關了（帶視窗的代號 w；主程式據此決定什麼時候結束）
   POST /api/open-folder、/api/pick-folder、/api/reset-folder   資料夾：打開、換、放回預設
@@ -44,7 +45,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ROOT, __version__, hub, magic, paths, slides
+from . import ROOT, __version__, hub, magic, paths, slides, template
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -55,6 +56,7 @@ TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=u
          ".png": "image/png", ".webmanifest": "application/manifest+json; charset=utf-8"}
 BLOCKED = ("sw.js",)
 MAX_BODY = 8 * 1024 * 1024
+MAX_TEMPLATE = template.MAX_BYTES * 4 // 3 + 4096         # base64
 MAX_ITEMS = 20000
 PICK_CODE = (
     "import sys, tkinter, tkinter.filedialog\n"
@@ -90,6 +92,7 @@ class State:
         folder = self.store.folder
         return {"version": __version__, "device": self.store.device, "dataDir": folder, "hubTheme": hub.theme(),
                 "phoneUrl": paths.phone_url(), "apps": hub.friends(),
+                "template": str(self.settings.get("template") or "") if os.path.isfile(template.file_path()) else "",
                 "background": bool(self.settings.get("background")), "stay": self.stay, "canStay": bool(self.auto and self.auto.supported()),
                 "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
 
@@ -114,6 +117,16 @@ class State:
     def stay(self) -> bool:
         """關掉視窗以後要不要留在背景：開了手機同步，或使用者要提醒。"""
         return bool(self.settings.get("background")) or bool(self.phone and self.phone.on)
+
+    def set_template(self, name, data):
+        """選一份 PowerPoint 當簡報的範本；沒有內容 → 拿掉。看不懂的檔丟 template.Bad，原本的不動。"""
+        if data:
+            template.save(data)
+            self.settings["template"] = os.path.basename(str(name or "").replace("\\", "/"))[:120] or "範本.pptx"
+        else:
+            template.remove()
+            self.settings.pop("template", None)
+        paths.save_settings(self.settings)
 
     def set_background(self, on):
         with self.lock:
@@ -385,10 +398,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(403, "forbidden")
         if not self._key_ok():
             return self._json({"error": "key"}, 403)
-        body = self._body(MAX_BODY)
+        path = urlsplit(self.path).path
+        body = self._body(MAX_TEMPLATE if path == "/api/template" else MAX_BODY)
         if body is None:
             return None
-        path = urlsplit(self.path).path
         st = self.st
         if path == "/api/put":
             items = body.get("items")
@@ -417,10 +430,21 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/pptx":
             try:
                 data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")),
-                                           steps=magic.steps(body.get("tag")) if body.get("steps") else None)
+                                           steps=magic.steps(body.get("tag")) if body.get("steps") else None,
+                                           look=template.current() if body.get("look") else None)
             except (OSError, ValueError) as e:
                 return self._json({"error": f"簡報做不出來：{e}"}, 500)
             return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})
+        if path == "/api/template":                            # 簡報的範本：{name, data}；沒有 data → 不用了
+            try:
+                st.set_template(body.get("name"), base64.b64decode(body.get("data") or "", validate=True))
+            except template.Bad as e:
+                return self._json({"error": str(e)})       # 選到不能用的檔：不是程式出錯，把原因給人看
+            except (ValueError, TypeError):
+                return self._json({"error": "template"}, 400)
+            except OSError as e:
+                return self._json({"error": f"存不下來：{e.strerror or e}"}, 500)
+            return self._json({"info": st.info()})
         if path == "/api/prefs":
             return self._json({}) if st.set_ui(body.get("k"), body.get("v")) else self._json({"error": "prefs"}, 400)
         if path in ("/api/pic", "/api/background"):

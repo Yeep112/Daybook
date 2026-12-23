@@ -18,6 +18,18 @@
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
 
+## v0.10.0（2026-12-24）— 簡報用自己的範本、樣品結案、總覽排序｜狀態：已推 pending（和 v0.9.0、v0.9.1 一次收）
+
+使用者 01:11「好 繼續更新」＝上一輪清單。清單裡的「樣品頁打開 LowTempAnalysis」早就有了（樣品頁的「在 … 打開」），列錯，不用做。
+
+- **範本** `daybook/template.py`（新）：`TDeck` 和 yeep-core 的 `Deck` 用法一樣，存出來是範本的版面。選版面：只有標題的 → 標題＋內容 → 任何有標題的 → 第一個。標題放進範本的標題框；內容照比例縮到母片的內容框；
+  Daybook 的兩個文字色換成範本的文字色（深色底也看得到）。舊投影片、備忘稿、章節、縮圖、檢視設定、作者不帶。`.potx` 會變成一般的 `.pptx`；有巨集、有密碼、舊 `.ppt` 說原因、不存。
+  `slides.py` 的標題集中到 `_head`；`/api/template`、`settings.json` 的 `template`（檔名）、偏好 `deck-look`（這次要不要用）。
+- **結案**：`core.closeId`／`closeRead`／`closeWrite`；`tagLine`、`samples` 多 `closed`；`pages` 不列、`toMarkdown` 照樣匯出。`store._WEEK` 也認得（兩台各自寫結論不會丟）。
+- **排序**：`core.sortSamples`，偏好 `sample-sort`。照編號時不收「30 天以上沒動」那一列。
+- `tests/test_repo.py` 的「電腦版不連網」檢查：`template.py` 多放行三個 PowerPoint 格式規定的 XML namespace 開頭（只有這個檔），同時多擋它 import 任何連網、開程式的模組。
+- 查過：python-pptx 開得起來、LibreOffice 畫出來對（4:3 白底、16:9 黑底各一份，都是編的）。**沒查過**：真的 PowerPoint 打開會不會跳「需要修復」、真的實驗室範本。
+
 ## v0.9.1（2026-12-24）— 樣品頁：每週回顧收到最下面｜狀態：已推 pending（和 v0.9.0 一次收）
 
 - `core.tagLine` 把每週回顧的頁（`planWeek(id)`）放 `weeks`，不混進 `pages`；`viewTag` 在時間軸後面用一列收著（`foldRow("tagWeeks")`）。以前每寫一週就多一頁擠在時間軸上面。

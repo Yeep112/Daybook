@@ -44,7 +44,7 @@ DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
 _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VER = re.compile(r"^\d+\|")
-_WEEK = re.compile(r"^week\d{8}$")                  # 每週回顧自己寫的那一頁：id 用日期算，兩台會各自建一頁
+_WEEK = re.compile(r"^(week\d{8}|done[0-9a-z]{16})$")   # 每週回顧自己寫的那一頁、樣品的結案（core.js 的 closeId）：id 是算出來的，兩台會各自建一頁
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 
@@ -94,7 +94,7 @@ def words(it) -> str:
 
 
 def made_apart(a, b) -> bool:
-    """同一週的回顧，兩台各自建了一頁（建立時間不一樣）：沒有共同的上一版，但真的是分開寫的。"""
+    """同一週的回顧（或同一個樣品的結案），兩台各自建了一頁（建立時間不一樣）：沒有共同的上一版，但真的是分開寫的。"""
     return bool(_WEEK.match(a["id"])) and a["c"] != b["c"]
 
 

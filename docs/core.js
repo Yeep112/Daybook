@@ -435,7 +435,7 @@
   }
 
   function pages(items, q) {
-    var out = items.filter(function (it) { return it.t === "page" && matches(it, q); });
+    var out = items.filter(function (it) { return it.t === "page" && !isClose(it.id) && matches(it, q); });
     out.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.u - a.u; });
     return out;
   }
@@ -591,7 +591,7 @@
       someday.sort(byCreated).forEach(function (t) { out.push("- [ ] " + t.text); });
       out.push("");
     }
-    var pgs = pages(items, "");
+    var pgs = pages(items, "").concat(items.filter(function (it) { return isClose(it.id); }));
     if (pgs.length) {
       out.push("# 記事本", "");
       pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", p.text + (p.pics ? "\n（照片 " + p.pics.length + " 張）" : ""), ""); });
@@ -605,9 +605,10 @@
   /** more：Magic Tool 的步驟（{ t: "magic", date, time… }），排進同一條時間軸；沒有日期的放 undated。
    *  有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
   function tagLine(items, tag, more) {
-    var out = { name: tag, days: [], someday: [], pages: [], weeks: [], pics: [], undated: [], notes: 0, todos: 0, open: 0 }, slots = {}, key = String(tag).toLowerCase(), forms = {};
+    var out = { name: tag, days: [], someday: [], pages: [], weeks: [], pics: [], undated: [], notes: 0, todos: 0, open: 0, closed: null }, slots = {}, key = String(tag).toLowerCase(), forms = {}, mine = closeId(tag);
     function put(date, it) { (slots[date] = slots[date] || []).push(it); }
     items.forEach(function (it) {
+      if (it.id === mine) { out.closed = closeRead(it); return; }
       if (!hasTag(it, tag)) return;
       if (it.t === "note") { out.notes++; put(it.date, it); }
       else if (it.t === "page") (planWeek(it.id) ? out.weeks : out.pages).push(it);
@@ -626,10 +627,42 @@
   }
 
   /** 樣品總覽：每個標籤最後一次動它是哪天、還有幾項沒做、幾筆、幾張、最近寫的一句、最近的照片。最近動過的在前。 */
+  // ---- 樣品結案：一頁記事，id 由編號算（兩台裝置各自結案也只有一頁）。標題「#A012」，內容第一行「結案 日期」，後面是結論。舊版看到的是一頁普通的記事。
+  var CLOSED = /^結案 (\d{4}-\d{2}-\d{2})\s*$/;
+  function closeId(tag) { return "done" + derivedId("done:" + String(tag).toLowerCase()); }
+  function isClose(id) { return /^done[0-9a-z]{16}$/.test(id || ""); }
+  /** 那一頁 → { date, text }；沒有結案 → null。 */
+  function closeRead(it) {
+    if (!it || it.x || !isClose(it.id)) return null;
+    var lines = String(it.text || "").split("\n"), m = CLOSED.exec(lines[0]);
+    return { date: m && isYmd(m[1]) ? m[1] : ymd(new Date(it.c)), text: (m ? lines.slice(1) : lines).join("\n").trim() };
+  }
+  /** 結案或改結論；沒有變 → null。 */
+  function closeWrite(map, tag, text, ctx) {
+    var id = closeId(tag), cur = map[id], was = closeRead(cur), say = String(text || "").trim();
+    if (was && was.text === say) return null;
+    var one = { id: id, t: "page", c: was ? cur.c : ctx.now, title: was ? cur.title : "#" + tag, text: "結案 " + (was ? was.date : ctx.today) + (say ? "\n" + say : "") };
+    if (was) ["pin", "pics", "caps"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
+    return clean(stamp(one, cur || null, ctx));
+  }
+
+  /** 樣品總覽怎麼排：recent 最近動過、name 照編號（A2 在 A10 前面）、open 還沒做的多。 */
+  function sortSamples(list, how) {
+    function name(a, b) { return a.tag.localeCompare(b.tag, "en", { numeric: true, sensitivity: "base" }); }
+    var out = list.slice();
+    if (how === "name") out.sort(name);
+    if (how === "open") out.sort(function (a, b) { return b.late - a.late || b.open - a.open || (a.last < b.last ? 1 : a.last > b.last ? -1 : name(a, b)); });
+    return out;
+  }
+
   function samples(items, today) {
     var by = {};
-    allTags(items).forEach(function (t) { by[t.tag.toLowerCase()] = { tag: t.tag, last: "", open: 0, late: 0, notes: 0, pics: 0, pic: "", text: "", at: "" }; });
+    allTags(items).forEach(function (t) { by[t.tag.toLowerCase()] = { tag: t.tag, last: "", open: 0, late: 0, notes: 0, pics: 0, pic: "", text: "", at: "", closed: null }; });
+    var ends = {};
+    items.forEach(function (it) { if (isClose(it.id)) ends[it.id] = it; });
+    Object.keys(by).forEach(function (k) { by[k].closed = closeRead(ends[closeId(k)]); });
     items.forEach(function (it) {
+      if (isClose(it.id)) return;
       var day = it.t === "note" ? it.date : it.t === "page" ? ymd(new Date(it.u)) : it.done ? it.doneOn : ymd(new Date(it.c)), seen = {};
       if (day > today) day = today;                            // 先寫好以後的：不算「之後動過」
       (it.tags || []).forEach(function (t) {
@@ -818,7 +851,7 @@
 
   return {
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    samples: samples, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
+    closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, sortSamples: sortSamples, samples: samples, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,

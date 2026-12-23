@@ -970,21 +970,30 @@
   /** 樣品總覽：每個樣品一列，最近動過的在前；30 天沒動的收在下面。 */
   function viewSamples() {
     var today = S.today(), all = C.samples(S.items(), today), q = state.sq.trim().toLowerCase(), list = all.filter(function (s) { return !q || (s.tag + " " + s.text).toLowerCase().indexOf(q) >= 0; });
-    var limit = C.addDays(today, -30), now = list.filter(function (s) { return s.last >= limit || s.open || q; }), old = list.filter(function (s) { return now.indexOf(s) < 0; });
-    var head = h("header", { class: "sheet-head" }, h("div", { class: "head-main" }, h("h1", { class: "title", text: "樣品總覽" }), h("p", { class: "subtitle", text: all.length ? all.length + " 個樣品和標籤，最近動過的在前" : "" })));
+    var how = S.getPref("sample-sort", "recent"), limit = C.addDays(today, -30), going = list.filter(function (s) { return !s.closed || q; }), ended = list.filter(function (s) { return going.indexOf(s) < 0; });
+    var now = C.sortSamples(going, how).filter(function (s) { return how === "name" || s.last >= limit || s.open || q; }), old = going.filter(function (s) { return now.indexOf(s) < 0; });
+    var head = h("header", { class: "sheet-head" }, h("div", { class: "head-main" }, h("h1", { class: "title", text: "樣品總覽" }), h("p", { class: "subtitle", text: all.length ? all.length + " 個樣品和標籤" : "" })));
     var rows = h("div", { class: "rows" });
     if (all.length > 6) {
       var box = h("input", { class: "line-input", type: "search", "data-keep": "sample-q", placeholder: "找編號或最近寫的內容", "aria-label": "找樣品", value: state.sq }), wait = 0;
       box.addEventListener("input", function () { state.sq = box.value; root.clearTimeout(wait); wait = root.setTimeout(function () { render(true); }, 180); });
       add(rows, h("div", { class: "row add" }, h("div", { class: "gut" }, icon("search")), h("div", { class: "body" }, box)));
     }
+    if (all.length > 1) {
+      var sorts = h("div", { class: "chips" });
+      [["recent", "最近動過"], ["name", "照編號"], ["open", "還沒做的多"]].forEach(function (p) {
+        add(sorts, h("button", { class: "chip", type: "button", "aria-pressed": how === p[0] ? "true" : "false", text: p[1], onclick: function () { S.setPref("sample-sort", p[0]); render(true); } }));
+      });
+      add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, sorts)));
+    }
     function one(s) {
-      var meta = [];
+      var meta = [], say = s.closed && s.closed.text ? s.closed.text.split("\n")[0] : s.text;
+      if (s.closed) meta.push(h("span", { text: C.fmtShort(s.closed.date) + " 結案" }));
       if (s.open) meta.push(h("span", { class: s.late ? "late" : "", text: s.open + " 項還沒做" }));
       if (s.notes) meta.push(h("span", { text: s.notes + " 筆日誌" }));
       if (s.pics) meta.push(h("span", { text: s.pics + " 張照片" }));
       return tap(h("div", { class: "row sample tap", "aria-label": "打開 #" + s.tag }, h("div", { class: "gut", text: C.fmtShort(s.last) }),
-        h("div", { class: "body" }, h("div", { class: "what" }, h("div", { class: "title-line", text: "#" + s.tag }), s.text ? h("div", { class: "excerpt", text: s.text }) : null, h("div", { class: "meta" }, meta)),
+        h("div", { class: "body" }, h("div", { class: "what" }, h("div", { class: "title-line", text: "#" + s.tag }), say ? h("div", { class: "excerpt", text: say }) : null, h("div", { class: "meta" }, meta)),
           s.pic ? thumb(s.pic, "#" + s.tag + " 最近的照片", function () { goTag(s.tag); }) : null)), function () { goTag(s.tag); });
     }
     now.forEach(function (s) { add(rows, one(s)); });
@@ -992,6 +1001,11 @@
       var open = !!state.fold.oldSamples;
       add(rows, foldRow("oldSamples", open, "30 天以上沒動、也沒有待辦的 " + old.length + " 個"));
       if (open) old.forEach(function (s) { add(rows, one(s)); });
+    }
+    if (ended.length) {
+      var shut = !!state.fold.endedSamples;
+      add(rows, foldRow("endedSamples", shut, "已經結案的 " + ended.length + " 個"));
+      if (shut) C.sortSamples(ended, how).forEach(function (s) { add(rows, one(s)); });
     }
     if (!list.length) add(rows, hint(q ? "沒有符合的。" : "在日誌或待辦裡寫 #A012 這樣的編號，就會出現在這裡。"));
     add(rows, endRow());
@@ -1016,12 +1030,19 @@
           openQuick("note");
         } }),
         L.notes ? exportBtn({ tag: L.name, from: L.days.filter(function (d) { return d.items.some(function (x) { return x.t === "note"; }); }).pop().date }) : null,
+        bits.length && !L.closed ? h("button", { class: "btn small", type: "button", text: "結案", onclick: function () { openClose(L.name, null); } }) : null,
         S.mode === "pc" && /^[A-Za-z0-9_.-]{1,30}$/.test(L.name) ? (S.info.apps || []).map(function (a) {
           return h("button", { class: "btn small", type: "button", text: "在 " + a.name + " 打開", onclick: function () {
             S.pc.openIn(a.id, L.name).then(function (r) { toast(r.ok ? "已傳給 " + a.name + "：打開或切到它，就會開 " + L.name : "傳不過去"); }).catch(function () { toast("傳不過去"); });
           } });
         }) : null));
     var rows = h("div", { class: "rows" });
+    if (L.closed) {
+      add(rows, h("div", { class: "row closed" }, h("div", { class: "gut" }, icon("check")), h("div", { class: "body" },
+        h("div", { class: "title-line", text: C.fmtLong(L.closed.date) + " 結案" }), L.closed.text ? h("div", { class: "text", text: L.closed.text }) : null,
+        h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", text: L.closed.text ? "改結論" : "寫結論", onclick: function () { openClose(L.name, L.closed); } }),
+          h("button", { class: "btn small", type: "button", text: "重新打開", onclick: function () { var it = S.map[C.closeId(L.name)]; if (!it || it.x) return; save([C.remove(it, S.ctx())]); toast("#" + L.name + " 重新打開了", "復原", function () { putBack(it); }); } })))));
+    }
     if (forms.length > 1) {
       add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" },
         h("p", { class: "say", text: "有 " + forms.length + " 種寫法：" + forms.map(function (f) { return "#" + f.tag + "（" + f.n + "）"; }).join("、") }),
@@ -1054,6 +1075,21 @@
     if (!bits.length && !L.weeks.length) add(rows, hint("在日誌、待辦、記事本裡寫 #" + L.name + "，就會排到這裡。"));
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
+  }
+
+  /** 樣品做完了：收到總覽最下面，可以留一句結論。日誌、照片都不動。 */
+  function openClose(tag, was) {
+    openDialog(was ? "#" + tag + " 的結論" : "#" + tag + " 結案", function (dlg, dl) {
+      var ta = h("textarea", { class: "box-input", rows: "4", maxlength: "2000", "data-first": true, "aria-label": "結論", placeholder: "例如：接觸電阻太大，下一顆改用邊緣接觸", value: was ? was.text : "" });
+      ta.addEventListener("input", dl.dirty);
+      if (!was) add(dlg, h("p", { class: "say", text: "寫一句結論，以後翻到就知道（可以空白）。它會收到樣品總覽最下面，日誌和照片都還在，隨時可以重新打開。" }));
+      add(dlg, ta);
+      add(dlg, h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: was ? "存好" : "結案", onclick: function () {
+        var it = C.closeWrite(S.map, tag, ta.value, S.ctx());
+        closeDialog();
+        if (it) save([it]).then(function () { toast(was ? "結論改好了" : "#" + tag + " 結案了"); });
+      } }), h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })));
+    });
   }
 
   function dayHead(date, today, more) {
@@ -1168,6 +1204,24 @@
           stepRow.hidden = false;
         }).catch(function () {});
       }
+      var lookRow = h("div", { class: "look-row" }), lookFile = h("input", { type: "file", accept: ".pptx,.potx", hidden: true }), withLook = h("input", { type: "checkbox" });
+      withLook.checked = S.getPref("deck-look", "1") === "1";
+      withLook.addEventListener("change", function () { S.setPref("deck-look", withLook.checked ? "1" : "0"); });
+      lookFile.addEventListener("change", function () {
+        var one = lookFile.files[0];
+        lookFile.value = "";
+        if (!one) return;
+        S.pc.template(one.name, one).then(function () { withLook.checked = true; S.setPref("deck-look", "1"); paintLook(); toast("之後的簡報會用這份範本"); }).catch(function (x) { toast(x && x.message ? x.message : "這份不能當範本"); });
+      });
+      function paintLook() {                                   // 只有電腦版做 PowerPoint
+        lookRow.textContent = "";
+        if (S.mode !== "pc") return;
+        var name = S.info.template;
+        add(lookRow, [name ? h("label", { class: "check-line" }, withLook, h("span", { class: "name", text: "用範本「" + name + "」" })) : null,
+          h("button", { class: "btn small", type: "button", text: name ? "換一份" : "用自己的 PowerPoint 範本…", onclick: function () { lookFile.click(); } }),
+          name ? h("button", { class: "btn small", type: "button", text: "不用了", onclick: function () { S.pc.template("", null).then(paintLook).catch(function () { toast("沒有拿掉"); }); } }) : null, lookFile]);
+      }
+      paintLook();
       function useSteps() { return !stepRow.hidden && withSteps.checked ? steps : []; }
       function list() { return order.filter(function (n) { return !off[n.id]; }); }
       function fresh() {                                       // 日期、標籤換了才重新排；只是勾選、移動不會被打亂
@@ -1244,13 +1298,13 @@
       add(acts, [S.mode === "pc" ? h("button", { class: "btn primary", type: "button", "data-need": "ppt", text: "存成 PowerPoint", onclick: function (e) {
           var btn = e.currentTarget;
           btn.disabled = true;
-          S.pc.pptx({ from: f.from, to: f.to, tag: f.tag, week: f.week, steps: useSteps().length > 0, ids: list().map(function (n) { return n.id; }) }).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
+          S.pc.pptx({ from: f.from, to: f.to, tag: f.tag, week: f.week, steps: useSteps().length > 0, look: !!S.info.template && withLook.checked, ids: list().map(function (n) { return n.id; }) }).then(function (blob) { closeDialog(); giveFile("daybook-" + f.from + "-" + f.to + (/^[A-Za-z0-9_.-]+$/.test(f.tag) ? "-" + f.tag : "") + ".pptx", blob, blob.type); })
             .catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
         } }) : null,
         h("button", { class: "btn" + (T.coarse() ? " primary" : ""), type: "button", "data-need": true, text: "存成網頁檔", onclick: function () { var l = list(); closeDialog(); sharePage(l, f); } }),
         T.coarse() ? null : h("button", { class: "btn" + (S.mode === "pc" ? "" : " primary"), type: "button", "data-need": true, text: "列印、存成 PDF", onclick: function () { var l = list(), st = useSteps(); closeDialog(); printNotes(l, f, st); } }),
         h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })]);
-      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again, stepRow,
+      add(dlg, [quick, h("label", { class: "lab", text: "日期" }), h("div", { class: "row-line" }, a, "到", b), h("label", { class: "lab", text: "內容（點一下不放；拖左邊的把手或按箭頭換順序）" }), tag, pickList, say, again, stepRow, lookRow,
         h("p", { class: "say small", text: "網頁檔：一個檔，字和照片都在裡面，對方用瀏覽器就能看、改不到你的。拿到檔的人都看得到，傳出去就收不回來。" }), acts]);
       paint();
     });
@@ -2084,7 +2138,7 @@
       try { state.tag = decodeURIComponent(p[1]).slice(0, 30); } catch (e) { state.tag = p[1].slice(0, 30); }
     } else if (v === "week") { state.view = "week"; state.week = C.weekOf(C.isYmd(p[1]) ? p[1] : S.today()).from; }
     else if (v === "todos" || v === "journal" || v === "settings" || v === "samples") state.view = v;
-    else if (v === "book") { state.view = "book"; state.pageId = p[1] && /^[a-z0-9]{3,32}$/.test(p[1]) ? p[1] : ""; if (C.planWeek(p[1])) { state.view = "week"; state.week = C.weekOf(C.planWeek(p[1])).from; state.pageId = ""; } }
+    else if (v === "book") { state.view = "book"; state.pageId = p[1] && /^[a-z0-9]{3,32}$/.test(p[1]) ? p[1] : ""; if (C.planWeek(p[1])) { state.view = "week"; state.week = C.weekOf(C.planWeek(p[1])).from; state.pageId = ""; } else if (C.isClose(p[1]) && S.map[p[1]]) { state.view = "tag"; state.tag = C.tagsOf(S.map[p[1]].title)[0] || ""; state.jlimit = 60; state.pageId = ""; } }
     else { state.view = "day"; state.day = C.isYmd(p[1]) ? p[1] : S.today(); }
   }
 
