@@ -50,6 +50,10 @@
 - 伺服器擋掉的請求（沒通行碼的 POST）沒把內容讀完，同一條連線下一個請求會壞掉 → 擋掉時關連線。
 - 網址裡有 `%00` 會讓伺服器出錯 → 直接 404。
 - 手機的日誌頁，日期「12/23」在左邊那一欄放不下 → 手機字小一級。
+- **雲端第一次跑抓到的**：Mac 上打開要等 36 秒：Python 內建的 HTTPServer 一開始會去問 DNS「127.0.0.1 叫什麼名字」（`socket.getfqdn`）→ `server.Server.server_bind` 不問了
+  （`test_starting_never_asks_dns_for_a_name`）。真的在使用者的電腦（公司網路、VPN）上也可能卡，不只是測試的問題。
+- 雲端的 Linux 換成 Ubuntu 26.04 之後 Playwright 1.49 的 WebKit 裝不起來 → 畫面那一台固定 `ubuntu-24.04`（之後要升 Playwright 再一起換）。
+- Mac 的瀏覽器路徑在 Windows 上會被接成反斜線（只影響測試）→ 用 `posixpath`。
 
 ### 檔案
 

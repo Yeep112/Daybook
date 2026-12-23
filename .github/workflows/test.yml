@@ -31,7 +31,7 @@ jobs:
           - os: macos-latest
             label: Mac
             python: "3.12"
-          - os: ubuntu-latest
+          - os: ubuntu-24.04          # 固定 24.04：Playwright 1.49 的 WebKit 要的套件 26.04 沒有（2026-12-23 用 ubuntu-latest 裝不起來）
             label: Linux + 畫面
             python: "3.12"
     runs-on: ${{ matrix.os }}

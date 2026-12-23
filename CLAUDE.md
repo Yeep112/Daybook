@@ -75,6 +75,8 @@ node tests/e2e.js shots                       # 真的用瀏覽器走一遍（�
 ```
 
 - 雲端（`.github/workflows/test.yml`）：Windows Python 3.9、Windows、Mac、Linux（Linux 跑畫面：Chromium 和 WebKit ≈ iPhone 的 Safari）。
+  Linux 固定 `ubuntu-24.04`＋Playwright 1.49.1（26.04 上這版的 WebKit 裝不起來）；要換其中一個就兩個一起換、看雲端真的裝得起來。
+  Windows 另外「真的開一次視窗」（`tools/window_check.py`，不擋發佈，但每版要去看它的結果和截圖）。
 - 畫面改了：手機（390 寬）和電腦（1280 寬）都要看截圖；任何寬度（320～1920）都不能有東西超出畫面（`tests/e2e.js` 的 `overflow`）。深色、淺色都看。
 - Claude 的環境只有 Chromium；WebKit、真的 Windows 視窗只有雲端測得到，所以雲端的結果要真的去看（`gh run view`），不能只看本機。
 

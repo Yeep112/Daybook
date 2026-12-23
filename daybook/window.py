@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ntpath
 import os
+import posixpath
 import shutil
 import subprocess
 import sys
@@ -27,9 +28,9 @@ def candidates(platform=None, env=None) -> list:
         rel = (r"Microsoft\Edge\Application\msedge.exe", r"Google\Chrome\Application\chrome.exe")
         return [ntpath.join(root, r) for r in rel for root in roots if root]
     if platform == "darwin":
-        apps = ["/Applications", os.path.join(os.path.expanduser("~"), "Applications")]
+        apps = ["/Applications", posixpath.join(os.path.expanduser("~"), "Applications")]
         rel = ("Microsoft Edge.app/Contents/MacOS/Microsoft Edge", "Google Chrome.app/Contents/MacOS/Google Chrome")
-        return [os.path.join(a, r) for r in rel for a in apps]
+        return [posixpath.join(a, r) for r in rel for a in apps]
     return ["microsoft-edge", "google-chrome", "chromium", "chromium-browser"]
 
 

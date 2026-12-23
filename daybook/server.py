@@ -24,6 +24,7 @@ import hmac
 import json
 import os
 import secrets
+import socketserver
 import subprocess
 import sys
 import threading
@@ -332,6 +333,12 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+
+    def server_bind(self):
+        """不要查「127.0.0.1 叫什麼名字」：內建的做法會去問 DNS，有的電腦（Mac、公司網路）一問就卡半分鐘，Daybook 會很久才打開。"""
+        socketserver.TCPServer.server_bind(self)
+        self.server_name = "127.0.0.1"
+        self.server_port = self.server_address[1]
 
     def handle_error(self, request, client_address):     # 視窗關掉時連線斷掉是正常的：不印一大串
         pass

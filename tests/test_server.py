@@ -198,6 +198,18 @@ class ApiTest(ServerCase):
         self.api("POST", "/api/raise", {})
         self.assertTrue(self.state.raise_window)
 
+    def test_starting_never_asks_dns_for_a_name(self):
+        """內建的 HTTPServer 開始時會 socket.getfqdn（查 DNS）：雲端的 Mac 上卡了 36 秒。Daybook 不查。"""
+        import socket
+        with mock.patch.object(socket, "getfqdn", side_effect=AssertionError("不該查 DNS")):
+            srv = server.serve(self.state, poll=0.02)
+            try:
+                self.assertEqual(srv.server_name, "127.0.0.1")
+                self.assertEqual(srv.server_address[0], "127.0.0.1")
+            finally:
+                srv.shutdown()
+                srv.server_close()
+
     def test_ping_says_who_it_is(self):
         code, res = self.api("GET", "/api/ping")
         self.assertEqual(res["app"], "daybook")
