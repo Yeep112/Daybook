@@ -63,10 +63,17 @@
   （3）Playwright 關頁面時不一定會讓頁面「說再見」→ 先離開那一頁再關。
 - 雲端 Windows「真的開一次視窗」第一次就全過：Edge 的 App 視窗開得起來、畫面有回報、視窗的工作列身分是 `Yeep112.Daybook`、關掉後程式自己結束。
 
+### 18:00 補上：示範用的假資料（為了 Yeep Hub 的卡片截圖）
+
+- 使用者 17:59 問「放進 yeep hub 了嗎」→ 開始做 Yeep Hub 那邊（`Yeep112/YeepHub` v0.43.0，見那邊的 worklog）。Yeep Hub 的 `tools/capture_shots.py` 要幫每個軟體用假資料拍一張圖，
+  所以這裡加 `daybook/demo.py`＋`python -m daybook --demo-data 資料夾`：全部是編的、日期跟著今天、只肯寫進還沒有 Daybook 資料的資料夾（不會混進真的日誌）。
+  `tests/test_demo.py`（6 項）。假資料的格式跟著這個 repo 走，Yeep Hub 那邊只管「叫它寫、開起來、拍」。
+- 我之前跟使用者說「要等 Daybook 發佈到 main 才能加進 Yeep Hub 的清單」是錯的：Yeep Hub 的比對（`tools/make_yeep_json.py --github`）對 main 上還沒有 `yeep.json` 的軟體只提醒、不算錯。
+
 ### 檔案
 
 - 畫面：`docs/index.html`、`style.css`、`core.js`（邏輯）、`store.js`（存哪）、`app.js`（畫面）、`sw.js`、`version.js`、`manifest.webmanifest`、`icons/`
-- 電腦版：`daybook/__init__.py`、`paths.py`、`store.py`、`server.py`、`window.py`、`taskbar.py`、`shortcut.py`、`hub.py`、`app.py`、`__main__.py`；
+- 電腦版：`daybook/__init__.py`、`paths.py`、`store.py`、`server.py`、`window.py`、`taskbar.py`、`shortcut.py`、`hub.py`、`demo.py`、`app.py`、`__main__.py`；
   `daybook/yeep_core/`（從 yeep-core 1.14.0 複製：hubstatus、yeepmsg、receivemark、prepush、testguard、vendor、ghauth）
 - 啟動：`Daybook.pyw`、`開啟 Daybook.bat`、`Daybook.command`、`安裝捷徑.bat`、`收更新.bat`、`收更新.command`
 - 工具：`tools/receive.py`、`prepush.py`、`window_check.py`（真的開一次視窗）、`make_icons.py`（重做圖示才用）
@@ -86,9 +93,9 @@
 
 ### 還沒做完的
 
-- **Yeep Hub 那邊**（另一個 repo，等這版發佈到 main 再做）：`Yeep112/YeepHub` 的 `docs/apps.json` 加 Daybook（group `life`、color `#d8455f`、
-  `published: main_release_json`、`install.preserve`、`owner.clone: D:\Daybook`、`owner.receive: 收更新.bat`）、圖示、假資料截圖、`tools/capture_shots.py` 加一步、
-  `docs/交接.md` 加一列、Yeep Hub 的 worklog。在那之前：`D:\Daybook` 放在其他軟體旁邊，Yeep Hub 會把它當「自己加的」軟體找到（能開、看版本、看數字；還不能從卡片收更新）。
+- **Yeep Hub 那邊**：做在 `Yeep112/YeepHub` v0.43.0（清單 `docs/apps.json`、圖示、假資料截圖、`tools/capture_shots.py` 的 `daybook()`、`docs/交接.md`）。
+  收的順序：**先收 Daybook、再收 Yeep Hub**（反過來的話 Yeep Hub 網站上會先出現一張下載到空資料夾的卡片）。
+  卡片那張圖這次是在 Claude 的 Linux 上拍的（字型不是 Windows 的）；Daybook 發佈後在 Yeep Hub 那邊用 `[shots]` 重拍一次。
 - **GitHub Pages 要使用者開一次**（Settings → Pages → main `/docs`）：`發佈與更新.md` 有步驟。沒開之前手機版的網址打不開。
 - 手機和電腦自動同步（上面「之後要做的」）。
 - 沒在真的 iPhone 上點過（雲端只有 WebKit）；使用者第一次用的時候請他看：加到主畫面、飛航模式打開、鍵盤跳出來時下方選單有沒有擋到輸入框。

@@ -3,6 +3,7 @@
     python -m daybook                 打開 Daybook（雙擊 Daybook.pyw 一樣）
     python -m daybook --shortcut      建立桌面和開始功能表的捷徑（安裝捷徑.bat）
     python -m daybook --selftest      自我檢查：在暫存資料夾裡開伺服器、存一筆、讀回來（雲端測試在真的 Windows／Mac 上跑）
+    python -m daybook --demo-data 資料夾   把編的假資料寫進一個空的資料夾（截圖用；daybook/demo.py）
     python -m daybook --no-window     只開伺服器、把網址印出來（測試、除錯用；頁面關掉就結束；--seconds N：最多跑 N 秒）
 
 已經開著的時候再點一次圖示：把開著的視窗叫到前面（叫不到就請開著的那一個再開一個視窗），自己結束：
@@ -217,6 +218,16 @@ def main(argv=None) -> int:
         return selftest()
     if "--shortcut" in argv:
         return shortcut.make_all()
+    if "--demo-data" in argv:
+        from . import demo
+        try:
+            print("假資料寫好了：" + demo.write(argv[argv.index("--demo-data") + 1]))
+            return 0
+        except IndexError:
+            print("用法：python -m daybook --demo-data 資料夾")
+        except (ValueError, OSError) as e:
+            print(f"✗ {e}")
+        return 1
     seconds = 0
     if "--seconds" in argv:
         try:

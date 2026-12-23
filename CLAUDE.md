@@ -88,3 +88,5 @@ node tests/e2e.js shots                       # 真的用瀏覽器走一遍（�
 - 即時數據：`daybook/hub.py` 寫 `%LOCALAPPDATA%\Yeep\status\daybook.json`；打開時 `yeepmsg.announce`；
   收 `open` 訊息只認 `date`（哪一天）、`sample`／`tag`（哪個標籤）、`view`（哪一頁），其他一律不理。
 - 外觀選「跟著系統」時，Yeep Hub 開了「其他軟體跟著 Yeep Hub 的深色／淺色」就跟它（`hub.theme()`）。
+- Yeep Hub 卡片上的截圖由 Yeep Hub 的 `tools/capture_shots.py` 拍：它叫 `python -m daybook --demo-data <暫存>/home/data`（`daybook/demo.py`，全部是編的），
+  再用 `--no-window` 開起來拍。改了畫面想換那張圖：在 Yeep Hub 那邊重拍。`demo.py` 的內容不能放任何真的東西。
