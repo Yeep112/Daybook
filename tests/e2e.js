@@ -907,6 +907,13 @@ async function sampleFlow(kind, browser, base) {
   await ready(stuck);
   ok(label + "：儲存空間第一次沒回應也打得開", await stuck.evaluate(() => DaybookStore.items().length > 0 && !DaybookStore.problem));
   await stuck.close();
+  // 打開成功、第一次讀卻沒有回應（v0.10.0 的雲端 WebKit 真的卡過）：一樣換一個新的連線
+  const mute = await ctx.newPage();
+  await mute.addInitScript(() => { const real = IDBDatabase.prototype.transaction; let n = 0; IDBDatabase.prototype.transaction = function (...a) { return ++n === 1 ? { objectStore: () => ({ get: () => ({}) }) } : real.apply(this, a); }; });
+  await mute.goto(base);
+  await ready(mute);
+  ok(label + "：儲存空間第一次讀沒回應也打得開", await mute.evaluate(() => DaybookStore.items().length > 0 && !DaybookStore.problem));
+  await mute.close();
 
   // 記完馬上關掉（重新整理）：不能漏存
   await goto(page, base, "#/day");

@@ -130,7 +130,14 @@
         if (!db.objectStoreNames.contains("meta")) db.createObjectStore("meta");
         if (!db.objectStoreNames.contains("pics")) db.createObjectStore("pics", { keyPath: "id" });
       };
-      req.onsuccess = function () { req.result.onversionchange = function () { req.result.close(); }; resolve(req.result); };
+      req.onsuccess = function () {                          // 打開了還要真的讀得到才算好：iPhone 的 Safari 偶爾打開成功、第一次讀卻永遠沒回應（v0.10.0）
+        var db = req.result, one;
+        db.onversionchange = function () { db.close(); };
+        S.stage += " read";
+        try { one = db.transaction(["meta"], "readonly").objectStore("meta").get("device"); } catch (e) { reject(e); return; }
+        one.onsuccess = function () { resolve(db); };
+        one.onerror = function () { reject(one.error || new Error("讀不到儲存空間")); };
+      };
       req.onerror = function () { reject(req.error || new Error("打不開儲存空間")); };
       req.onblocked = function () { reject(new Error("另一個分頁正在用舊版的儲存空間，請把它關掉")); };
     });

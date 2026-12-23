@@ -28,6 +28,8 @@
 - **結案**：`core.closeId`／`closeRead`／`closeWrite`；`tagLine`、`samples` 多 `closed`；`pages` 不列、`toMarkdown` 照樣匯出。`store._WEEK` 也認得（兩台各自寫結論不會丟）。
 - **排序**：`core.sortSamples`，偏好 `sample-sort`。照編號時不收「30 天以上沒動」那一列。
 - `tests/test_repo.py` 的「電腦版不連網」檢查：`template.py` 多放行三個 PowerPoint 格式規定的 XML namespace 開頭（只有這個檔），同時多擋它 import 任何連網、開程式的模組。
+- **Safari 偶爾一片空白**：v0.8.1 加了「打開儲存空間 2.5 秒沒回應就再試」和卡住時的診斷；這次雲端 WebKit 又卡一次，診斷寫 `stage: device`＝打開成功、第一次讀沒有回應。
+  `idbTry` 改成讀到第一筆才算打開（一樣 2.5 秒、最多四次）。為什麼 WebKit 會這樣還不知道；再卡住就看錯誤裡的 `stage`。
 - 查過：python-pptx 開得起來、LibreOffice 畫出來對（4:3 白底、16:9 黑底各一份，都是編的）。**沒查過**：真的 PowerPoint 打開會不會跳「需要修復」、真的實驗室範本。
 
 ## v0.9.1（2026-12-24）— 樣品頁：每週回顧收到最下面｜狀態：已推 pending（和 v0.9.0 一次收）
