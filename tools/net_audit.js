@@ -4,14 +4,14 @@
  *
  * tests/e2e.js 看的是「頁面」發出的請求；瀏覽器自己的功能（雲端拼字、寫作建議、翻譯）不算頁面的請求，那裡看不到，所以另外錄（--log-net-log，Everything）。
  * 用編的暗號 CANARY…當待辦、日誌、檔名、檔案內容；資料夾、設定全部是暫存的，跑完就刪，不碰使用者的東西。
- * 沒過：暗號出現在往外的連線裡、連到雲端拼字這類服務、Python 連到 127.0.0.1 以外的地方。瀏覽器自己連的其他主機（更新字典之類）只列出來。
+ * 沒過：暗號出現在往外的請求裡、瀏覽器或 Python 連到這台電腦以外的任何地方。瀏覽器自己想連但被擋下來的（daybook/window.py）只列出來。
  */
 "use strict";
 const fs = require("fs"), os = require("os"), path = require("path");
 const { spawn, execFileSync } = require("child_process");
 const { chromium } = require("playwright");
 const ROOT = path.dirname(__dirname), PY = process.env.E2E_PYTHON || (process.platform === "win32" ? "python" : "python3");
-const MARK = "CANARY7731", TYPING = /editor|spell|grammar|writing|compose|copilot|translat|nlp|textpredict|suggest|bing\./i;
+const MARK = "CANARY7731";
 const LOCAL = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/;
 
 const HOOK = `
@@ -31,7 +31,7 @@ const py = (code) => execFileSync(PY, ["-c", "import sys,json;sys.path.insert(0,
 function read(file) {
   let text = fs.readFileSync(file, "utf8"), log;
   try { log = JSON.parse(text); } catch (e) { log = JSON.parse(text.trim().replace(/,$/, "") + "]}"); }
-  const by = new Map(), hosts = new Set(), bad = new Set();
+  const by = new Map(), bad = new Set();
   for (const e of log.events) { if (!by.has(e.source.id)) by.set(e.source.id, []); by.get(e.source.id).push(e); }
   for (const events of by.values()) {
     const s = JSON.stringify(events), names = new Set();
@@ -40,11 +40,19 @@ function read(file) {
       if (/^[\w.\-\[\]:]+$/.test(h) && /[.:]/.test(h)) names.add(h);
     }
     const out = [...names].filter((h) => !LOCAL.test(h));
-    out.forEach((h) => hosts.add(h));
     const seen = s.includes(MARK) || [...s.matchAll(/"bytes":"([A-Za-z0-9+/=]+)"/g)].some((m) => Buffer.from(m[1], "base64").includes(MARK));
     if (seen && out.length) out.forEach((h) => bad.add(h));
   }
-  return { hosts: [...hosts].sort(), bad: [...bad] };
+  // 真的連出去的（TCP／UDP 接上別人的位址）；只有「想連」沒連成的不算漏，但列出來看瀏覽器想做什麼
+  const kind = Object.fromEntries(Object.entries(log.constants.logEventTypes).map(([k, v]) => [v, k])), went = new Set(), wanted = new Set();
+  for (const e of log.events) {
+    const p = e.params || {}, t = kind[e.type] || "";
+    // UDP 只「接上」不會送出任何封包（瀏覽器這樣看有沒有 IPv6 的路）：同一條真的送過位元組才算
+    const sent = /^UDP/.test(t) ? by.get(e.source.id).some((x) => kind[x.type] === "UDP_BYTES_SENT") : true;
+    if (/^(TCP_CONNECT|UDP_CONNECT)/.test(t) && sent) for (const a of [p.address, ...(p.address_list || [])].filter(Boolean)) if (!LOCAL.test(a)) went.add(t.slice(0, 3) + " " + a);
+    if (typeof p.url === "string" && /^https?:/.test(p.url) && !LOCAL.test(new URL(p.url).host)) wanted.add(p.url.replace(/[?#].*$/, "").slice(0, 110));
+  }
+  return { bad: [...bad], went: [...went].sort(), wanted: [...wanted].sort() };
 }
 
 (async () => {
@@ -86,9 +94,10 @@ function read(file) {
     console.log("瀏覽器：" + exe);
     check("頁面只連這台電腦自己", !web.length, web.join("、"));
     check("打的字、檔名、檔案內容沒有出現在任何往外的連線裡", !got.bad.length, got.bad.join("、"));
-    check("沒有連到雲端拼字、寫作建議、翻譯這類服務", !got.hosts.some((h) => TYPING.test(h)), got.hosts.filter((h) => TYPING.test(h)).join("、"));
+    check("瀏覽器整個程式沒有連到這台電腦以外的任何地方", !got.went.length, got.went.slice(0, 12).join("、"));
     check("Daybook 的程式（Python）沒有連到別的地方", !others.length, others.slice(0, 5).join("；"));
-    console.log("  瀏覽器自己另外連過的主機（沒有帶到你的內容）：" + (got.hosts.join("、") || "沒有"));
+    console.log("  瀏覽器自己想連、被擋下來的：" + (got.wanted.length ? "" : "沒有"));
+    got.wanted.forEach((u) => console.log("    " + u));
   } finally {
     if (ctx) await ctx.close().catch(() => {});
     if (proc) { proc.kill(); await new Promise((r) => setTimeout(r, 800)); }

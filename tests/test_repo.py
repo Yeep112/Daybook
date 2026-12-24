@@ -289,6 +289,9 @@ class PrivacyTest(unittest.TestCase):
         tag = re.search(r"<html[^>]*>", read("docs/index.html")).group(0)
         for want in ('translate="no"', 'spellcheck="false"', 'writingsuggestions="false"'):
             self.assertIn(want, tag)
+        self.assertIn('if (tag === "textarea" || tag === "input") { el.setAttribute("spellcheck", "false"); el.setAttribute("writingsuggestions", "false"); }', read("docs/app.js"))
+        from daybook import window
+        self.assertIn("--proxy-server=http://127.0.0.1:9", window.FLAGS)      # 整個視窗連不出去
         for name in os.listdir(os.path.join(ROOT, "docs")):
             if name.endswith((".js", ".html")):
                 self.assertIsNone(re.search(r"""(spellcheck|writingsuggestions)["']?\s*[:=]\s*["']?true""", read("docs/" + name), re.I), name)

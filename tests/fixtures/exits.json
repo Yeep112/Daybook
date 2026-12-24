@@ -14,6 +14,7 @@
   "/api/magic",
   "/api/open-folder",
   "/api/open-in",
+  "/api/open-link",
   "/api/phone",
   "/api/photos",
   "/api/pic",
@@ -50,7 +51,8 @@
   ],
   "server.py": [
    "socketserver",
-   "subprocess"
+   "subprocess",
+   "webbrowser"
   ],
   "shortcut.py": [
    "subprocess"

@@ -60,7 +60,9 @@
    不加統計、字型 CDN、錯誤回報、線上圖片。`daybook/` 裡不能用 `urllib.request`／`http.client`（`app.py` 連 127.0.0.1 問「已經開著的那一個」除外）。
    只有 `tools/receive.py`（擁有者發佈用）會連 GitHub、`tools/make_portable.py`（雲端做免安裝版）會連 python.org，都不讀使用者的資料。
    瀏覽器自己的功能也算：`<html>` 的 `translate="no"`、`spellcheck="false"`、`writingsuggestions="false"` 不能拿掉（雲端拼字、寫作建議會把打的字送給微軟、Google），任何一格都不能自己打開。
-   `tools/net_audit.js` 在雲端用真的 Edge 錄下整個瀏覽器和 Python 連過的地方，每一版都要過（v0.18.1）。
+   新的瀏覽器不會從 `<html>` 繼承 `spellcheck`，所以 `app.js` 的 `h()` 每一格都設；自己 `createElement` 打字的格子時也要設。
+   電腦版的視窗用 `--proxy-server=127.0.0.1:9` 整個連不出去（`window.py`），不能拿掉；外面的網址一律走 `/api/open-link`（平常用的瀏覽器）。
+   `tools/net_audit.js` 在雲端用真的 Edge 錄下整個瀏覽器和 Python 連過的地方，連到 127.0.0.1 以外就算沒過，每一版都要過（v0.18.1）。
 2. **資料不放在程式資料夾、不進 repo。** 電腦：`%LOCALAPPDATA%\Daybook\data`（或使用者選的資料夾）；手機：那支手機的 IndexedDB。
    伺服器拒絕把資料夾設在程式資料夾裡（更新會把它換掉）。`.gitignore` 擋 `daybook-*.jsonl`、`daybook-backup-*`。測試資料、截圖一律用編的。
    **記事只有本人能看**（使用者 2026-12-24 明講，要寫進 repo）：

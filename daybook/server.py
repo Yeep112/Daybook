@@ -13,6 +13,7 @@ API（都回 JSON）：
   GET／POST /api/pic           日誌的照片（JPEG；存在資料夾的 photos/）
   POST /api/file               放一個檔進來（內容直接是檔案，檔名在 X-Daybook-Name；匯入備份檔時代號在 X-Daybook-Id；files.py）
   GET  /api/file?id=           一個附檔的內容（匯出備份檔、使用者勾了「連附檔一起」才會拿；只記位置的不給）
+  POST /api/open-link {url}    日誌裡的網址：交給平常用的瀏覽器（只認 http／https；使用者點了才會叫）
   POST /api/file-link          只記位置、不複製：跳出選檔案的視窗
   POST /api/file-open {id, how}  用這台電腦的程式打開（how = "folder" → 打開它所在的資料夾）
   GET／POST /api/files         附檔佔多少；刪掉沒有人用的
@@ -49,6 +50,7 @@ from html import escape
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
+import webbrowser
 
 from . import ROOT, __version__, files, hub, magic, paths, slides, template
 from .store import Store, write_once
@@ -75,7 +77,7 @@ PICK_FILE_CODE = PICK_CODE.replace("askdirectory(title='選 Daybook 放資料的
 class State:
     """伺服器和主程式共用的狀態。"""
 
-    def __init__(self, store: Store, settings: dict, key=None, pick=None, open_folder=None, pick_file=None, start_file=None):
+    def __init__(self, store: Store, settings: dict, key=None, pick=None, open_folder=None, pick_file=None, start_file=None, open_link=None):
         self.store = store
         self.settings = settings
         self.key = key or secrets.token_urlsafe(24)
@@ -94,6 +96,7 @@ class State:
         self.pick = pick or pick_folder
         self.open_folder = open_folder or open_folder_window
         self.pick_file = pick_file or (lambda: pick_folder(code=PICK_FILE_CODE, ps=PICK_FILE_PS))
+        self.open_link = open_link or webbrowser.open           # 日誌裡的網址：用平常的瀏覽器開（Daybook 的視窗連不出去）
         self.start_file = start_file or start_file_here         # 打開一個檔或資料夾
 
     def info(self) -> dict:
@@ -507,6 +510,14 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(dict(files.space(st.store.folder, st.store.files_used()), dropped=n))
         if path == "/api/file-open":
             return self._json(files.open_with(st.store.folder, body.get("id"), st.start_file, body.get("how") == "folder"))
+        if path == "/api/open-link":
+            url = body.get("url")
+            if not (isinstance(url, str) and len(url) <= 4000 and re.match(r"https?://[^\s/\"'<>]+", url, re.I) and not re.search(r"[\x00-\x20\"<>]", url)):
+                return self._json({"ok": False}, 400)
+            try:
+                return self._json({"ok": bool(st.open_link(url))})
+            except Exception:  # noqa: BLE001 — 沒有預設瀏覽器
+                return self._json({"ok": False})
         if path == "/api/file-link":
             chosen = st.pick_file()
             if chosen is None:

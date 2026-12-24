@@ -2,7 +2,9 @@
 
 用這台電腦本來就有的 Edge（Windows 10／11 一定有）或 Chrome 的「app 視窗」：沒有分頁、沒有網址列，看起來就是一個獨立的程式。
 給它自己的設定資料夾（profile），所以和你平常上網的 Edge／Chrome 完全分開、互不影響。找不到就用預設瀏覽器開一個分頁，一樣能用。
-視窗裡只會連到這台電腦上的 Daybook（127.0.0.1）；另外關掉瀏覽器自己的背景連線、同步、擴充功能和翻譯。只用標準函式庫。
+視窗裡只會連到這台電腦上的 Daybook（127.0.0.1）。瀏覽器自己也會連微軟、Google（購物、自動填入、字典、時間…）：
+把它的代理指到一個沒有人在聽的地方（--proxy-server=127.0.0.1:9；連 127.0.0.1 本來就不經過代理），整個視窗就連不出去，不用一項一項去關。
+所以日誌裡的網址由 /api/open-link 交給平常用的瀏覽器開。每一版用 tools/net_audit.js 錄連線確認。只用標準函式庫。
 """
 from __future__ import annotations
 
@@ -16,8 +18,8 @@ import webbrowser
 
 SIZE = (1180, 820)
 FLAGS = ["--no-first-run", "--no-default-browser-check", "--disable-background-networking", "--disable-component-update",
-         "--disable-sync", "--disable-extensions", "--disk-cache-size=1048576",
-         "--disable-features=Translate,TranslateUI,msEdgeTranslate"]       # 不問要不要翻譯（翻譯會把畫面上的字送出去）
+         "--disable-sync", "--disable-extensions", "--proxy-server=http://127.0.0.1:9", "--no-pings", "--disable-domain-reliability", "--disk-cache-size=1048576",
+         "--disable-features=Translate,TranslateUI,msEdgeTranslate,AutofillServerCommunication"]       # 不問要不要翻譯（翻譯會把畫面上的字送出去）
 
 
 def candidates(platform=None, env=None) -> list:

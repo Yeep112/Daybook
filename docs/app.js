@@ -29,6 +29,7 @@
 
   function h(tag, props) {
     var el = doc.createElement(tag);
+    if (tag === "textarea" || tag === "input") { el.setAttribute("spellcheck", "false"); el.setAttribute("writingsuggestions", "false"); }      // 雲端拼字會把打的字送出去；新的瀏覽器不會從 <html> 繼承，要每一格關
     if (props) {
       for (var k in props) {
         var v = props[k];
@@ -3211,6 +3212,14 @@
       else if (e.key === "Escape" && $layer.firstChild) closeDialog();
       else if (e.key === "Escape" && sel) pickEnd();
       else keys(e);
+    });
+    ["click", "auxclick"].forEach(function (k) {      // 電腦版的視窗連不出去（window.py）：外面的網址交給平常用的瀏覽器
+      doc.addEventListener(k, function (e) {
+        var a = e.target.closest && e.target.closest('a[href^="http"]');
+        if (S.mode !== "pc" || !a || e.defaultPrevented || e.button === 2 || a.origin === root.location.origin) return;
+        e.preventDefault();
+        S.pc.openLink(a.href).then(function (r) { if (!r.ok) toast("打不開，請複製網址到瀏覽器"); }, function () { toast("打不開，請複製網址到瀏覽器"); });
+      });
     });
     doc.addEventListener("dragover", function (e) { if (hasFiles(e)) e.preventDefault(); });      // 檔案拖進視窗：放到正在寫的那一筆；不攔的話整個畫面會變成那個檔
     doc.addEventListener("drop", function (e) {

@@ -385,6 +385,7 @@
       return root.fetch("/api/file", { method: "POST", headers: { "X-Daybook-Key": S._key, "X-Daybook-Name": encodeURIComponent(name), "X-Daybook-Id": id || "", "Content-Type": "application/octet-stream" }, body: blob })
         .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.say || "存不進資料夾"); return d; }); });
     },
+    openLink: function (url) { return api("/api/open-link", { url: url }); },
     fileLink: function () { return api("/api/file-link", {}); },
     fileOpen: function (id, how) { return api("/api/file-open", { id: id, how: how || "" }); },
     files: function () { return api("/api/files"); },

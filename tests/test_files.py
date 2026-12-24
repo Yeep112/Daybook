@@ -197,6 +197,16 @@ class WindowApiTest(ServerCase):
         self.assertIn("200 MB", got["say"])
         self.assertFalse(os.path.exists(os.path.join(self.state.store.folder, "files")))
 
+    def test_links_go_to_the_normal_browser(self):
+        opened = []
+        self.state.open_link = lambda u: opened.append(u) or True
+        good = "https://www.youtube.com/watch?v=abc&t=1#x"
+        self.assertTrue(self.api("POST", "/api/open-link", {"url": good})[1]["ok"])
+        for bad in ("file:///C:/x", "javascript:alert(1)", "https://", "calc.exe", "http://a b", 'https://a.b/"x', "https://a.b/\nx", None, 5, "https://a.b/" + "x" * 5000):
+            self.assertEqual(self.api("POST", "/api/open-link", {"url": bad})[0], 400, repr(bad)[:40])
+        self.assertEqual(self.api("POST", "/api/open-link", {"url": good}, key=False)[0], 403)
+        self.assertEqual(opened, [good])
+
     def test_remember_the_place(self):
         src = os.path.join(self.home, "大檔.mp4")
         with open(src, "wb") as f:

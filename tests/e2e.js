@@ -1841,7 +1841,12 @@ async function pcFlow(browser) {
     ok("電腦版：按原文到附它的那一頁，有附檔的頁先看", true);
     for (const i of fs.readdirSync(box)) fs.utimesSync(path.join(box, i), new Date(Date.now() - 3 * 86400000), new Date(Date.now() - 3 * 86400000));
     // 備份檔連附檔一起：不勾沒有、勾了有；檔不見了匯入放得回來，還在的不動
-    ok("電腦版：打字的地方都關掉雲端拼字、寫作建議", await page.evaluate(() => { const t = document.createElement("textarea"); document.body.appendChild(t); const ok = t.spellcheck === false && (!("writingSuggestions" in t) || t.writingSuggestions === "false"); t.remove(); return ok; }));
+    eq("電腦版：打字的地方都關掉雲端拼字、寫作建議", await page.evaluate(async () => { const bad = []; for (const h of ["#/day", "#/todos", "#/journal", "#/book/new", "#/book"]) { location.hash = h; await new Promise((r) => setTimeout(r, 250)); document.querySelectorAll("textarea, input").forEach((t) => { if (t.spellcheck || ("writingSuggestions" in t && String(t.writingSuggestions) !== "false")) bad.push(h + " " + (t.getAttribute("aria-label") || t.className)); }); } return bad; }), []);
+    await goto(page, base, "#/day");
+    await page.route("**/api/open-link", (r) => r.fulfill({ json: { ok: true } }));      // 測試不要真的去開瀏覽器
+    const asked = page.waitForRequest((r) => /\/api\/open-link$/.test(r.url()));
+    await page.evaluate(() => { const a = document.createElement("a"); a.href = "https://example.com/x"; a.target = "_blank"; document.body.appendChild(a); a.click(); a.remove(); });
+    eq("電腦版：外面的網址交給平常用的瀏覽器", JSON.parse((await asked).postData()).url, "https://example.com/x");
     await goto(page, base, "#/settings");
     await page.click('#who-sees [role="button"]');
     ok("電腦版：說得出誰看得到資料", await page.isVisible("#who-sees .who"));
