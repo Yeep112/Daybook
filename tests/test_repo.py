@@ -322,5 +322,18 @@ class PrivacyTest(unittest.TestCase):
             self.assertNotIn("ghauth", src, r)
 
 
+
+class WordsTest(unittest.TestCase):
+    def test_slides_use_the_same_kind_names(self):
+        """種類的名字寫在 docs/words.js，簡報（slides.py）要一樣。"""
+        from daybook import slides
+        with open(os.path.join(ROOT, "docs", "words.js"), encoding="utf-8") as f:
+            text = f.read()
+        for use, names in slides.KINDS.items():
+            part = text[text.index(f"    {use}: {{"):]
+            want = "kinds: { " + ", ".join(f'{k}: "{v}"' for k, v in names.items()) + " }"
+            self.assertEqual(part[part.index("kinds: {"):].split("}")[0] + "}", want, use)
+
+
 if __name__ == "__main__":
     unittest.main()

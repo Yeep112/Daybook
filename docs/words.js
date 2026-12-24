@@ -1,0 +1,53 @@
+/* 用途（v0.13.0）：同一個 Daybook，記生活、工作、實驗的人看到的字和例子不一樣；資料格式完全一樣，隨時可以換。
+ * 沒有研究背景的人看到「樣品」「組會」「#A012 降到 4 K」會以為這個軟體不是給他用的。 */
+(function (root) {
+  "use strict";
+  var USES = [["life", "每天的生活", "要買的、要做的，還有日記"], ["work", "工作、上課", "專案、會議、報告"], ["lab", "實驗", "樣品、量測、組會"]];
+  var ALL = {
+    life: {
+      unit: "主題", sort: "照名字", tag: "旅行", ico: "tag", close: "收起來", closed: "收起來了", ended: "已經收起來的", end: "心得",
+      kinds: { exp: "動手做", idea: "想法", meet: "和朋友", lit: "書和電影" },
+      todos: ["買牛奶", "運動 20 分鐘", "回訊息"], smart: "明天下午 3 點 剪頭髮", someday: "想看的電影",
+      note: "例如「#旅行 訂好飯店了」", noteHint: "做了什麼、遇到什麼，寫一句就好。",
+      closeSay: "例如：玩得很開心，下次住車站旁邊就好", week: "這週最想記得的一兩件事", next: "下週想做什麼", deck: "做成簡報",
+      ask: ["今天有什麼小事讓你開心？", "今天吃了什麼好吃的？", "今天和誰說了話？", "今天學到什麼？", "現在心情怎麼樣？為什麼？", "今天最想記得的一刻是？", "今天有什麼想謝謝的人或事？", "明天最期待什麼？", "今天做了什麼對自己好的事？", "有什麼一直想做還沒做的？"],
+      tpl: [{ title: "今天三件好事", kind: "log", text: "1.\n2.\n3.\n謝謝：" }, { title: "吃過的店", kind: "log", text: "店名：\n點了什麼：\n會再去嗎：" }, { title: "看完一本書、一部片", kind: "lit", text: "名字：\n最喜歡的地方：\n想推薦給：" }]
+    },
+    work: {
+      unit: "專案", sort: "照名字", tag: "報告", ico: "tag", close: "結案", closed: "結案了", ended: "已經結案的", end: "結論",
+      kinds: { exp: "進度", idea: "想法", meet: "會議", lit: "資料" },
+      todos: ["回信", "整理會議筆記", "準備報告"], smart: "明天下午 3 點 開會", someday: "想學的東西",
+      note: "例如「#報告 第一版寄出去了」", noteHint: "做了什麼、決定了什麼，寫一句就好。",
+      closeSay: "例如：準時交了，下次早一週開始找資料", week: "這週最重要的一兩件事", next: "下週要做什麼", deck: "做成簡報",
+      ask: ["今天完成了什麼？", "今天做了什麼決定？為什麼？", "今天卡在哪裡？", "有什麼要記得問人的？", "今天學到什麼？", "明天第一件事要做什麼？", "哪件事可以做得更簡單？"],
+      tpl: [{ title: "會議", kind: "meet", text: "會議 #\n誰參加：\n決定：\n誰要做什麼：\n下次時間：" }, { title: "今天的進度", kind: "exp", text: "做完：\n卡住：\n明天：" }]
+    },
+    lab: {
+      unit: "樣品", sort: "照編號", tag: "A012", ico: "sample", close: "結案", closed: "結案了", ended: "已經結案的", end: "結論",
+      kinds: { exp: "實驗", idea: "想法", meet: "組會", lit: "文獻" },
+      todos: ["量 #A012 的降溫曲線", "訂耗材", "寄組會投影片"], smart: "明天下午 3 點 組會", someday: "想試的做法",
+      note: "例如「#A012 降到 4 K」", noteHint: "做了什麼、看到什麼，寫一句就好。",
+      closeSay: "例如：接觸電阻太大，下一顆改用邊緣接觸", week: "組會想講的一兩句", next: "下週要做什麼", deck: "做成組會簡報",
+      ask: ["今天做了什麼？結果和想的一樣嗎？", "今天哪個參數值得記下來？", "今天卡在哪裡？", "下次會怎麼做？", "有什麼要問老師或學長姐的？", "今天看到什麼奇怪的現象？"],
+      tpl: [{ title: "蒸鍍", kind: "exp", text: "蒸鍍 #\n材料：\n厚度：\n速率：\n底壓：\n備註：" }, { title: "RIE", kind: "exp", text: "RIE #\n氣體、流量：\n壓力：\n功率：\n時間：\n結果：" },
+        { title: "降溫", kind: "exp", text: "降溫 #\n機台：\n溫度（從 → 到）：\n接線：\n室溫電阻：\n備註：" }]
+    }
+  };
+
+  function has(use) { return Object.prototype.hasOwnProperty.call(ALL, use); }
+  function get(use) { return ALL[has(use) ? use : "life"]; }
+
+  /** 沒選過用途的人已經有資料：看寫過的東西像不像實驗（有實驗、組會、文獻，或 #A012 這種編號）。 */
+  function guess(items) {
+    return items.some(function (it) {
+      return (it.t === "note" && (it.kind === "exp" || it.kind === "meet" || it.kind === "lit")) || (it.tags || []).some(function (t) { return /^[A-Za-z]{1,3}-?\d{2,}/.test(t); });
+    }) ? "lab" : "life";
+  }
+
+  /** 今天的一個問題：同一天都一樣，每天換一個。 */
+  function ask(use, dayNumber) { var l = get(use).ask; return l[((dayNumber % l.length) + l.length) % l.length]; }
+
+  var api = { USES: USES, has: has, get: get, guess: guess, ask: ask };
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+  root.DaybookWords = api;
+})(typeof self !== "undefined" ? self : this);

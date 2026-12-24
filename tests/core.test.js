@@ -298,6 +298,7 @@ test("找東西：看得懂日期", () => {
 });
 
 test("範本：自己的蓋掉同名的內建；帶進來以後停在第一個要填的地方", () => {
+  C.setWords(require("../docs/words.js").get("lab"));
   const mine = C.makePage({ title: "RIE", text: "氣體：\n時間：", tpl: true }, ctx());
   const plain = C.makePage({ title: "不是範本", text: "x" }, ctx());
   const list = C.templates([mine, plain]);
@@ -496,4 +497,42 @@ test("結案時的待辦：只動只寫這個編號的；重複的不再排下�
   const [x] = C.endTodos(got.mine, "done", c);
   assert.deepEqual([x.done, x.doneOn, !!x.rep, x.text], [true, c.today, false, a.text]);
   assert.equal(C.endTodos(got.mine, "del", c)[0].x, 1);
+});
+
+test("待辦裡直接打時間：看得懂常見的說法；是內容的就不動", () => {
+  const t = "2036-03-12";                                                            // 星期三
+  const f = (x) => { const r = C.readTodo(x, t); return r && [r.text, r.date.slice(5), r.at, r.rep]; };
+  const yes = { "明天下午3點 剪頭髮": ["剪頭髮", "03-13", "15:00", ""], "明天買牛奶": ["買牛奶", "03-13", "", ""], "後天早上10點20分 看醫生": ["看醫生", "03-14", "10:20", ""], "明晚8點看電影": ["看電影", "03-13", "20:00", ""],
+    "明晚看電影": ["晚上看電影", "03-13", "", ""], "週三 聚餐": ["聚餐", "03-12", "", ""], "星期一開會": ["開會", "03-17", "", ""], "下週五交報告": ["交報告", "03-21", "", ""], "3/20 聚餐": ["聚餐", "03-20", "", ""], "12月31日跨年": ["跨年", "12-31", "", ""],
+    "15:30 開會": ["開會", "03-12", "15:30", ""], "三點半 開會": ["開會", "03-12", "15:30", ""], "中午12點吃飯": ["吃飯", "03-12", "12:00", ""], "每天早上8點 吃藥": ["吃藥", "03-12", "08:00", "day"], "每週一開會": ["開會", "03-17", "", "week"], "每月 繳房租": ["繳房租", "03-12", "", "month"], "今天 買菜": ["買菜", "03-12", "", ""] };
+  Object.keys(yes).forEach((k) => assert.deepEqual(f(k), yes[k], k));
+  ["買牛奶", "明天", "明天的投影片", "今天天氣好", "今晚看電影", "每天的紀錄", "1/2匙糖", "5點到6點開會", "3點多到家", "下午茶", "13/45 x", "晚上12點 睡", "量 #A012", ""].forEach((k) => assert.equal(f(k), null, k));
+  assert.equal(C.readTodo("1/3 看牙醫", "2036-12-24").date, "2037-01-03");              // 年底寫一月 → 明年
+});
+
+test("以前的今天：先找去年；這個月寫了幾天不管有沒有斷", () => {
+  const c = ctx(), n = (date, text) => C.makeNote({ text, date }, c), t = c.today, y = C.addMonths(t, -12);
+  assert.equal(C.lookBack([n(t, "今天")], t), null);
+  assert.equal(C.lookBack([n(C.addDays(t, -7), "a")], t).say, "上週的今天");
+  const got = C.lookBack([n(C.addDays(t, -7), "a"), n(y, "短"), n(y, "比較長的一筆")], t);
+  assert.deepEqual([got.say, got.date, got.note.text], ["去年的今天", y, "比較長的一筆"]);
+  assert.equal(C.daysWritten([n(t.slice(0, 8) + "01", "a"), n(t.slice(0, 8) + "01", "b"), n(t, "c"), n(y, "d")], t), 2);
+});
+
+test("用途只換字：三套都齊全，換了資料一樣；猜得出記實驗的人", () => {
+  const V = require("../docs/words.js"), c = ctx();
+  const keys = Object.keys(V.get("life")).sort(), raw = C.makeNote({ text: "x", kind: "meet" }, c);
+  V.USES.forEach(([u]) => {
+    const w = V.get(u);
+    assert.deepEqual(Object.keys(w).sort(), keys, u);
+    assert.deepEqual(Object.keys(w.kinds).sort(), ["exp", "idea", "lit", "meet"], u);
+    C.setWords(w);
+    assert.equal(C.kindName("meet"), w.kinds.meet);
+    assert.equal(C.clean(JSON.parse(JSON.stringify(raw))).kind, "meet");
+    assert.equal(new Set(C.KINDS.map((k) => k.name)).size, 5, u);                        // 名字不能重複，clean 靠它分
+    assert.ok(C.templates([]).length >= 2 && C.readTodo(w.smart, c.today), u);          // 教人打的例子自己要看得懂
+    if (u !== "lab") assert.ok(!/樣品|組會|文獻|量測|A012|蒸鍍/.test(JSON.stringify(w)), u);
+  });
+  C.setWords(V.get("lab"));
+  assert.deepEqual([V.guess([]), V.guess([C.makeTodo({ text: "買牛奶 #旅行" }, c)]), V.guess([C.makeTodo({ text: "量 #A012" }, c)]), V.guess([raw])], ["life", "life", "lab", "lab"]);
 });

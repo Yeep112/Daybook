@@ -431,7 +431,7 @@ class Handler(BaseHTTPRequestHandler):
             try:
                 data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")),
                                            steps=magic.steps(body.get("tag")) if body.get("steps") else None,
-                                           look=template.current() if body.get("look") else None)
+                                           look=template.current() if body.get("look") else None, use=st.ui().get("use", "lab"))
             except (OSError, ValueError) as e:
                 return self._json({"error": f"簡報做不出來：{e}"}, 500)
             return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})

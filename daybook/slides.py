@@ -15,7 +15,9 @@ from . import template
 from .yeep_core.pptx import Deck
 
 TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
-KINDS = {"exp": "實驗", "idea": "想法", "meet": "組會", "lit": "文獻"}
+# 種類的名字跟著用途換；和 docs/words.js 的 kinds 一樣（tests/test_slides.py 會比）
+KINDS = {"life": {"exp": "動手做", "idea": "想法", "meet": "和朋友", "lit": "書和電影"}, "work": {"exp": "進度", "idea": "想法", "meet": "會議", "lit": "資料"},
+         "lab": {"exp": "實驗", "idea": "想法", "meet": "組會", "lit": "文獻"}}
 INK, SOFT = "1C2A33", "51616B"
 SIZE = 18
 LINES = 13                                                # 一頁放幾行（18 pt）
@@ -174,8 +176,8 @@ def _steps(deck, steps, tag):
         lines, k = lines[LINES:], k + 1
 
 
-def build(store, first="", last="", tag="", ids=None, week=False, today=None, steps=None, look=None):
-    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。steps：前面加一頁製程步驟。look：自己的範本（檔案內容）。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
+def build(store, first="", last="", tag="", ids=None, week=False, today=None, steps=None, look=None, use="lab"):
+    """(檔案內容, 用了幾筆日誌)。ids：只放這幾筆、照這個順序。week：前面加自己寫的重點（有寫的話）和一頁回顧。steps：前面加一頁製程步驟。look：自己的範本（檔案內容）。use：用途（種類叫什麼）。沒有日誌 → 一頁寫「這段時間沒有日誌」。"""
     first, last = _date(first), _date(last)
     tag = tag[:30] if isinstance(tag, str) else ""
     if isinstance(ids, list):
@@ -194,7 +196,7 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None, st
     pages = []                                                # [日期, 右上角, 字, 照片, 照片說明]
     merged = {}                                               # 沒有照片的：同一天併在一起（自己排過順序的，只併相鄰的）
     for n in notes:
-        kind = KINDS.get(n.get("kind"), "")
+        kind = KINDS.get(use, KINDS["lab"]).get(n.get("kind"), "")
         pics = [p for p in n.get("pics") or [] if os.path.isfile(store.pic_path(p))]
         if pics:
             pages.append([n["date"], n["time"] + (f"　{kind}" if kind else ""), wrap(n["text"], 46), pics, n.get("caps")])

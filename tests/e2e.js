@@ -107,13 +107,19 @@ async function until(page, fn, arg) {
 
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
 /** 等畫面好了。沒有好就說卡在哪一步（iPhone 的 Safari 才有的問題，本機看不到）。 */
-async function ready(page) {
+/** fresh：真的第一次打開（不跳過新手步驟）。其他流程一律當成「記實驗、已經用過」的人。 */
+async function ready(page, fresh) {
   try { await page.waitForSelector("html[data-ready]"); } catch (e) {
     const at = await Promise.race([page.evaluate(() => JSON.stringify({ state: document.readyState, stage: self.DaybookStore && DaybookStore.stage, main: (document.getElementById("main") || {}).childElementCount,
       scripts: ["DaybookCore", "DaybookStore", "DaybookSync", "DaybookTouch", "DaybookShare", "DaybookDemo"].filter((k) => !self[k]), sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), url: location.href })), new Promise((r) => setTimeout(() => r("頁面沒有回應"), 5000))]);
     const timer = await Promise.race([page.evaluate(() => new Promise((r) => setTimeout(() => r("會動"), 200))), new Promise((r) => setTimeout(() => r("不會動"), 5000))]).catch(() => "?");      // 計時器都不動＝瀏覽器把整頁暫停了，不是程式卡住
     throw new Error("畫面沒有出來：" + at + " 計時器：" + timer);
   }
+  if (!fresh) await page.evaluate(() => {
+    const S = DaybookStore;
+    if (S.demo || (S.getPref("started", "") && S.getPref("use", ""))) return;
+    S.setPref("use", "lab"); S.setPref("started", "1"); dispatchEvent(new Event("hashchange"));
+  });
 }
 async function goto(page, base, hash) {
   await page.evaluate((h) => { location.hash = h; }, hash);
@@ -244,7 +250,7 @@ async function pwaFlow(kind, browser, base, size) {
 
   // 待辦頁：分段、沒排日期的
   await page.fill('[data-keep="list-todo"]', "找時間整理樣品盒");
-  await page.selectOption('select[aria-label="排在哪一天"]', "none");
+  await page.click('.chip[data-when="none"]');
   await page.press('[data-keep="list-todo"]', "Enter");
   await until(page, () => [...document.querySelectorAll(".row.todo .text")].some((e) => e.textContent === "找時間整理樣品盒"));
   eq(label + "：待辦頁的分段", await texts(page, ".row.label h2"), ["今天", "之後", "沒排日期"]);
@@ -588,7 +594,10 @@ async function gemFlow(kind, browser, base) {
   console.log("手機版（網站）：" + label);
   await page.goto(base);
   await ready(page);
-  eq(label + "：第一次打開可以選三種樣子", await texts(page, ".starter .look-opt"), ["水晶", "筆記本", "可愛風"]);
+  await page.evaluate(() => { DaybookStore.setPref("started", ""); DaybookStore.setPref("skip-note", "1"); });
+  await page.evaluate(() => { const S = DaybookStore; return S.save([DaybookCore.makeTodo({ text: "丙", date: "" }, S.ctx())]).then(() => 0); });
+  await page.waitForSelector(".starter .look-opt");
+  eq(label + "：第一次用可以選三種樣子", await texts(page, ".starter .look-opt"), ["水晶", "筆記本", "可愛風"]);
   await until(page, () => getComputedStyle(document.getElementById("fab")).pointerEvents === "none");
   ok(label + "：第一次用的三步在畫面上時，「＋」不擋著", true);
   await page.click('.starter .look-opt[data-v="book"]');
@@ -596,6 +605,8 @@ async function gemFlow(kind, browser, base) {
   await page.click('.starter .look-opt[data-v="gem"]');
   await page.waitForSelector(".hero .moire");
   await shot(page, kind + "-水晶-第一次");
+  await page.click('.starter button:has-text("開始用")');
+  await page.waitForSelector(".deck");
   await goto(page, base, "#/samples");
   await page.click('.blank button:has-text("寫第一筆")');
   eq(label + "：空的樣品頁帶著 # 開始寫", await page.inputValue(".dialog textarea"), "#");
@@ -607,7 +618,6 @@ async function gemFlow(kind, browser, base) {
   await goto(page, base, "#/day");
   await addTodo(page, "甲");
   await addTodo(page, "乙");
-  await page.click('.starter button:has-text("不用了")');
   await page.waitForSelector(".deck");
   eq(label + "：圓環", await page.textContent(".ring b"), "0/2");
   await page.click('.row.todo:has-text("甲") .check');
@@ -983,7 +993,7 @@ async function sampleFlow(kind, browser, base) {
   eq(label + "：這一週是星期一到星期日", await page.textContent(".title"), "3/10 – 3/16");
   eq(label + "：做完、日誌、照片、還沒做", await texts(page, ".nums b"), ["1", "3", "1", "1"]);
   ok(label + "：寫到哪些樣品", (await texts(page, "#main .chip")).join().startsWith("#A012　2") || (await texts(page, "#main .chip")).join().toLowerCase().startsWith("#a012　2"), await texts(page, "#main .chip"));
-  eq(label + "：分段", await texts(page, ".row.label h2"), ["這週重點", "下週計畫", "寫到的樣品、標籤", "還沒做的", "做完的", "下週排了的"]);
+  eq(label + "：分段", await texts(page, ".row.label h2"), ["這週重點", "下週計畫", "寫到的樣品", "還沒做的", "做完的", "下週排了的"]);
   eq(label + "：回顧頁沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-每週回顧");
   await page.click('button[aria-label="上一週"]');
@@ -1173,30 +1183,74 @@ async function newcomerFlow(kind, browser, base) {
   watch(page, label, base, problems);
   await page.clock.install({ time: NOW });
   await page.goto(base);
-  await ready(page);
-  // 三步
-  await page.waitForSelector(".starter");
-  eq(label + "：三步都還沒做", await page.locator(".starter li").count() - await page.locator(".starter li.done").count(), 3);
-  eq(label + "：三步沒有超出畫面", await overflow(page), []);
-  await shot(page, kind + "-第一次用");
-  await page.click(".starter li:nth-child(1) button");
-  await until(page, () => document.activeElement.getAttribute("data-keep") === "day-todo");
-  await addTodo(page, "量 #A012 的降溫曲線");
-  await until(page, () => document.querySelectorAll(".starter li.done").length === 1);
-  await page.click(".starter li:nth-child(2) button");
-  await until(page, () => document.activeElement.getAttribute("data-keep") === "day-note" && document.activeElement.value === "#");
-  await page.keyboard.type("A012 降到 4 K");
-  await page.click('button:has-text("記下來")');
-  await until(page, () => document.querySelectorAll(".starter li.done").length === 2);
-  await page.click(".starter li:nth-child(3) button");
-  await until(page, () => location.hash === "#/tag/A012" && (document.querySelector("#main h1") || {}).textContent === "#A012");   // 等樣品頁真的畫出來，不只是網址變了
+  await ready(page, true);
+  // 一次只問一件事：記什麼 → 第一項待辦 → 寫一句 → 挑樣子
+  const step = (n) => until(page, (k) => (document.querySelector(".starter") || { dataset: {} }).dataset.step === k, String(n));
+  await step(0);
+  eq(label + "：先問想記什麼", await texts(page, ".uses b"), ["每天的生活", "工作、上課", "實驗"]);
+  ok(label + "：沒有研究背景也看得懂（主選單、第一步沒有「樣品」以外的行話）", !/組會|A012|降溫|逾期/.test((await page.textContent("#nav")) + (await page.textContent(".starter h2"))));
+  eq(label + "：第一步沒有超出畫面", await overflow(page), []);
+  eq(label + "：手機下面的選單只有五個", await page.$$eval("#nav a", (l) => l.filter((a) => a.offsetWidth).map((a) => a.textContent)), ["今天", "待辦", "日誌", "主題", "記事本"]);
+  await shot(page, kind + "-第一次用-1");
+  await page.click('.uses [data-use="life"]');
+  await step(1);
+  ok(label + "：選完直接可以打字", await page.evaluate(() => document.activeElement.getAttribute("data-keep") === "start-todo"));
+  await shot(page, kind + "-第一次用-2");
+  await page.keyboard.type("明天下午3點 剪頭髮");
+  await page.keyboard.press("Enter");
+  await step(2);
+  eq(label + "：看得懂「明天下午3點」", await page.evaluate(() => DaybookStore.items().map((i) => [i.text, i.date, i.at])), [["剪頭髮", "2036-03-13", "15:00"]]);
+  await until(page, () => /明天 15:00/.test(document.getElementById("toast").textContent));
+  eq(label + "：第三步沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-第一次用-3");
+  await page.click('#toast button');
+  await until(page, () => DaybookStore.items()[0].text === "明天下午3點 剪頭髮");
+  eq(label + "：「照我打的字」就照原本的", await page.evaluate(() => { const i = DaybookStore.items()[0]; return [i.date, i.at || ""]; }), ["2036-03-12", ""]);
+  await page.fill('[data-keep="start-note"]', "今天的湯很好喝");
+  await page.click('.starter button:has-text("寫好了")');
+  await step(3);
+  await shot(page, kind + "-第一次用-4");
+  await page.click('.starter button:has-text("開始用")');
+  await until(page, () => !document.querySelector(".starter") && document.querySelector('[data-keep="day-todo"]'));
+  await until(page, () => !document.querySelector(".burst"));
+  eq(label + "：小紙片會自己拿掉、今天頁沒有超出畫面", await overflow(page), []);
+  eq(label + "：還沒開始寫時不顯示種類", await page.locator(".composer .chip:visible").count(), 0);
+  await page.focus('[data-keep="day-note"]');
+  eq(label + "：開始寫才出現，用的是生活的說法", await texts(page, ".composer .chip"), ["一般", "動手做", "想法", "和朋友", "書和電影"]);
+  await page.click('.gear-btn');
+  await page.waitForSelector('.chip[data-v="lab"]');
+  await page.click('.chip[data-v="lab"]');
+  await until(page, () => document.getElementById("nav-unit").textContent === "樣品");
+  ok(label + "：在設定換用途，選單跟著換", true);
+  await page.click('.chip[data-v="life"]');
+  await until(page, () => document.getElementById("nav-unit").textContent === "主題");
+
+  // 好幾天沒打開：一鍵重排，不用一項一項改；去年的今天；今天全部做完
+  await page.evaluate(() => {
+    const S = DaybookStore, C = DaybookCore, x = () => S.ctx(), d = (n) => C.addDays(S.today(), n);
+    S.setPref("last-day", d(-6));
+    return S.save([C.makeTodo({ text: "繳水費", date: d(-4) }, x()), C.makeTodo({ text: "澆花", date: d(-2), rep: "day" }, x()), C.makeNote({ text: "去年這天下雨", date: "2035-03-12", time: "20:10" }, x())]).then(() => 0);
+  });
   await goto(page, base, "#/day");
-  eq(label + "：做完就不再出現", await page.locator(".starter").count(), 0);
+  await page.reload();
+  await ready(page, true);
+  await page.waitForSelector(".nudge");
+  ok(label + "：好久不見", /好久不見！有 2 項過了日期/.test(await page.textContent(".nudge")), await page.textContent(".nudge"));
+  ok(label + "：去年的今天", /去年的今天/.test(await page.textContent(".row.back")) && (await page.textContent("#main")).includes("去年這天下雨"));
+  eq(label + "：回來那一頁沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-好久不見");
+  await page.click('.nudge button:has-text("都改到今天")');
+  await until(page, () => !document.querySelector(".row.todo .late"));
+  ok(label + "：接著才教 #（一次只出現一句）", await page.locator(".nudge").count() === 1 && /#旅行/.test(await page.textContent(".nudge")));
+  eq(label + "：全部排到今天，重複的還在重複", await page.evaluate(() => DaybookStore.items().filter((i) => i.t === "todo").map((i) => [i.text, i.date, i.rep || ""]).sort()), [["明天下午3點 剪頭髮", "2036-03-12", ""], ["澆花", "2036-03-12", "day"], ["繳水費", "2036-03-12", ""]].sort());
+  for (const t of ["繳水費", "澆花", "明天下午3點 剪頭髮"]) await toggle(page, t);
+  await until(page, () => /今天的都做完了/.test(document.getElementById("toast").textContent));
+  ok(label + "：今天全部做完會說", true);
 
   // 示範：不碰真的資料
   await page.goto(base + "?demo");
   await ready(page);
-  ok(label + "：示範說清楚是編的", (await page.textContent("#tip")).includes("內容都是編的") && !(await page.textContent("#main")).includes("降到 4 K"));
+  ok(label + "：示範說清楚是編的", (await page.textContent("#tip")).includes("內容都是編的") && !(await page.textContent("#main")).includes("今天的湯"));
   await shown(page, ".row.note .thumb img");
   eq(label + "：示範沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-示範");
@@ -1209,6 +1263,22 @@ async function newcomerFlow(kind, browser, base) {
   await page.click('#tip .chip:has-text("今天")');
   await addTodo(page, "示範裡加的");
   await page.click('.row.todo:has-text("示範裡加的") .check');
+  await page.evaluate(() => DaybookStore.setPref("look", "cute"));
+
+  // 示範有三種：記生活、工作、實驗的人看到的都是自己會寫的東西
+  for (const [use, word] of [["life", "旅行"], ["work", "報告"]]) {
+    await page.goto(base + "?demo=" + use);
+    await ready(page);
+    await shown(page, ".row.note .thumb img");
+    ok(label + "：示範（" + use + "）沒有實驗的字", (await page.textContent("#main")).includes("#" + word) && !/A012|樣品|組會|實驗/.test((await page.textContent("#main")) + (await page.textContent("#nav"))));
+    eq(label + "：示範（" + use + "）沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-示範-" + use);
+    await page.click('#tip .chip:has-text("的紀錄")');
+    await until(page, (w) => (document.querySelector("#main h1") || {}).textContent === "#" + w, word);
+    await shot(page, kind + "-示範-" + use + "-一頁");
+  }
+  await page.goto(base + "?demo");
+  await ready(page);
   await page.evaluate(() => DaybookStore.setPref("look", "cute"));
 
   // 存成網頁檔（用示範的內容）
@@ -1233,7 +1303,7 @@ async function newcomerFlow(kind, browser, base) {
   // 回到自己的：剛剛示範裡做的都不在
   await page.click('#tip button:has-text("開始用自己的")');
   await until(page, () => !location.search && document.documentElement.getAttribute("data-ready") && document.querySelector(".row.todo"));
-  eq(label + "：示範沒有動到自己的資料", await page.evaluate(() => [DaybookStore.items().map((i) => i.text).sort(), DaybookStore.getPref("look", "")]), [["#A012 降到 4 K", "量 #A012 的降溫曲線"], ""]);
+  eq(label + "：示範沒有動到自己的資料", await page.evaluate(() => [DaybookStore.items().some((i) => i.text === "示範裡加的"), DaybookStore.items().some((i) => i.text === "今天的湯很好喝"), DaybookStore.getPref("look", ""), DaybookStore.getPref("use", "")]), [false, true, "", "life"]);
   eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
   await ctx.close();
 }

@@ -818,12 +818,13 @@
   }
 
   // ------------------------------------------------------------ 日誌範本
-  // 內建三個；使用者自己的是記事本裡標成「日誌範本」的頁面，標題一樣的蓋掉內建的
-  var TEMPLATES = [
-    { title: "蒸鍍", kind: "exp", text: "蒸鍍 #\n材料：\n厚度：\n速率：\n底壓：\n備註：" },
-    { title: "RIE", kind: "exp", text: "RIE #\n氣體、流量：\n壓力：\n功率：\n時間：\n結果：" },
-    { title: "降溫", kind: "exp", text: "降溫 #\n機台：\n溫度（從 → 到）：\n接線：\n室溫電阻：\n備註：" }
-  ];
+  // 內建的；使用者自己的是記事本裡標成「日誌範本」的頁面，標題一樣的蓋掉內建的
+  // 內建的範本、種類的名字跟著用途換（words.js；setWords）
+  var TEMPLATES = [];
+  function setWords(w) {
+    KINDS.forEach(function (k) { if (w.kinds[k.id]) k.name = w.kinds[k.id]; });
+    TEMPLATES = w.tpl;
+  }
 
   function templates(items) {
     var mine = items.filter(function (p) { return p.t === "page" && p.tpl && p.text.trim(); })
@@ -874,7 +875,71 @@
     return isYmd(d) ? d : "";
   }
 
+  var CN = { "一": 1, "二": 2, "兩": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10, "十一": 11, "十二": 12 };
+  /** 待辦裡直接打時間：「明天下午3點半 剪頭髮」「下週五 交報告」「12/25 聚餐」「每天 吃藥」。
+   *  只看最前面，而且後面還有字才算；「明天的…」「今天天氣」這種是內容，不動。看不懂回傳 null。
+   *  回傳 { text, date, at, rep }；date 是 "" 表示沒寫日期。 */
+  function readTodo(text, today) {
+    var s = String(text || "").trim(), date = "", at = "", rep = "", m, n, h, mi;
+    m = /^每(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天])\s*/.exec(s);
+    if (m) {                                                   // 「每週一 開會」：從最近的那個星期一開始
+      rep = "week"; date = addDays(weekOf(today).from, "一二三四五六日".indexOf(m[1] === "天" ? "日" : m[1]));
+      if (date < today) date = addDays(date, 7);
+      s = s.slice(m[0].length);
+    } else if ((m = /^每(天|日|週|周|個?月)\s*/.exec(s)) && !/^[的一二三四五六日天都次]/.test(s.slice(m[0].length))) { rep = /天|日/.test(m[1]) ? "day" : /月/.test(m[1]) ? "month" : "week"; date = today; s = s.slice(m[0].length); }
+    if (!rep && (m = /^(今天|明天|後天|大後天|今晚|明晚)\s*/.exec(s))) {
+      date = addDays(today, { "今天": 0, "今晚": 0, "明天": 1, "明晚": 1, "後天": 2, "大後天": 3 }[m[1]]);
+      s = (/晚$/.test(m[1]) ? "晚上" : "") + s.slice(m[0].length);      // 「明晚看電影」→ 明天，「晚上看電影」
+    } else if (!rep && (m = /^(這|下)?(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天])\s*/.exec(s))) {
+      n = ({ "一": 0, "二": 1, "三": 2, "四": 3, "五": 4, "六": 5, "日": 6, "天": 6 })[m[2]];
+      date = addDays(weekOf(today).from, n + (m[1] === "下" ? 7 : 0));
+      if (!m[1] && date < today) date = addDays(date, 7);
+      s = s.slice(m[0].length);
+    } else if (!rep && (m = /^(?:(\d{1,2})\/(\d{1,2})(?=\s)|(\d{1,2})月(\d{1,2})[日號])\s*/.exec(s))) {
+      date = readDate((m[1] || m[3]) + "/" + (m[2] || m[4]), today);
+      if (!date) return null;
+      if (date < today) { n = readDate((+today.slice(0, 4) + 1) + date.slice(4), today); if (diffDays(date, today) > 60 && n) date = n; }
+      s = s.slice(m[0].length);
+    }
+    m = /^(早上|上午|中午|下午|傍晚|晚上)?\s*(?:(\d{1,2})[:：](\d{2})(?!\d)|(\d{1,2}|十[一二]?|[一二兩三四五六七八九])點(半|(\d{1,2})分)?)\s*/.exec(s);
+    if (m) {
+      h = m[2] !== undefined ? +m[2] : CN[m[4]] || +m[4];
+      mi = m[3] !== undefined ? +m[3] : m[5] === "半" ? 30 : +(m[6] || 0);
+      if (m[1] === "晚上" && h === 12) h = 99;                 // 半夜 12 點算哪一天說不準：不猜
+      else if (/下午|傍晚|晚上/.test(m[1] || "") && h < 12) h += 12;
+      else if (m[1] === "中午" && h < 3) h += 12;
+      else if (!m[1] && m[4] !== undefined && h >= 1 && h <= 6) h += 12;      // 「3 點」多半是下午；加進去時會說排在幾點
+      n = ("0" + h).slice(-2) + ":" + ("0" + mi).slice(-2);
+      if (isHm(n) && !/^(的|多|左右|前|後|到|[-–~～])/.test(s.slice(m[0].length))) { at = n; date = date || today; s = s.slice(m[0].length); }
+    }
+    s = s.replace(/^[\s，,：:、]+/, "");
+    if ((!date && !at && !rep) || !s || /^的/.test(s)) return null;
+    if (/^今(天\S|晚)/.test(String(text).trim()) && !at) return null;             // 「今天天氣…」：本來就會排在今天，不用拿掉字
+    return { text: s, date: date, at: at, rep: rep };
+  }
+
+  /** 以前的今天：一年前、半年前、一個月前、一週前，找到第一個有寫日誌的。回傳 { say, date, note } 或 null。 */
+  function lookBack(items, today) {
+    var by = {}, list = [], y;
+    items.forEach(function (it) { if (it.t === "note" && it.date < today && !it.of) (by[it.date] = by[it.date] || []).push(it); });
+    for (y = 1; y <= 10; y++) list.push([addMonths(today, -12 * y), (y === 1 ? "去年" : y === 2 ? "前年" : y + " 年前") + "的今天"]);
+    list.push([addMonths(today, -6), "半年前的今天"], [addMonths(today, -1), "一個月前的今天"], [addDays(today, -7), "上週的今天"]);
+    for (y = 0; y < list.length; y++) {
+      var l = by[list[y][0]];
+      if (l) return { say: list[y][1], date: list[y][0], note: l.slice().sort(function (a, b) { return (b.pics ? 1 : 0) - (a.pics ? 1 : 0) || b.text.length - a.text.length; })[0] };
+    }
+    return null;
+  }
+
+  /** 這個月有寫日誌的天數（只說寫了幾天；不算「連續幾天」，斷了一天才不會覺得前功盡棄）。 */
+  function daysWritten(items, today) {
+    var on = {};
+    items.forEach(function (it) { if (it.t === "note" && it.date.slice(0, 7) === today.slice(0, 7) && it.date <= today) on[it.date] = 1; });
+    return Object.keys(on).length;
+  }
+
   return {
+    setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
