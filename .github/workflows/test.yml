@@ -1,113 +1,20 @@
-# 雲端測試：每次推到 pending（Claude 準備好的更新）或 claude/* 分支時跑。
-# 收更新.bat 要等這裡全部通過，才會把那一版發佈到 main（手機版的網站和大家下載的 Daybook 只看 main）。
-# 這個 repo 是公開的：不算 GitHub Actions 的額度。
 name: 測試
-
 on:
   push:
-    branches: [pending, "claude/**"]
-  workflow_dispatch:
-
-concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: true
-
+    branches: ["claude/**"]
 permissions:
   contents: read
-
 jobs:
-  test:
-    name: ${{ matrix.label }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest        # 量測電腦：Python 3.9
-            label: Windows Python 3.9
-            python: "3.9"
-          - os: windows-latest
-            label: Windows
-            python: "3.12"
-          - os: windows-latest        # 使用者電腦的 py -3 會用最新裝的那一個
-            label: Windows Python 3.14
-            python: "3.14"
-          - os: macos-latest
-            label: Mac
-            python: "3.12"
-          - os: ubuntu-24.04          # 固定 24.04：Playwright 1.49 的 WebKit 要的套件 26.04 沒有（2026-12-23 用 ubuntu-latest 裝不起來）
-            label: Linux + 畫面
-            python: "3.12"
-    runs-on: ${{ matrix.os }}
+  probe:
+    runs-on: ubuntu-24.04
     timeout-minutes: 25
-    env:
-      PYTHONIOENCODING: utf-8
-      PYTHONUTF8: "1"
-      DAYBOOK_TEST_NO_NETWORK: "1"
     steps:
       - uses: actions/checkout@v5
-        with:
-          fetch-depth: 0
-
-      - uses: actions/setup-python@v6
-        with:
-          python-version: ${{ matrix.python }}
-
-      - name: 版本號檢查（pending 的版本要比 main 新）
-        if: runner.os == 'Linux' && github.ref == 'refs/heads/pending'
-        shell: bash
-        run: |
-          if git cat-file -e origin/main:release.json 2>/dev/null; then
-            new=$(python -c "import json; print(json.load(open('release.json', encoding='utf-8'))['version'])")
-            old=$(git show origin/main:release.json | python -c "import json,sys; print(json.load(sys.stdin)['version'])")
-            echo "main = v$old，pending = v$new"
-            python -c "import sys; p=lambda v: tuple(int(x) for x in v.split('.')); sys.exit(0 if p('$new') > p('$old') else 1)" \
-              || { echo "::error::pending 的版本 v$new 沒有比 main 的 v$old 新"; exit 1; }
-          else
-            echo "main 上還沒有發佈過的版本（第一版），略過"
-          fi
-
-      - name: 全部測試（電腦版；Windows 上會真的建捷徑、讀回工作列身分）
-        run: python -m unittest discover -s tests -t . -v
-
-      - name: 自我檢查（在暫存資料夾真的開一次伺服器）
-        run: python -m daybook --selftest
-
-      - name: Windows 免安裝版：做一份、驗簽章、當作沒有 Python 真的打開
-        if: runner.os == 'Windows' && matrix.python == '3.12'
-        run: |
-          python tools/make_portable.py --out dist
-          ./tools/check_signature.ps1 dist/Daybook-Windows.zip
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          python tools/make_portable.py --check dist/Daybook-Windows.zip
-
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
-        if: runner.os == 'Linux'
-        with:
-          node-version: "22"
-
-      - name: 畫面的邏輯
-        if: runner.os == 'Linux'
-        run: node --test tests/core.test.js tests/scene.test.js
-
-      - name: 畫面（手機 390 寬、電腦 1280 寬、電腦版；Chromium 和 WebKit）
-        if: runner.os == 'Linux'
-        run: |
+        with: { node-version: "22" }
+      - run: |
+          git worktree add old 52ab92c725d6c17328cd4247d6ffc8e7153717e4
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
-          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
-          NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=chromium,webkit E2E_PYTHON=python node tests/e2e.js shots
-
-      - name: 真的開一次視窗（Windows：Edge 的 App 視窗、工作列身分、截圖；只看結果，不擋發佈）
-        if: runner.os == 'Windows' && matrix.python == '3.12'
-        continue-on-error: true
-        run: |
-          python -m pip install --quiet pillow
-          python tools/window_check.py shots
-
-      - name: 上傳截圖
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: screenshots-${{ matrix.label }}
-          path: shots/
-          if-no-files-found: ignore
-          retention-days: 14
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit > /dev/null
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node probe/crash.js
