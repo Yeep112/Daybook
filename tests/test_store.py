@@ -33,6 +33,11 @@ class ParityTest(unittest.TestCase):
             if case["expect"] is not None:
                 self.assertEqual(S.clean(case["expect"]), case["expect"], case["name"])
 
+    def test_file_names_are_cleaned_the_same_way(self):
+        for case in self.data["clean"]:
+            if case["name"].startswith("附檔") and case["raw"]["t"] != "todo":
+                self.assertEqual(S.clean(case["raw"])["files"], case["expect"]["files"], case["name"])
+
     def test_rejects_the_same_things(self):
         for case in self.data["clean"]:
             if case["expect"] is None:
@@ -198,7 +203,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 6, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 7, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})

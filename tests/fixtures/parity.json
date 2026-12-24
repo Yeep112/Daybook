@@ -1076,6 +1076,186 @@
     "rep": "week",
     "tags": []
    }
+  },
+  {
+   "name": "附檔：只有檔案也可以是一筆日誌",
+   "raw": {
+    "id": "aaaaaaaa0f10",
+    "t": "note",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "text": "",
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "對位說明.pdf",
+      "s": 2048
+     }
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaa0f10",
+    "t": "note",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "",
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "對位說明.pdf",
+      "s": 2048
+     }
+    ],
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "tags": []
+   }
+  },
+  {
+   "name": "附檔：檔名不能有路徑和控制字元、重複和看不懂的略過、多的欄位不留",
+   "raw": {
+    "id": "aaaaaaaa0f10",
+    "t": "note",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "text": "量測",
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "..\\..\\C:/壞‮fdp.exe",
+      "s": -1
+     },
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "重複的"
+     },
+     {
+      "id": "no",
+      "n": "代號不對"
+     },
+     "x",
+     {
+      "id": "cccccccc0001",
+      "n": "  ",
+      "s": 1.5
+     },
+     {
+      "id": "cccccccc0002",
+      "n": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.xlsx",
+      "s": 3,
+      "path": "D:\\secret"
+     }
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaa0f10",
+    "t": "note",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "量測",
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": ".._.._C__壞_fdp.exe",
+      "s": 0
+     },
+     {
+      "id": "cccccccc0001",
+      "n": "檔案",
+      "s": 0
+     },
+     {
+      "id": "cccccccc0002",
+      "n": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.xlsx",
+      "s": 3
+     }
+    ],
+    "date": "2036-01-02",
+    "time": "09:00",
+    "kind": "log",
+    "tags": []
+   }
+  },
+  {
+   "name": "附檔：記事只有檔案",
+   "raw": {
+    "id": "aaaaaaaa0f11",
+    "t": "page",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "title": "",
+    "text": "",
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "手冊.pdf",
+      "s": 9
+     }
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaa0f11",
+    "t": "page",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "title": "",
+    "text": "",
+    "pin": false,
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "手冊.pdf",
+      "s": 9
+     }
+    ],
+    "tags": []
+   }
+  },
+  {
+   "name": "附檔：待辦沒有",
+   "raw": {
+    "id": "aaaaaaaa0f12",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "待辦沒有附檔",
+    "date": "",
+    "done": false,
+    "files": [
+     {
+      "id": "abcdef0123456789abcdef0123456789",
+      "n": "a.pdf",
+      "s": 9
+     }
+    ]
+   },
+   "expect": {
+    "id": "aaaaaaaa0f12",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "待辦沒有附檔",
+    "date": "",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
   }
  ],
  "merges": [

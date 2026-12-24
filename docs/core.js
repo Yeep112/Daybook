@@ -21,7 +21,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 6;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀
+  var FORMAT = 7;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -37,7 +37,7 @@
     { id: "month", name: "每月" }
   ];
   var WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
-  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12, cap: 200 };
+  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12, cap: 200, files: 12, fname: 120, fbytes: 200 * 1048576 };
   var DAY_MS = 86400000;
 
   // ---------------------------------------------------------------- 日期（一律用「YYYY-MM-DD」字串，不跨時區）
@@ -208,6 +208,21 @@
     return out;
   }
 
+  /** 附的檔案：[{ id, n 檔名, s 大小 }]。這裡只有名字；檔案本身在電腦的資料夾（daybook/files.py）、手機的儲存空間（files.js）。 */
+  function cleanName(v) {
+    var t = str(v, 400).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\\/:*?"<>|]/g, "_").trim(), dot = t.lastIndexOf("."), ext = dot > 0 && t.length - dot <= 12 ? t.slice(dot) : "";
+    return (t.length > MAX.fname ? t.slice(0, MAX.fname - ext.length) + ext : t) || "檔案";      // 太長的留住副檔名
+  }
+  function cleanFiles(list) {
+    var out = [], seen = {};
+    (Array.isArray(list) ? list : []).forEach(function (f) {
+      if (!f || typeof f !== "object" || !okId(f.id) || seen[f.id] || out.length >= MAX.files) return;
+      seen[f.id] = 1;
+      out.push({ id: f.id, n: cleanName(f.n), s: isInt(f.s, 1, 1e13) ? f.s : 0 });
+    });
+    return out;
+  }
+
   /** 照片說明：照片代號 → 一句話。只留這一筆真的有的照片；都沒有 → undefined。 */
   function cleanCaps(raw, pics) {
     var out = {}, any = false;
@@ -254,8 +269,10 @@
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
       var pics = cleanPics(raw.pics);
-      if (!o.text && !pics.length) return null;
+      var files = cleanFiles(raw.files);
+      if (!o.text && !pics.length && !files.length) return null;
       if (pics.length) o.pics = pics;
+      if (files.length) o.files = files;
       caps = cleanCaps(raw.caps, pics);
       if (caps) o.caps = caps;
       o.date = isYmd(raw.date) ? raw.date : ymd(new Date(o.c));
@@ -266,9 +283,11 @@
       o.title = str(raw.title, MAX.title).trim();
       o.text = str(raw.text, MAX.text);
       var shots = cleanPics(raw.pics);
-      if (!o.title && !o.text.trim() && !shots.length) return null;
+      var docs = cleanFiles(raw.files);
+      if (!o.title && !o.text.trim() && !shots.length && !docs.length) return null;
       o.pin = !!raw.pin;
       if (shots.length) o.pics = shots;
+      if (docs.length) o.files = docs;
       caps = cleanCaps(raw.caps, shots);
       if (caps) o.caps = caps;
       if (raw.tpl) o.tpl = true;
@@ -321,12 +340,12 @@
 
   function makeNote(f, ctx) {
     var d = new Date(ctx.now);
-    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, pics: f.pics, caps: f.caps, kind: f.kind || "log",
+    return clean(stamp({ id: newId(), t: "note", c: ctx.now, text: f.text, pics: f.pics, files: f.files, caps: f.caps, kind: f.kind || "log",
                          date: isYmd(f.date) ? f.date : ctx.today, time: isHm(f.time) ? f.time : hm(d) }, null, ctx));
   }
 
   function makePage(f, ctx) {
-    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics, caps: f.caps }, null, ctx));
+    return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics, files: f.files, caps: f.caps }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -494,6 +513,26 @@
     return [line(head)].concat(rows.map(line)).join("\n");
   }
 
+  /** 看表格時排序、篩選（不改原本寫的）：o = { by 第幾欄（-1 = 照原本的）, down, q } → 原本是第幾列的清單。
+   *  兩邊都是數字開頭的照數字比（1.2e3、−5、1,200 V 都認得），不然照字比；空的永遠放最後。 */
+  function orderRows(rows, o) {
+    var words = String(o.q || "").toLowerCase().split(/\s+/).filter(Boolean), out = [];
+    rows.forEach(function (r, i) { var hay = r.join("\u0001").toLowerCase(); if (words.every(function (w) { return hay.indexOf(w) >= 0; })) out.push(i); });
+    if (!(o.by >= 0)) return out;
+    function val(i) { return String(rows[i][o.by] || "").trim(); }
+    return out.sort(function (a, b) {
+      var x = val(a), y = val(b), p = numOf(x), q = numOf(y), d;
+      if (!x || !y) return x ? -1 : y ? 1 : a - b;
+      d = p !== null && q !== null ? p - q : p !== null ? -1 : q !== null ? 1 : x.localeCompare(y, "zh-Hant", { numeric: true });
+      return (o.down ? -d : d) || a - b;
+    });
+  }
+  function numOf(s) {
+    var m = /^[~≈約<>≤≥±]?\s*([-−–+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|[-−–+]?\.\d+)(?:e([-−+]?\d+)|\s*[×x]\s*10\^?([-−+]?\d+))?/i.exec(s);
+    if (!m || /^\d{4}[-\/]\d/.test(s)) return null;           // 日期照字比就對了
+    return parseFloat(m[1].replace(/,/g, "").replace(/[−–]/, "-")) * Math.pow(10, +(m[2] || m[3] || "0").replace("−", "-"));
+  }
+
   /** 把 from～to 那幾行換成 piece（from 超過最後一行就加在最後；前後留一行空白）。 */
   function putLines(text, from, to, piece) {
     var L = String(text || "").replace(/\s+$/, "").split("\n");
@@ -614,6 +653,7 @@
   function textOf(it) {
     var s = (it.title || "") + " " + (it.text || "");
     for (var k in it.caps || {}) s += " " + it.caps[k];
+    (it.files || []).forEach(function (f) { s += " " + f.n; });
     return s.toLowerCase();
   }
 
@@ -771,6 +811,14 @@
     for (var k in map) if (!map[k].x && map[k].pics) map[k].pics.forEach(function (p) { out[p] = 1; });
     return out;
   }
+  /** 還有日誌、記事在用的檔案：id → { id, n, s }。 */
+  function filesUsed(map) {
+    var out = {};
+    for (var k in map) if (!map[k].x && map[k].files) map[k].files.forEach(function (f) { out[f.id] = f; });
+    return out;
+  }
+  /** 印出來、傳給別人時：檔案不放進去，只寫有附哪些。 */
+  function withFiles(it) { return it.text + (it.files ? (it.text ? "\n" : "") + "附檔：" + it.files.map(function (f) { return f.n; }).join("、") : ""); }
 
   /** 備份檔的文字 → 整理好的項目。不是 Daybook 的檔 → 丟出說得清楚的錯誤。 */
   function parseImport(text) {
@@ -808,7 +856,7 @@
       if (days[d].todos.length && days[d].notes.length) out.push("");
       days[d].notes.sort(function (a, b) { return a.time < b.time ? -1 : a.time > b.time ? 1 : byCreated(a, b); })
         .forEach(function (n) {
-          var lines = n.text.split("\n");
+          var lines = withFiles(n).split("\n");
           out.push("- " + n.time + "　" + (n.kind !== "log" ? "〔" + kindName(n.kind) + "〕" : "") + lines[0] + (n.pics ? "（照片 " + n.pics.length + " 張）" : ""));
           lines.slice(1).forEach(function (l) { out.push("  " + l); });
         });
@@ -822,7 +870,7 @@
     var pgs = pages(items, "").concat(items.filter(function (it) { return isClose(it.id); }));
     if (pgs.length) {
       out.push("# 記事本", "");
-      pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", p.text + (p.pics ? "\n（照片 " + p.pics.length + " 張）" : ""), ""); });
+      pgs.forEach(function (p) { out.push("## " + (p.title || "（沒有標題）"), "", withFiles(p) + (p.pics ? "\n（照片 " + p.pics.length + " 張）" : ""), ""); });
     }
     return out.join("\n");
   }
@@ -870,7 +918,7 @@
     var id = closeId(tag), cur = map[id], was = closeRead(cur), say = String(text || "").trim();
     if (was && was.text === say) return null;
     var one = { id: id, t: "page", c: was ? cur.c : ctx.now, title: was ? cur.title : "#" + tag, text: "結案 " + (was ? was.date : ctx.today) + (say ? "\n" + say : "") };
-    if (was) ["pin", "pics", "caps"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
+    if (was) ["pin", "pics", "files", "caps"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
     return clean(stamp(one, cur || null, ctx));
   }
 
@@ -973,7 +1021,7 @@
     if (was.now === now && was.next === next) return null;
     if (!now && !next) return cur && !cur.x ? remove(cur, ctx) : null;
     var one = { id: id, t: "page", c: cur ? cur.c : ctx.now, title: "每週回顧 " + from, text: PLAN_A + "\n" + now + "\n\n" + PLAN_B + "\n" + next };
-    if (cur && !cur.x) ["pin", "pics", "caps", "title"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
+    if (cur && !cur.x) ["pin", "pics", "files", "caps", "title"].forEach(function (k) { if (cur[k]) one[k] = cur[k]; });
     return clean(stamp(one, cur || null, ctx));
   }
 
@@ -1011,11 +1059,12 @@
     var patch = {}, next;
     if (how === "copy") {
       for (k in copy) if (["id", "t", "u", "by", "c", "b", "of", "x", "tags"].indexOf(k) < 0) patch[k] = copy[k];
-      ["pics", "caps", "at", "tpl"].forEach(function (f) { if (!(f in patch)) patch[f] = undefined; });
+      ["pics", "files", "caps", "at", "tpl"].forEach(function (f) { if (!(f in patch)) patch[f] = undefined; });
       patch[copy.t === "page" ? "title" : "text"] = dropMark(copy.t === "page" ? copy.title : copy.text);
     } else {
       patch.text = text;
       if ((now.pics || copy.pics)) patch.pics = cleanPics((now.pics || []).concat(copy.pics || []));
+      if ((now.files || copy.files)) patch.files = cleanFiles((now.files || []).concat(copy.files || []));
       [copy.caps, now.caps].forEach(function (c) { for (k in c || {}) caps[k] = c[k]; });
       patch.caps = caps;
     }
@@ -1184,7 +1233,7 @@
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
-    openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
+    openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,

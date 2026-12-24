@@ -100,6 +100,12 @@ def _page(deck, title, sub, lines, pics, store, caps=None):
 PLAN_A, PLAN_B = "這週重點", "下週計畫"
 
 
+def said(n) -> str:
+    """一筆日誌的字；附的檔案只寫名字（檔案不放進簡報）。"""
+    names = "、".join(f["n"] for f in n.get("files") or [])
+    return n["text"] + (("\n" if n["text"] else "") + "附檔：" + names if names else "")
+
+
 def read_plan(text) -> tuple:
     """每週回顧自己寫的兩段（和 core.js 的 planRead 一樣）。"""
     a, b, second = [], [], False
@@ -199,11 +205,11 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None, st
         kind = KINDS.get(use, KINDS["lab"]).get(n.get("kind"), "")
         pics = [p for p in n.get("pics") or [] if os.path.isfile(store.pic_path(p))]
         if pics:
-            pages.append([n["date"], n["time"] + (f"　{kind}" if kind else ""), wrap(n["text"], 46), pics, n.get("caps")])
+            pages.append([n["date"], n["time"] + (f"　{kind}" if kind else ""), wrap(said(n), 46), pics, n.get("caps")])
             if isinstance(ids, list):
                 merged = {}
             continue
-        lines = wrap(f"{n['time']}　" + (f"〔{kind}〕" if kind else "") + n["text"], 96)
+        lines = wrap(f"{n['time']}　" + (f"〔{kind}〕" if kind else "") + said(n), 96)
         if n["date"] in merged:
             merged[n["date"]][2] += [""] + lines
         else:

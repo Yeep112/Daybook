@@ -4,6 +4,7 @@
 
     daybook-<這台的代號>.jsonl      這台電腦改過的項目，一行一個 JSON，只往後加
     daybook-<別台的代號>.jsonl      別台電腦寫的（同步資料夾帶過來的），這台只讀不寫
+    files/<代號>/<檔名>              附在日誌、記事的檔案（files.py）；同一個檔只存一份。程式不會自己刪
     photos/<代號>.jpg、<代號>-s.jpg  日誌的照片和縮圖；代號是亂數、內容寫了就不改，所以兩台也不會撞在一起。程式不會自己刪照片
 
 為什麼每台各寫各的：兩台電腦同時離線各自改，同步軟體只是把兩個不同的檔都帶到兩邊，不會有「衝突的副本」、不會互相蓋掉。
@@ -32,9 +33,12 @@ import shutil
 import threading
 import time
 
-FORMAT = 6                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀
+from . import files
+
+FORMAT = 7                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
+MAX_FILES, MAX_NAME = 12, 120
 PREFIX, SUFFIX = "daybook-", ".jsonl"
 TYPES = ("todo", "note", "page")
 KINDS = ("log", "exp", "idea", "meet", "lit")
@@ -74,6 +78,28 @@ def _pics(raw) -> list:
     return out
 
 
+_BAD_NAME = re.compile('[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069\\\\/:*?"<>|]')
+
+
+def file_name(v) -> str:
+    """附檔的名字（和 core.js 的 cleanName 一樣）：不能有路徑、控制字元、會把副檔名倒過來顯示的字；太長的留住副檔名。"""
+    t = _BAD_NAME.sub("_", _s(v, 400)).strip()
+    dot = t.rfind(".")
+    ext = t[dot:] if dot > 0 and len(t) - dot <= 12 else ""
+    return (t[:MAX_NAME - len(ext)] + ext if len(t) > MAX_NAME else t) or "檔案"
+
+
+def _files(raw) -> list:
+    out, seen = [], set()
+    for f in raw if isinstance(raw, list) else []:
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not _ID.match(f["id"]) or f["id"] in seen or len(out) >= MAX_FILES:
+            continue
+        seen.add(f["id"])
+        s = f.get("s")
+        out.append({"id": f["id"], "n": file_name(f.get("n")), "s": int(s) if _num(s) and int(s) == s and 1 <= s <= 10 ** 13 else 0})
+    return out
+
+
 def _caps(raw, pics) -> dict:
     """照片說明：只留這一筆真的有的照片。"""
     out = {}
@@ -90,7 +116,7 @@ def ver(it) -> str:
 
 
 def words(it) -> str:
-    return "" if it.get("x") else "\n".join([str(it.get("title") or ""), str(it.get("text") or "")] + sorted((it.get("caps") or {}).values()) + [str((it.get("fix") or {}).get("amt") or "")]).strip()
+    return "" if it.get("x") else "\n".join([str(it.get("title") or ""), str(it.get("text") or "")] + sorted((it.get("caps") or {}).values()) + [f["n"] for f in it.get("files") or []] + [str((it.get("fix") or {}).get("amt") or "")]).strip()
 
 
 def made_apart(a, b) -> bool:
@@ -166,9 +192,12 @@ def clean(raw):
         date = _ymd(raw.get("date"))
         hm = raw.get("time")
         pics = _pics(raw.get("pics"))
-        if not (text or pics) or not date or not (isinstance(hm, str) and _HM.match(hm)):
+        files = _files(raw.get("files"))
+        if not (text or pics or files) or not date or not (isinstance(hm, str) and _HM.match(hm)):
             return None
         out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
+        if files:
+            out["files"] = files
         if pics:
             out["pics"] = pics
             caps = _caps(raw.get("caps"), pics)
@@ -178,9 +207,12 @@ def clean(raw):
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
         pics = _pics(raw.get("pics"))
-        if not title and not text.strip() and not pics:
+        files = _files(raw.get("files"))
+        if not title and not text.strip() and not pics and not files:
             return None
         out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)
+        if files:
+            out["files"] = files
         if pics:
             out["pics"] = pics
             caps = _caps(raw.get("caps"), pics)
@@ -457,7 +489,13 @@ class Store:
                 if not os.path.exists(dst):
                     os.makedirs(os.path.dirname(dst), exist_ok=True)
                     shutil.copyfile(src, dst)
+            files.copy_all(self.folder, target.folder)
             return target
+
+    def files_used(self) -> dict:
+        """還有日誌、記事在用的檔案：id → {id, n, s}。"""
+        with self._lock:
+            return {f["id"]: f for it in self.map.values() if not it.get("x") for f in it.get("files") or []}
 
     # ------------------------------------------------------------ 照片
     def photos(self, now=None) -> dict:

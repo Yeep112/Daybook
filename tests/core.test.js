@@ -613,3 +613,32 @@ test("網址：可以點、認得影片、裡面的 # 不是標籤", () => {
   const c = ctx(), l = C.links([C.makeNote({ text: "對焦教學：" + u + "\n沒有網址" }, c), C.makePage({ title: "x", text: "1. https://example.com/a" }, c)]);
   assert.deepEqual(l.map((x) => x.say).sort(), ["", "對焦教學"]);
 });
+
+test("附檔：找得到檔名、匯出寫得出來、合在一起時兩邊的都留、結案和每週回顧不會弄丟", () => {
+  const ctx = { now: 5000, dev: "a", today: "2036-03-12" }, f1 = { id: "ffffffff0001", n: "對位說明.pdf", s: 10 }, f2 = { id: "ffffffff0002", n: "raw.csv", s: 20 };
+  const n = C.makeNote({ text: "", files: [f1], date: "2036-03-12" }, ctx);
+  assert.deepStrictEqual(n.files, [f1]);
+  assert.ok(C.matches(n, "對位"));
+  assert.ok(C.toMarkdown([n]).includes("附檔：對位說明.pdf"));
+  assert.strictEqual(C.withFiles({ text: "量測", files: [f1, f2] }), "量測\n附檔：對位說明.pdf、raw.csv");
+  assert.strictEqual(C.edit(n, { files: [] }, ctx), null, "只有檔案的一筆，檔案拿掉就空了");
+  const page = C.makePage({ title: "SOP", text: "一", files: [f1] }, ctx), copy = Object.assign({}, page, { id: "copycopy0001", of: page.id, text: "二", files: [f2] });
+  assert.deepStrictEqual(C.settle(copy, page, "merge", "一二", ctx)[0].files, [f1, f2]);
+  assert.deepStrictEqual(C.settle(copy, page, "copy", "", ctx)[0].files, [f2]);
+  assert.strictEqual(C.settle(Object.assign({}, copy, { files: undefined }), page, "copy", "", ctx)[0].files, undefined);
+  const closed = C.closeWrite({}, "A012", "好", ctx), map = { [closed.id]: C.clean(Object.assign({}, closed, { files: [f1] })) };
+  assert.deepStrictEqual(C.closeWrite(map, "A012", "更好", ctx).files, [f1]);
+  assert.deepStrictEqual(Object.keys(C.filesUsed({ a: page, b: C.remove(n, ctx) })), [f1.id]);
+});
+
+test("參數表：看的時候排序、篩選，原本第幾列記得住", () => {
+  const rows = [["a", "120 uC", "2036-01-10"], ["b", "", "2036-01-02"], ["c", "9.5 uC", "2035-12-30"], ["d", "1.2e3", ""], ["e", "−5", "2036-01-02"], ["f", "1,100", "x"]];
+  const by = (k, down, q) => C.orderRows(rows, { by: k, down: !!down, q: q || "" }).map((i) => rows[i][0]).join("");
+  assert.strictEqual(by(-1), "abcdef");
+  assert.strictEqual(by(1), "ecafdb", "照數字、空的最後");
+  assert.strictEqual(by(1, true), "dfaceb", "反過來空的還是最後");
+  assert.strictEqual(by(2), "cbeafd", "日期照先後，一樣的照原本的順序");
+  assert.strictEqual(by(-1, false, "UC 9"), "c", "每個字都要有、不分大小寫");
+  assert.deepStrictEqual(C.orderRows(rows, { by: 0, down: true, q: "2036" }), [4, 1, 0]);
+  assert.strictEqual(C.orderRows([["5 × 10^3"], ["40"]], { by: 0 })[0], 1);
+});

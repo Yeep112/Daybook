@@ -6,13 +6,24 @@
  */
 (function (root) {
   "use strict";
-  var S = root.DaybookStore, C = root.DaybookCore, P = root.DaybookPics;
+  var S = root.DaybookStore, C = root.DaybookCore, P = root.DaybookPics, F = root.DaybookFiles;
   var meta = root.document && root.document.querySelector('meta[name="daybook-sync"]');
   var Y = { on: !!meta && meta.getAttribute("content") === "1", paired: false, busy: false, last: 0, problem: "", left: 0 };
-  var mem = null, timer = 0, again = false, tell = function () {};
+  var mem = null, timer = 0, again = false, bad = "", tell = function () {};
   var CHUNK = 1500000;                                          // 一次最多送這麼多字
 
   function stamp(it) { return it.u + "|" + it.by; }
+
+  /** 送一個檔、拿一個檔：內容不是 JSON，也比較久。 */
+  function big(path, blob, head) {
+    var ctl = root.AbortController ? new root.AbortController() : null, t = ctl ? root.setTimeout(function () { ctl.abort(); }, 900000) : 0;
+    var opt = { method: blob ? "POST" : "GET", headers: head || {}, cache: "no-store" };
+    opt.headers["X-Daybook-Phone"] = mem.token;
+    if (blob) { opt.body = blob; opt.headers["Content-Type"] = "application/octet-stream"; }
+    if (ctl) opt.signal = ctl.signal;
+    return root.fetch(path, opt).then(function (r) { return { r: r, end: function () { root.clearTimeout(t); } }; }, function () { root.clearTimeout(t); throw away(); });
+  }
+  function away() { return fail("away", root.navigator.onLine === false ? "現在沒有網路。連上之後會自己同步。" : "連不到電腦：電腦沒開、在睡眠，或手機的 Tailscale 沒開。連上之後會自己同步。"); }
 
   function call(path, body, wait) {
     var ctl = root.AbortController ? new root.AbortController() : null, t = ctl ? root.setTimeout(function () { ctl.abort(); }, wait || 20000) : 0;
@@ -21,7 +32,7 @@
     if (body) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
     return root.fetch(path, opt).then(function (r) { root.clearTimeout(t); return r; }, function () {
       root.clearTimeout(t);
-      throw fail("away", root.navigator.onLine === false ? "現在沒有網路。連上之後會自己同步。" : "連不到電腦：電腦沒開、在睡眠，或手機的 Tailscale 沒開。連上之後會自己同步。");
+      throw away();
     });
   }
 
@@ -70,7 +81,15 @@
 
   function each(list, fn) { return list.reduce(function (before, x) { return before.then(function () { return fn(x); }); }, Promise.resolve()); }
 
+  /** 最近十天寫的日誌、記事用到的照片：先把原圖也帶下來（沒網路也看得到）；更早的只帶縮圖。 */
+  function recent() {
+    var cut = Date.now() - F.DAYS * 86400000, out = {};
+    S.items().forEach(function (it) { if (it.pics && it.u > cut) it.pics.forEach(function (p) { out[p] = 1; }); });
+    return out;
+  }
+
   function photos() {
+    var fullToo = recent();
     var ask = used().filter(function (id) { return !mem.pics[id]; });
     if (!ask.length) return null;
     return call("sync/have", { ids: ask }).then(json).then(function (r) {
@@ -81,27 +100,89 @@
         tell();
         return S.hasPic(id).then(function (here) {
           if (missing[id] && here) {
-            return Promise.all([S.pic(id), S.pic(id, true)]).then(function (b) { return Promise.all([P.base64(b[0]), P.base64(b[1])]); })
-              .then(function (b) { return call("sync/pic", { id: id, full: b[0], thumb: b[1] }, 90000); }).then(json).then(function () { mem.pics[id] = 1; });
+            return Promise.all([S.pic(id, false, true), S.pic(id, true)]).then(function (b) { if (!b[0]) return null; return Promise.all([P.base64(b[0]), P.base64(b[1])])
+              .then(function (b) { return call("sync/pic", { id: id, full: b[0], thumb: b[1] }, 90000); }).then(json).then(function () { mem.pics[id] = 1; }); });
           }
           if (missing[id]) return null;                         // 兩邊都還沒有（在第三台上）：下次再問
           if (here) { mem.pics[id] = 1; return null; }
-          return Promise.all([call("sync/pic?s=1&id=" + id, null, 60000), call("sync/pic?id=" + id, null, 90000)]).then(function (rs) {
-            if (!rs[0].ok || !rs[1].ok) return null;
-            return Promise.all([rs[0].blob(), rs[1].blob()]).then(function (b) { return S.storePic({ id: id, thumb: b[0], full: b[1] }); }).then(function () { mem.pics[id] = 1; tell("photo"); });
+          return Promise.all([call("sync/pic?s=1&id=" + id, null, 60000), fullToo[id] ? call("sync/pic?id=" + id, null, 90000) : null]).then(function (rs) {
+            if (!rs[0].ok || (rs[1] && !rs[1].ok)) return null;
+            return Promise.all([rs[0].blob(), rs[1] ? rs[1].blob() : null]).then(function (b) { return S.storePic({ id: id, thumb: b[0], full: b[1] }); }).then(function () { mem.pics[id] = 1; tell("photo"); });
           });
         });
       });
     }).then(function () { Y.left = 0; return keep(); }, function (e) { Y.left = 0; return keep().then(function () { throw e; }); });
   }
 
+  /** 附檔：手機放的送過去；電腦上的只問「有沒有、哪一版」，不下載。 */
+  function files() {
+    var used = C.filesUsed(S.map), ids = Object.keys(used);
+    bad = "";
+    if (!ids.length) return null;
+    return call("sync/files", { ids: ids }).then(json).then(function (r) {
+      var was = JSON.stringify(mem.files || {}), have = mem.files = r.have || {}, send = ids.filter(function (id) { return !have[id] && F.here(id); });
+      ids.forEach(function (id) { if (have[id] && F.here(id) && !F.held[id].safe) F.sent(id, have[id]).catch(function () {}); });
+      return F.each(send, function (id) {
+        Y.sending = used[id].n; tell();
+        return F.local(id).then(function (b) {
+          if (!b) return null;
+          return big("sync/file", b, { "X-Daybook-Id": id, "X-Daybook-Name": encodeURIComponent(used[id].n) }).then(function (got) {
+            return got.r.json().catch(function () { return {}; }).then(function (d) {
+              got.end();
+              if (got.r.ok) { have[id] = d.ver; return F.sent(id, d.ver); }
+              if (d.skip) return null;
+              if (got.r.status === 403) throw fail("pair", "這支手機已經不在電腦的清單上了，要重新配對。");
+              bad = "「" + used[id].n + "」還沒送到電腦：" + (d.say || "稍後會再試。");      // 一個檔送不過去，不要擋住其他的
+            });
+          });
+        });
+      }).then(function () { if (JSON.stringify(have) !== was) tell("file"); });      // 「在電腦上」「手機有」跟著換
+    }).then(function () { Y.sending = ""; return keep(); }, function (e) { Y.sending = ""; throw e; });
+  }
+
+  /** 十天沒打開的從手機拿掉；六小時看一次就夠。 */
+  function tidy() {
+    if (Date.now() - (mem.tidied || 0) < 21600000) return null;
+    return F.clean(F.DAYS).then(function () { mem.tidied = Date.now(); return keep(); }, function () { /* 下次再清 */ });
+  }
+
+  F.remote = {
+    paired: function () { return Y.on && Y.paired; },
+    ver: function (id) { return (mem && mem.files && mem.files[id]) || ""; },
+    have: function (ids) { return call("sync/files", { ids: ids }).then(json).then(function (r) { return r.have || {}; }); },
+    same: function (pics) { return call("sync/same", { pics: pics }, 90000).then(json).then(function (r) { return r.same || []; }); },
+    file: function (f, pct) {
+      if (!Y.on || !Y.paired) return Promise.reject(new Error("這個檔在另一台裝置上。和電腦配對之後才拿得到。"));
+      return big("sync/file?id=" + f.id).then(function (got) {
+        var r = got.r;
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (d) { got.end(); throw new Error(d.say || "電腦沒有給這個檔，再試一次。"); });
+        var all = +r.headers.get("Content-Length") || 0, ver = r.headers.get("X-Daybook-Ver") || "", done = 0, parts = [];
+        function check(blob) {
+          got.end();
+          if (all && blob.size !== all) throw new Error("下載到一半斷掉了，再試一次。");
+          mem.files = mem.files || {}; mem.files[f.id] = ver;
+          return { blob: blob, ver: ver };
+        }
+        function cut() { got.end(); throw new Error("下載到一半斷掉了，再試一次。"); }
+        if (!r.body || !r.body.getReader || !pct) return r.blob().then(check, cut);
+        var rd = r.body.getReader();
+        function more() { return rd.read().then(function (x) { if (x.done) return new root.Blob(parts); parts.push(x.value); done += x.value.length; if (all) pct(Math.min(100, Math.round(done / all * 100))); return more(); }); }
+        return more().then(null, cut).then(check);
+      });
+    }
+  };
+  S.fetchFull = function (id) {
+    if (!Y.on || !Y.paired) return Promise.resolve(null);
+    return call("sync/pic?id=" + id, null, 90000).then(function (r) { return r.ok ? r.blob() : null; });
+  };
+
   Y.now = function () {
     if (!Y.on || !Y.paired) return Promise.resolve(false);
     if (Y.busy) { again = true; return Promise.resolve(false); }
     root.clearTimeout(timer); timer = 0;
     Y.busy = true; tell();
-    return items(0).then(photos).then(function () {
-      Y.problem = ""; Y.last = mem.last = Date.now();
+    return items(0).then(photos).then(files).then(tidy).then(function () {
+      Y.problem = bad; Y.last = mem.last = Date.now();
       return keep();
     }).then(function () { return true; }, function (e) {
       Y.problem = e && e.kind ? e.message : "同步到一半停下來了，稍後會再試。";

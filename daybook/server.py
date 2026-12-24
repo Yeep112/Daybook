@@ -11,6 +11,10 @@
 API（都回 JSON）：
   POST /api/prefs              外觀這類偏好（settings.json 的 ui）
   GET／POST /api/pic           日誌的照片（JPEG；存在資料夾的 photos/）
+  POST /api/file               放一個檔進來（內容直接是檔案，檔名在 X-Daybook-Name；files.py）
+  POST /api/file-link          只記位置、不複製：跳出選檔案的視窗
+  POST /api/file-open {id, how}  用這台電腦的程式打開（how = "folder" → 打開它所在的資料夾）
+  GET／POST /api/files         附檔佔多少；刪掉沒有人用的
   GET／POST /api/background    自己選的背景圖片（只在這台電腦）
   GET  /api/items              全部項目、第幾版（rev）、這台的代號、info
   GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
@@ -45,7 +49,7 @@ from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import ROOT, __version__, hub, magic, paths, slides, template
+from . import ROOT, __version__, files, hub, magic, paths, slides, template
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -64,12 +68,13 @@ PICK_CODE = (
     "try:\n    r.attributes('-topmost', True)\nexcept Exception:\n    pass\n"
     "p = tkinter.filedialog.askdirectory(title='選 Daybook 放資料的資料夾', mustexist=False, parent=r)\n"
     "open(sys.argv[1], 'w', encoding='utf-8').write(p or '')\n")
+PICK_FILE_CODE = PICK_CODE.replace("askdirectory(title='選 Daybook 放資料的資料夾', mustexist=False, parent=r)", "askopenfilename(title='選一個檔案（只記位置，不複製）', parent=r)")
 
 
 class State:
     """伺服器和主程式共用的狀態。"""
 
-    def __init__(self, store: Store, settings: dict, key=None, pick=None, open_folder=None):
+    def __init__(self, store: Store, settings: dict, key=None, pick=None, open_folder=None, pick_file=None, start_file=None):
         self.store = store
         self.settings = settings
         self.key = key or secrets.token_urlsafe(24)
@@ -87,6 +92,8 @@ class State:
         self.can_notify = False              # 右下角的小圖示放好了，跳得出通知
         self.pick = pick or pick_folder
         self.open_folder = open_folder or open_folder_window
+        self.pick_file = pick_file or (lambda: pick_folder(code=PICK_FILE_CODE, ps=PICK_FILE_PS))
+        self.start_file = start_file or start_file_here         # 打開一個檔或資料夾
 
     def info(self) -> dict:
         folder = self.store.folder
@@ -191,7 +198,14 @@ PICK_PS = ("Add-Type -AssemblyName System.Windows.Forms;"
            "[IO.File]::WriteAllText($env:DAYBOOK_PICK, $p)")
 
 
-def pick_folder(timeout=900):
+PICK_FILE_PS = ("Add-Type -AssemblyName System.Windows.Forms;"
+                "$d = New-Object System.Windows.Forms.OpenFileDialog; $d.Title = 'Daybook'; $d.DereferenceLinks = $true;"
+                "$o = New-Object System.Windows.Forms.Form; $o.TopMost = $true;"
+                "$p = ''; if ($d.ShowDialog($o) -eq 'OK') { $p = $d.FileName };"
+                "[IO.File]::WriteAllText($env:DAYBOOK_PICK, $p)")
+
+
+def pick_folder(timeout=900, code=PICK_CODE, ps=PICK_PS):
     """跳出選資料夾的視窗（另一個小程序跑，才不會卡住伺服器；沒有 tkinter 就用 Windows 自己的）。回傳路徑；取消 → ""；跳不出來 → None。
     結果寫在一個小檔裡再讀回來（用 pythonw 開的時候子程序沒有標準輸出可以用）。"""
     answer = os.path.join(paths.home(), "pick.tmp")
@@ -199,9 +213,9 @@ def pick_folder(timeout=900):
         os.makedirs(paths.home(), exist_ok=True)
         quiet = dict(stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL, timeout=timeout,
                      creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        r = subprocess.run([sys.executable, "-c", PICK_CODE, answer], **quiet)
+        r = subprocess.run([sys.executable, "-c", code, answer], **quiet)
         if r.returncode != 0 and sys.platform.startswith("win"):
-            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", PICK_PS], env=dict(os.environ, DAYBOOK_PICK=answer), **quiet)
+            r = subprocess.run(["powershell", "-NoProfile", "-STA", "-Command", ps], env=dict(os.environ, DAYBOOK_PICK=answer), **quiet)
         if r.returncode != 0:
             return None
         with open(answer, encoding="utf-8") as f:
@@ -218,6 +232,14 @@ def pick_folder(timeout=900):
 def open_folder_window(path) -> bool:
     try:
         os.makedirs(path, exist_ok=True)
+    except OSError:
+        return False
+    return start_file_here(path)
+
+
+def start_file_here(path) -> bool:
+    """用這台電腦平常的程式打開（只給 files.open_with 挑過的檔、和資料夾）。"""
+    try:
         if sys.platform.startswith("win"):
             os.startfile(path)  # noqa: S606 — 打開使用者自己的資料夾
         elif sys.platform == "darwin":
@@ -357,6 +379,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._file(full)
         if path == "/api/photos":
             return self._json(st.store.photos())
+        if path == "/api/files":
+            return self._json(files.space(st.store.folder, st.store.files_used()))
         if path == "/api/magic":                               # Magic Tool 裡這個樣品的步驟（只讀這台電腦上的檔）
             return self._json({"steps": magic.steps((query.get("tag") or [""])[0])})
         if path == "/api/phone":
@@ -374,6 +398,23 @@ class Handler(BaseHTTPRequestHandler):
 
     def _pic(self, pid, small):
         return self._file(self.st.store.pic_path(pid, small))
+
+    def _raw(self, save, fid=""):
+        """請求的內容就是一個檔（不是 JSON）：邊收邊存，不會整個放進記憶體。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            n = 0
+        if n > files.MAX_BYTES:
+            return self._json({"error": "too large", "say": "檔案太大了，一個最多 200 MB。"}, 413)
+        if n <= 0:
+            return self._json({"error": "empty", "say": "這個檔是空的。"}, 400)
+        try:
+            return self._json(save(unquote(self.headers.get("X-Daybook-Name", ""))[:400], self.rfile, n, fid))
+        except files.Bad as e:
+            return self._json({"error": "file", "say": str(e)}, 400)
+        except OSError as e:
+            return self._json({"error": "disk", "say": f"存不進資料夾：{e.strerror or e}"}, 500)
 
     # -------------------------------------------------------- POST
     def _body(self, limit):
@@ -399,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
         if not self._key_ok():
             return self._json({"error": "key"}, 403)
         path = urlsplit(self.path).path
+        if path == "/api/file":
+            return self._raw(lambda *a: files.save(self.st.store.folder, *a))
         body = self._body(MAX_TEMPLATE if path == "/api/template" else MAX_BODY)
         if body is None:
             return None
@@ -427,6 +470,25 @@ class Handler(BaseHTTPRequestHandler):
             except OSError as e:
                 return self._json({"error": f"刪不掉：{e.strerror or e}"}, 500)
             return self._json(dict(st.store.photos(), dropped=n))
+        if path == "/api/files":                               # 刪掉沒有人用的（使用者選的那幾個）
+            try:
+                st.store.refresh()                             # 別台電腦剛寫的日誌可能正在用
+                n = files.drop(st.store.folder, body.get("ids"), st.store.files_used())
+            except OSError as e:
+                return self._json({"error": f"刪不掉：{e.strerror or e}"}, 500)
+            return self._json(dict(files.space(st.store.folder, st.store.files_used()), dropped=n))
+        if path == "/api/file-open":
+            return self._json(files.open_with(st.store.folder, body.get("id"), st.start_file, body.get("how") == "folder"))
+        if path == "/api/file-link":
+            chosen = st.pick_file()
+            if chosen is None:
+                return self._json({"say": "跳不出選檔案的視窗。請改用「複製一份進來」。"})
+            try:
+                return self._json({"file": files.link(st.store.folder, chosen)} if chosen else {})
+            except files.Bad as e:
+                return self._json({"say": str(e)})
+            except OSError as e:
+                return self._json({"say": f"讀不到這個檔：{e.strerror or e}"})
         if path == "/api/pptx":
             try:
                 data, count = slides.build(st.store, body.get("from"), body.get("to"), body.get("tag"), body.get("ids"), bool(body.get("week")),

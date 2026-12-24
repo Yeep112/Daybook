@@ -243,8 +243,8 @@
       return Promise.all([P.base64(pic.full), P.base64(pic.thumb)]).then(function (b) { return api("/api/pic", { id: pic.id, full: b[0], thumb: b[1] }); });
     }
     if (!S._db) return Promise.reject(new Error("沒有儲存空間（無痕模式？）"));
-    return Promise.all([P.buffer(pic.full), P.buffer(pic.thumb)]).then(function (b) {
-      return idbRun(["pics"], "readwrite", function (tx) { tx.objectStore("pics").put({ id: pic.id, full: b[0], thumb: b[1], at: Date.now() }); });
+    return Promise.all([pic.full ? P.buffer(pic.full) : null, P.buffer(pic.thumb)]).then(function (b) {      // 沒有 full：從電腦來的舊照片，手機只留縮圖
+      return idbRun(["pics"], "readwrite", function (tx) { tx.objectStore("pics").put({ id: pic.id, full: b[0], thumb: b[1], at: Date.now() }); }).then(function () { if (S.onPic) S.onPic(pic.id, !!b[0]); });
     });
   }
 
@@ -261,13 +261,39 @@
     return root.fetch(path, { headers: { "X-Daybook-Key": S._key }, cache: "no-store" }).then(function (r) { return r.ok ? r.blob() : null; });
   }
 
-  /** 照片（small：縮圖）→ Blob；這台裝置沒有（還沒同步到）→ null。 */
-  S.pic = function (id, small) {
+  // 手機的原圖十天沒打開會拿掉、只留縮圖（files.js）：點開時再向電腦拿
+  S.fetchFull = null;                                         // sync.js 接上
+  S.picKeys = function () {
+    return !S._db ? Promise.resolve([]) : new Promise(function (resolve, reject) {
+      var req = S._db.transaction(["pics"], "readonly").objectStore("pics").getAllKeys();
+      req.onsuccess = function () { resolve(req.result || []); };
+      req.onerror = function () { reject(req.error); };
+    });
+  };
+  S.picFull = function (id) { return getPic(id).then(function (r) { return (r && r.full) || null; }); };
+  function swapFull(id, full) {                               // 換掉原圖那一格；縮圖一定留著
+    return idbRun(["pics"], "readwrite", function (tx) {
+      var st = tx.objectStore("pics"), req = st.get(id);
+      req.onsuccess = function () { var r = req.result; if (r && r.thumb) { r.full = full; st.put(r); } };
+    }, true);
+  }
+  S.dropFull = function (id) { return swapFull(id, null); };
+
+  /** 照片（small：縮圖）→ Blob；這台裝置沒有（還沒同步到）→ null。here：只看這台裝置，不要去電腦拿。 */
+  S.pic = function (id, small, here) {
     var held = S._held[id];
     if (held) return Promise.resolve(small ? held.thumb : held.full);
     if (S.mode === "pc") return blobFrom("/api/pic?id=" + id + (small ? "&s=1" : ""));
-    return getPic(id).then(function (r) { return r ? new root.Blob([small ? r.thumb : r.full], { type: "image/jpeg" }) : null; });
+    return getPic(id).then(function (r) {
+      var b = r && (small ? r.thumb : r.full);
+      if (b || small || here || !r || !S.fetchFull) return b ? new root.Blob([b], { type: "image/jpeg" }) : null;
+      return S.fetchFull(id).then(function (blob) {
+        return blob ? P.buffer(blob).then(function (full) { return swapFull(id, full); }).then(function () { if (S.onPic) S.onPic(id, true); }).catch(function () { /* 手機滿了：這次還是看得到 */ }).then(function () { return blob; }) : null;
+      });
+    });
   };
+  /** 印出來、存成檔案用：拿不到原圖就用縮圖。 */
+  S.picAny = function (id) { return S.pic(id).catch(function () { return null; }).then(function (b) { return b || S.pic(id, true); }); };
 
   /** 沒有日誌在用、超過 7 天的照片清掉（刪掉日誌後還能復原一陣子）。只有手機做；電腦的資料夾可能還在同步，不自動刪。 */
   function sweepPics() {
@@ -354,6 +380,14 @@
       });
     },
     magic: function (tag) { return api("/api/magic?tag=" + encodeURIComponent(tag)).then(function (r) { return r.steps || []; }); },
+    file: function (blob, name) {                            // 放一個檔進來：直接送內容，不轉成文字（大檔才不會卡）
+      return root.fetch("/api/file", { method: "POST", headers: { "X-Daybook-Key": S._key, "X-Daybook-Name": encodeURIComponent(name), "Content-Type": "application/octet-stream" }, body: blob })
+        .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.say || "存不進資料夾"); return d; }); });
+    },
+    fileLink: function () { return api("/api/file-link", {}); },
+    fileOpen: function (id, how) { return api("/api/file-open", { id: id, how: how || "" }); },
+    files: function () { return api("/api/files"); },
+    dropFiles: function (ids) { return api("/api/files", { ids: ids }); },
     photos: function () { return api("/api/photos"); },
     dropPhotos: function (ids) { return api("/api/photos", { ids: ids }); },
     phone: function (what, id) { return what ? api("/api/phone", { do: what, id: id || "" }) : api("/api/phone"); },
@@ -374,9 +408,10 @@
     var now = new Date();
     var text = JSON.stringify(C.exportData(S.map, { when: C.ymd(now) + "T" + C.hm(now) + ":00", device: S.device }));
     var parts = [text.slice(0, -1), ',"pics":{'], first = true;
+    S.left = 0;                                               // 原圖不在這支手機上、沒放進備份的張數
     return Object.keys(C.picsUsed(S.map)).reduce(function (before, id) {
-      return before.then(function () { return Promise.all([S.pic(id), S.pic(id, true)]); }).then(function (b) {
-        if (!b[0] || !b[1]) return null;
+      return before.then(function () { return Promise.all([S.pic(id, false, true), S.pic(id, true)]); }).then(function (b) {
+        if (!b[0] || !b[1]) { if (b[1]) S.left++; return null; }
         return Promise.all([P.base64(b[0]), P.base64(b[1])]).then(function (t) {
           parts.push(new root.Blob([(first ? "" : ",") + JSON.stringify(id) + ":" + JSON.stringify({ full: t[0], thumb: t[1] })]));
           first = false;

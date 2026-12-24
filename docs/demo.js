@@ -72,7 +72,8 @@
       function ctx() { k++; return { now: Date.now() - 3600000 + k * 1000, dev: "demo", today: today }; }
       function day(n) { return C.addDays(today, n); }
       function todo(text, date, f) { var t = C.makeTodo({ text: text, date: date, rep: (f || {}).rep }, ctx()); list.push(f && f.done ? C.edit(t, { done: true, doneOn: f.done }, ctx()) : t); }
-      function note(text, d, time, kind, f) { f = f || {}; list.push(C.makeNote({ text: text, date: d, time: time, kind: kind, pics: f.pics, caps: f.caps }, ctx())); }
+      function note(text, d, time, kind, f) { f = f || {}; list.push(C.makeNote({ text: text, date: d, time: time, kind: kind, pics: f.pics, caps: f.caps, files: f.files }, ctx())); }
+      function file(name, text) { var F = root.DaybookFiles, id = C.newId(), b = new root.Blob([text]); F.held[id] = { id: id, kind: "file", bytes: b.size, name: name, blob: b }; return { files: [{ id: id, n: name, s: b.size }] }; }
       if (what === "life") life(); else if (what === "work") work(); else lab();
       function closed(tag, text) { list.push(C.closeWrite({}, tag, text, ctx())); }
       function plan(from, now, next) { list.push(C.planWrite({}, from, { now: now, next: next }, ctx())); }
@@ -96,7 +97,7 @@
         todo("#旅行 買車票", day(-2), { done: day(-2) });
         note("#旅行 決定去海邊兩天一夜！早上搭車，中午前到。", day(-8), "21:10", "log");
         note("第一次自己烤 #生日 蛋糕，邊邊有點焦，但是大家都吃完了。", day(-3), "19:40", "exp", { pics: [pics[1].id], caps: cap(1, "草莓放太多，擠不下") });
-        note("和媽媽講了半小時電話，她問我週末要不要回家。", day(-1), "20:30", "meet");
+        note("和媽媽講了半小時電話，她把紅燒肉的做法寫給我了。", day(-1), "20:30", "meet", file("紅燒肉.txt", "五花肉切塊，冷水下鍋燙過\n冰糖炒到金黃色，下肉翻炒\n加醬油和水蓋過肉，小火一個小時\n"));
         note("#旅行 找到一個看得到日落的海邊，存起來。", today, "12:20", "idea", { pics: [pics[0].id], caps: cap(0, "就是這裡") });
         note("今天提早下班，走路回家，天空是粉紅色的。", today, "18:05", "log");
         note("#健身 辦了一個月的會員，只去了三次。", day(-20), "22:00", "log");
@@ -118,7 +119,7 @@
         todo("#報告 找五篇資料", day(-2), { done: day(-2) });
         note("#報告 題目定了：早餐店怎麼把排隊時間變短。", day(-9), "16:20", "log");
         note("#報告 腦力激盪，先留三個想法。", day(-3), "14:10", "exp", { pics: [pics[1].id], caps: cap(1, "便利貼整理") });
-        note("會議：先做簡單的版本，下週一給大家看。", day(-1), "15:00", "meet");
+        note("會議：先做簡單的版本，下週一給大家看。", day(-1), "15:00", "meet", file("會議紀錄.txt", "先做簡單的版本\n下週一給大家看\n問卷最多五題\n"));
         note("#報告 去店裡數了一個小時：八點整最多人。", today, "10:40", "exp", { pics: [pics[0].id], caps: cap(0, "排隊人數，每 10 分鐘數一次") });
         note("也許可以讓客人先在手機上點？", today, "13:15", "idea");
         note("#迎新 活動結束，來了 42 個人。", day(-20), "18:30", "log");
@@ -142,7 +143,7 @@
         todo("整理上週的數據", today, { done: today });
         note("#A012 轉移完成，hBN 有一點小氣泡，避開就好。", day(-9), "16:20", "exp");
         note("#A012 蒸鍍 Cr 5 nm／Au 50 nm，lift-off 很乾淨。", day(-3), "14:10", "exp", { pics: [pics[0].id], caps: cap0 });
-        note("組會：老師建議先量小電流，確認沒有加熱再往上加。", day(-1), "15:00", "meet");
+        note("組會：老師建議先量小電流，確認沒有加熱再往上加。", day(-1), "15:00", "meet", file("量測順序.csv", "順序,電流 (nA),溫度 (K)\n1,10,1.5\n2,50,1.5\n3,100,1.5\n"));
         note("#A012 降到 1.5 K，3 K 附近電阻掉到零！", today, "10:40", "exp", { pics: [pics[1].id], caps: cap1 });
         note("想試試看把 #B034 的接點做寬一點，比較接觸電阻。", today, "13:15", "idea");
         list.push(C.makePage({ title: "降溫前檢查", text: "1. 接地線接好\n2. 確認液氦液位\n3. 先用小電流測每一組接點", pin: true }, ctx()));

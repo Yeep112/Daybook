@@ -74,7 +74,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -126,6 +126,14 @@
     自動扣款由 `settleAuto` 往下排（打開、換日、別台同步進來時），兩台各自算的 id 一樣。金額不給 Yeep Hub 卡片、不放進簡報和網頁檔（`test_card_shows_numbers_never_the_text`）。這裡只提醒，不是記帳：記帳是 Tallomi。
 35. 記事本的步驟、表格、小標就是一般的字（`1. `、`| a | b |`、`# `），由 `core.blocks` 認，**不加新的欄位**；改一律走 `putLines`、`tableText`、`toSteps`。做到哪一步只記在這台裝置（偏好 `run0`～`run2`，隔天從頭）。
 36. 連結（`core.linkInfo`、`links`）：只看網址本身，**不連過去抓標題、縮圖**（第 1 條）；一律 `target=_blank`、`rel="noopener noreferrer"`，只認 http／https。
+37. 附檔（v0.15.0，`daybook/files.py`、`docs/files.js`；使用者 2026-12-24 兩次確認過範圍）：
+    - 原檔只放電腦（`資料夾/files/<代號>/<檔名>`），**電腦上的一律不自動刪**；沒有人用的只列出來，使用者按了才刪。「只記位置」的原檔永遠不刪，位置（`links.json`）不進同步資料夾、不給手機。
+    - 手機要看才下載。只有手機自己的那份會自動拿掉：下載的檔案、日誌照片的原圖，十天沒打開（`F.DAYS`）。拿掉以前一定當場問過電腦有同一份（照片比雜湊），問不到就不拿；沒配對、還沒送到電腦、選了「留在手機」的都不拿。
+      要多刪一種、縮短天數、改成刪電腦上的，都是新的改動，要重新問使用者。
+    - 走使用者自己的 Tailscale（`/sync/file`），只給配對過的手機、還有日誌在用的檔。檔名、內容不給 Yeep Hub 卡片、不給 AI；簡報、網頁檔、PDF 只寫檔名。
+    - 直接打開的只有 `files.OPEN` 裡的副檔名；程式、指令檔、網頁、有巨集的 Office 只打開資料夾。不要放寬 CSP 來預覽 PDF、影片。
+    - 手機的檔案在另一個資料庫 `daybook-files`，不要動 `daybook` 的版本號：退回舊版才打得開。
+38. 參數表的排序、篩選（`core.orderRows`）只改看到的順序：點一列、存檔都用原本第幾列。
 
 ### 測試（交付前全部要過）
 

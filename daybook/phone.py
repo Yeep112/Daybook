@@ -12,6 +12,9 @@
   POST /sync/run  {epoch, rev, items}       手機改過的送進來、把手機沒有的帶回去
   POST /sync/have {ids}                     → {missing}：電腦還沒有哪幾張照片
   GET／POST /sync/pic                       照片
+  POST /sync/same {pics: {id: sha256}}      → {same}：電腦上有一模一樣的原圖（手機要拿掉自己那份之前問）
+  POST /sync/files {ids}                    → {have: {id: 哪一版}}：附檔，電腦上有哪些
+  GET／POST /sync/file                      附檔；只給還有日誌、記事在用的，電腦上的路徑不會送出去
 """
 from __future__ import annotations
 
@@ -25,7 +28,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import autostart, paths, server, tailnet
+from . import autostart, files, paths, server, tailnet
 from .store import clean, made_apart, newer, spare, ver, words
 
 PORT = 48788
@@ -275,11 +278,43 @@ class PhoneHandler(server.Handler):
                 return self._json({"error": "pair"}, 403)
             q = parse_qs(url.query)
             return self._pic((q.get("id") or [""])[0], bool(q.get("s")))
+        if path == "/sync/file":
+            if not self._device():
+                return self._json({"error": "pair"}, 403)
+            return self._give((parse_qs(url.query).get("id") or [""])[0])
         if path.startswith(("/sync/", "/api/")):
             return self._json({"error": "not found"}, 404)
         return self._static(path)
 
     do_HEAD = do_GET  # noqa: N815
+
+    def _give(self, fid):
+        """一個附檔 → 手機。邊讀邊送。"""
+        store = self.st.store
+        full = files.find(store.folder, fid) if fid in store.files_used() else ""
+        try:
+            f = open(full, "rb") if full else None
+        except OSError:
+            f = None
+        if f is None:
+            return self._json({"error": "none", "say": "電腦上找不到這個檔：可能搬走了，或還沒同步到這台電腦。"}, 404)
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            if size > files.MAX_BYTES:
+                return self._json({"error": "too large", "say": "這個檔超過 200 MB，只能在電腦上看。"}, 413)
+            mark = files.ver(full)
+            self.send_response(200)
+            for k, v in (("Content-Type", "application/octet-stream"), ("Content-Length", str(size)), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                         ("Content-Disposition", "attachment"), ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Daybook-Ver", mark)):
+                self.send_header(k, v)
+            self.end_headers()
+            while size > 0 and self.command != "HEAD":
+                part = f.read(min(files.CHUNK, size))
+                if not part:
+                    self.close_connection = True                # 送到一半檔變短了：斷掉，手機會當作沒下載完
+                    break
+                self.wfile.write(part)
+                size -= len(part)
 
     def do_POST(self):  # noqa: N802
         if not self._host_ok():
@@ -290,6 +325,11 @@ class PhoneHandler(server.Handler):
             return self._json({"error": "pair"}, 403)
         if path == "/sync/pair" and not self.headers.get("X-Daybook-Phone"):        # 別的網頁加不了自訂標頭
             return self._json({"error": "header"}, 403)
+        if path == "/sync/file":
+            fid, st = self.headers.get("X-Daybook-Id", ""), self.st
+            if fid not in st.store.files_used():               # 那一筆剛在電腦上刪掉了：不用收
+                return self._json({"error": "unused", "skip": 1}, 409)
+            return self._raw(lambda *a: files.save(st.store.folder, *a), fid)
         body = self._body(server.MAX_BODY if dev else 2000)
         if body is None:
             return None
@@ -304,6 +344,12 @@ class PhoneHandler(server.Handler):
             if path == "/sync/have":
                 ids = [i for i in (body.get("ids") if isinstance(body.get("ids"), list) else [])[:20000] if isinstance(i, str)]
                 return self._json({"missing": [i for i in ids if store.pic_path(i) and not os.path.exists(store.pic_path(i))]})
+            if path == "/sync/files":
+                ids = [i for i in (body.get("ids") if isinstance(body.get("ids"), list) else [])[:20000] if isinstance(i, str)]
+                return self._json({"have": files.have(store.folder, ids)})
+            if path == "/sync/same":
+                got = body.get("pics") if isinstance(body.get("pics"), dict) else {}
+                return self._json({"same": [i for i, h in list(got.items())[:500] if store.pic_path(i) and os.path.exists(store.pic_path(i)) and files.digest(store.pic_path(i)) == h]})
             if path == "/sync/pic":
                 ok = store.put_pic(body.get("id"), base64.b64decode(body.get("full") or "", validate=True), base64.b64decode(body.get("thumb") or "", validate=True))
                 return self._json({}) if ok else self._json({"error": "pic"}, 400)
