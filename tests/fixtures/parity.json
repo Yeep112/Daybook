@@ -867,6 +867,215 @@
     "c": 5000,
     "tags": []
    }
+  },
+  {
+   "name": "每月固定：都有",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "month",
+    "fix": {
+     "day": 31,
+     "mon": "2036-02",
+     "amt": 599,
+     "auto": true,
+     "grp": "pay",
+     "x": "多的"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "month",
+    "tags": [],
+    "fix": {
+     "day": 31,
+     "mon": "2036-02",
+     "amt": 599,
+     "auto": 1,
+     "grp": "pay"
+    }
+   }
+  },
+  {
+   "name": "每月固定：只有日子",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "month",
+    "fix": {
+     "day": 5,
+     "mon": "2036-02",
+     "amt": 0,
+     "auto": 0,
+     "grp": "abc"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "month",
+    "tags": [],
+    "fix": {
+     "day": 5,
+     "mon": "2036-02"
+    }
+   }
+  },
+  {
+   "name": "每月固定：日子不對就不算",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "month",
+    "fix": {
+     "day": 32,
+     "mon": "2036-02"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "month",
+    "tags": []
+   }
+  },
+  {
+   "name": "每月固定：月份不對就不算",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "month",
+    "fix": {
+     "day": 5,
+     "mon": "2036-13"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "month",
+    "tags": []
+   }
+  },
+  {
+   "name": "每月固定：金額不是整數就不要",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "month",
+    "fix": {
+     "day": 5,
+     "mon": "2036-02",
+     "amt": 12.5
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "month",
+    "tags": [],
+    "fix": {
+     "day": 5,
+     "mon": "2036-02"
+    }
+   }
+  },
+  {
+   "name": "每月固定：每週的沒有",
+   "raw": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "c": 900,
+    "by": "pc-1",
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "rep": "week",
+    "fix": {
+     "day": 5,
+     "mon": "2036-02"
+    }
+   },
+   "expect": {
+    "id": "aaaaaaaa0f01",
+    "t": "todo",
+    "u": 1000,
+    "by": "pc-1",
+    "c": 900,
+    "text": "網路費",
+    "date": "2036-02-29",
+    "done": false,
+    "doneOn": "",
+    "rep": "week",
+    "tags": []
+   }
   }
  ],
  "merges": [

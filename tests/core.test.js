@@ -536,3 +536,80 @@ test("用途只換字：三套都齊全，換了資料一樣；猜得出記實�
   C.setWords(V.get("lab"));
   assert.deepEqual([V.guess([]), V.guess([C.makeTodo({ text: "買牛奶 #旅行" }, c)]), V.guess([C.makeTodo({ text: "量 #A012" }, c)]), V.guess([raw])], ["life", "life", "lab", "lab"]);
 });
+
+test("每月固定：月底不會跑掉、帳單一個月都不跳、其他的晚做就從下個月開始", () => {
+  const at = (today, n) => ({ now: 1e12 + n * 1000, dev: "d", today });
+  const run = (grp, day, start, days) => {                                             // 每次在 days[i] 打勾，回傳下一次排在哪天
+    const m = {}; let it = C.makeTodo({ text: "x", date: C.monthDay(start, day), rep: "month", fix: { day, mon: start, grp } }, at("2036-01-01", 0));
+    return days.map((d, i) => { m[it.id] = it; const got = C.toggleTodo(m, it.id, at(d, i + 1)); got.forEach((g) => { m[g.id] = g; }); it = got[1]; return it.date; });
+  };
+  assert.deepEqual(run("pay", 31, "2036-01", ["2036-01-31", "2036-02-29", "2036-03-31"]), ["2036-02-29", "2036-03-31", "2036-04-30"]);
+  assert.deepEqual(run("pay", 5, "2036-01", ["2036-04-10", "2036-04-10"]), ["2036-02-05", "2036-03-05"]);            // 漏了三個月就是三筆
+  assert.deepEqual(run("", 5, "2036-01", ["2036-04-10"]), ["2036-05-05"]);
+  const c = at("2036-01-31", 9), old = C.makeTodo({ text: "舊的每月", date: "2036-01-31", rep: "month" }, c);
+  assert.deepEqual(old.fix, { day: 31, mon: "2036-01" });
+  const moved = C.edit(old, { date: "2036-02-03" }, at("2036-02-03", 10)), m = { [old.id]: moved };                      // 改到別天做：下一次還是照原本的日子
+  assert.equal(C.toggleTodo(m, old.id, at("2036-02-03", 11))[1].date, "2036-02-29");
+  assert.deepEqual(C.edit(C.makeTodo({ text: "a", date: "2036-01-31" }, c), { rep: "month" }, c).fix, { day: 31, mon: "2036-01" });
+  assert.equal(C.edit(old, { rep: "" }, c).fix, undefined);
+});
+
+test("自動扣款：日子過了自己排下個月；兩台各自算只會有一筆；今天的不動", () => {
+  const c = (dev, n) => ({ now: 2e12 + n, dev, today: "2036-04-06" });
+  const mk = (day) => C.makeTodo({ text: "定期定額", date: C.monthDay("2036-02", day), rep: "month", fix: { day, mon: "2036-02", amt: 3000, auto: 1, grp: "inv" } }, { now: 1e12, dev: "a", today: "2036-02-01" });
+  const one = mk(6), m1 = { [one.id]: one }, a = C.settleAuto([one], m1, c("a", 1)), b = C.settleAuto([one], m1, c("b", 5));
+  assert.deepEqual(a.map((x) => [x.date, x.done, x.doneOn]), [["2036-02-06", true, "2036-02-06"], ["2036-03-06", true, "2036-03-06"], ["2036-04-06", false, ""]]);
+  assert.deepEqual(a.map((x) => x.id), b.map((x) => x.id));
+  C.merge(m1, a, 3e12); C.merge(m1, b, 3e12);
+  assert.equal(C.live(m1).length, 3);
+  assert.deepEqual(C.settleAuto(C.live(m1), m1, c("a", 9)), []);
+  assert.deepEqual(C.settleAuto([C.edit(one, { fix: { day: 6, mon: "2036-02", grp: "inv" } }, c("a", 9))], m1, c("a", 10)), []);      // 不是自動扣款的不動
+});
+
+test("每月固定那一頁：這個月、還沒到的月份、上個月沒處理的", () => {
+  const c = ctx(), F = (text, date, fix, done) => { const it = C.makeTodo({ text, date, rep: "month", fix }, c); return done ? C.edit(it, { done: true, doneOn: date }, c) : it; };
+  const items = [F("房租", "2036-03-05", { day: 5, mon: "2036-03", amt: 12000, grp: "pay" }, true), F("房租", "2036-04-05", { day: 5, mon: "2036-04", amt: 12000, grp: "pay" }),
+    F("保險", "2036-02-20", { day: 20, mon: "2036-02", amt: 900, grp: "pay" }), F("定期定額", "2036-03-31", { day: 31, mon: "2036-03", amt: 3000, grp: "inv" })];
+  const v = (mon) => { const r = C.monthly(items, mon, "2036-03-12"); return [r.rows.map((x) => x.it.text + x.date.slice(5) + x.state), r.sum]; };
+  const now = v("2036-03");
+  assert.deepEqual(now[0], ["保險02-20late", "房租03-05done", "保險03-20plan", "定期定額03-31open"]);
+  assert.deepEqual([now[1].pay, now[1].inv, now[1].left, now[1].open], [12900, 3000, 4800, 3]);
+  assert.deepEqual(v("2036-04")[0], ["房租04-05open", "保險04-20plan", "定期定額04-30plan"]);
+  assert.deepEqual(v("2036-02")[0], ["保險02-20late"]);
+  assert.deepEqual([C.readAmt("12,000 元"), C.readAmt("１２００"), C.readAmt("NT$ 50"), C.readAmt("12.5"), C.readAmt("abc"), C.fmtAmt(1234567)], [12000, 1200, 50, 0, 0, "1,234,567"]);
+  assert.deepEqual(["房租", "信用卡", "0050 定期定額", "倒垃圾"].map(C.guessGrp), ["pay", "pay", "inv", ""]);
+  const r = C.readTodo("每月31號 繳卡費 4,500 元", "2036-02-10");
+  assert.deepEqual([r.text, r.date, r.fix], ["繳卡費", "2036-02-29", { day: 31, mon: "2036-02", grp: "pay", amt: 4500 }]);
+});
+
+test("記事：步驟、表格、小標看得懂；存的就是一般的字", () => {
+  const text = "# 開機\n1. 開水\n   等 5 分鐘\n2) 開氣\n\n| 條件 | 電流 |\n|---|---|\n| 薄 | 20 A |\n| 厚 |\n\n1.5 倍也不是步驟";
+  const b = C.blocks(text);
+  assert.deepEqual(b.map((x) => x.k), ["h", "steps", "table", "p"]);
+  assert.deepEqual(b[1].items, ["開水\n等 5 分鐘", "開氣"]);
+  assert.deepEqual([b[2].head, b[2].rows], [["條件", "電流"], [["薄", "20 A"], ["厚", ""]]]);
+  const changed = C.putLines(text, b[2].from, b[2].to, C.tableText(["條件", "a|b"], [["薄", "1\n2"]]));
+  assert.deepEqual(C.blocks(changed)[2].rows, [["薄", "1 2"]]);
+  assert.deepEqual(C.blocks(changed)[2].head, ["條件", "a／b"]);
+  assert.equal(C.blocks(changed)[3].text, "1.5 倍也不是步驟");
+  const s = C.toSteps("說明\n\n- 甲\n乙\n\n丙", 5, 5);
+  assert.equal(s.text, "說明\n\n1. 甲\n2. 乙\n\n丙");
+  assert.equal(s.text.slice(s.from, s.to), "1. 甲\n2. 乙");
+  assert.equal(C.toSteps(s.text, s.from, s.to).text, "說明\n\n甲\n乙\n\n丙");
+  assert.equal(C.toSteps("", 0, 0).text, "1. ");
+  assert.equal(C.fromTabs("a\tb\n1\t2\n"), "| a | b |\n| 1 | 2 |");
+  assert.equal(C.fromTabs("一般的\n字\t"), "");
+  assert.deepEqual(C.pageKinds({ text }), { sop: 2, par: 2 });
+  assert.equal(C.plain("# 開機\n| a | b |\n|--|--|"), "開機\na　b");
+  assert.equal(C.rowText(["條件", "電流", "備註"], ["薄", "20 A", ""]), "薄：電流 20 A");
+});
+
+test("網址：可以點、認得影片、裡面的 # 不是標籤", () => {
+  const u = "https://youtu.be/abc?x=1#t=30";
+  assert.deepEqual(C.tagSplit("看 #A012 " + u + "，好"), [{ text: "看 " }, { text: "#A012", tag: "A012" }, { text: " " }, { text: u, url: u }, { text: "，好" }]);
+  assert.deepEqual(C.tagsOf(u + " #好"), ["好"]);
+  assert.deepEqual(["https://www.youtube.com/watch?v=1", "https://m.youtube.com/shorts/1", "https://notyoutube.com/a", "https://example.com/a.mp4"].map((x) => C.linkInfo(x).video), [true, true, false, true]);
+  assert.deepEqual(C.tagSplit("javascript:alert(1) ftp://a").filter((x) => x.url), []);
+  const c = ctx(), l = C.links([C.makeNote({ text: "對焦教學：" + u + "\n沒有網址" }, c), C.makePage({ title: "x", text: "1. https://example.com/a" }, c)]);
+  assert.deepEqual(l.map((x) => x.say).sort(), ["", "對焦教學"]);
+});

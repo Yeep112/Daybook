@@ -8,6 +8,8 @@
  *          by（哪台裝置改的）、c（建立時間）、x（1 = 已刪除，只留這幾個欄位）
  *   todo   text、date（YYYY-MM-DD，"" = 沒排日期）、done、doneOn（哪一天做完）、rep（""／day／week／month）、
  *          src（從哪一項重複來的）、tags
+ *          fix（每月固定，只有 rep = month 才有）= { day 每月幾號（31 = 月底）, mon 這一筆是哪個月的（YYYY-MM）,
+ *          amt 金額（可以沒有）, auto 1 = 自動扣款, grp pay 繳費／inv 投資（可以沒有）}
  *   note   date、time（HH:MM）、kind（log／exp／idea／meet／lit）、text、tags
  *   page   title、text、pin、tags
  * 合併：同一個 id 留 u 比較大的；u 一樣比 by（字串大的贏）。刪除也是一筆（x = 1），所以刪掉的不會被舊資料救回來。
@@ -19,7 +21,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 5;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）。舊的檔照讀
+  var FORMAT = 6;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -120,13 +122,41 @@
     return out;
   }
 
+  var URL_RE = /https?:\/\/[^\s<>"'「」『』，。、；（）]+/gi;
+  function noUrls(s) { return s.replace(URL_RE, function (u) { return u.replace(/[^\n]/g, " "); }); }      // 網址裡的 # 不是標籤（長度不變，位置才對得上）
+
+  /** 網址 → { site, video, short }（只看網址本身，不連線）。 */
+  function linkInfo(url) {
+    var m = /^https?:\/\/([^\/?#]+)([^?#]*)/i.exec(url), host = m ? m[1].toLowerCase().replace(/^(www|m)\./, "") : "", path = m ? m[2].replace(/\/$/, "") : "";
+    var known = [[/(^|\.)youtube\.com$|^youtu\.be$/, "YouTube", 1], [/(^|\.)vimeo\.com$/, "Vimeo", 1], [/(^|\.)bilibili\.com$|^b23\.tv$/, "Bilibili", 1], [/(^|\.)tiktok\.com$/, "TikTok", 1], [/(^|\.)instagram\.com$/, "Instagram", /\/(reel|tv)\//.test(path) ? 1 : 0], [/(^|\.)facebook\.com$|^fb\.watch$/, "Facebook", /watch|video|reel/.test(host + path) ? 1 : 0]];
+    for (var i = 0; i < known.length; i++) if (known[i][0].test(host)) return { site: known[i][1], video: !!known[i][2], short: known[i][1] };
+    try { path = decodeURIComponent(path); } catch (e) { /* 照原樣 */ }
+    var s = host + path;
+    return { site: host, video: /\.(mp4|mov|webm)$/i.test(path), short: s.length > 36 ? s.slice(0, 34) + "…" : s };
+  }
+
+  /** 全部的連結：[{ url, say, site, video, it }]，新的在前。say 是同一行其他的字（沒有就是空的）。 */
+  function links(items) {
+    var out = [];
+    items.forEach(function (it) {
+      if (it.x || it.of) return;
+      String(it.text || "").split("\n").forEach(function (line) {
+        (line.match(URL_RE) || []).forEach(function (u) {
+          var i = linkInfo(u);
+          out.push({ url: u, say: plain(line.replace(URL_RE, " ")).replace(/^\s*\d{1,3}[.)、]\s+/, "").replace(/\s+/g, " ").replace(/[\s：:，,\-–]+$/, "").trim(), site: i.site, video: i.video, short: i.short, it: it });
+        });
+      });
+    });
+    return out.sort(function (a, b) { return b.it.u - a.it.u; });
+  }
+
   var TAG_RE = /#([^\s#，。、,.;；：:!?！？()（）\[\]{}<>"'「」『』\\\/]{1,30})/g;
 
   /** 「量 #A012 的 #降溫」→ ["A012", "降溫"]；同一個標籤（不分大小寫）只留第一次的寫法。 */
   function tagsOf(text) {
-    var out = [], seen = {}, m;
+    var out = [], seen = {}, m, bare = noUrls(String(text || ""));
     TAG_RE.lastIndex = 0;
-    while ((m = TAG_RE.exec(String(text || ""))) && out.length < MAX.tags) {
+    while ((m = TAG_RE.exec(bare)) && out.length < MAX.tags) {
       var key = m[1].toLowerCase();
       if (!seen[key]) { seen[key] = 1; out.push(m[1]); }
     }
@@ -137,12 +167,23 @@
   function tagSplit(text) {
     var s = String(text || ""), out = [], last = 0, m;
     TAG_RE.lastIndex = 0;
-    while ((m = TAG_RE.exec(s))) {
-      if (m.index > last) out.push({ text: s.slice(last, m.index) });
+    function plainPart(t) {                                             // 網址另外切成一段（{ text, url }），畫面做成連結
+      var at = 0, u;
+      URL_RE.lastIndex = 0;
+      while ((u = URL_RE.exec(t))) {
+        if (u.index > at) out.push({ text: t.slice(at, u.index) });
+        out.push({ text: u[0], url: u[0] });
+        at = u.index + u[0].length;
+      }
+      if (at < t.length) out.push({ text: t.slice(at) });
+    }
+    var bare = noUrls(s);
+    while ((m = TAG_RE.exec(bare))) {
+      if (m.index > last) plainPart(s.slice(last, m.index));
       out.push({ text: m[0], tag: m[1] });
       last = m.index + m[0].length;
     }
-    if (last < s.length) out.push({ text: s.slice(last) });
+    if (last < s.length) plainPart(s.slice(last));
     return out;
   }
 
@@ -177,6 +218,17 @@
     return any ? out : undefined;
   }
 
+  /** 每月固定的那幾個欄位；不完整 → undefined。 */
+  function cleanFix(f) {
+    if (!f || typeof f !== "object" || !isInt(f.day, 1, 31) || typeof f.mon !== "string" || !isYmd(f.mon + "-01")) return undefined;
+    var o = { day: f.day, mon: f.mon };
+    if (isInt(f.amt, 1, 1e9)) o.amt = f.amt;
+    if (f.auto) o.auto = 1;
+    if (f.grp === "pay" || f.grp === "inv") o.grp = f.grp;
+    return o;
+  }
+  function isInt(v, lo, hi) { return typeof v === "number" && Math.floor(v) === v && v >= lo && v <= hi; }
+
   function verOf(it) { return it.u + "|" + it.by; }
 
   /** 來路不明的資料（匯入的檔、別台裝置的紀錄）→ 整理好的項目；看不懂的回 null。 */
@@ -196,6 +248,8 @@
       o.rep = o.date && (raw.rep === "day" || raw.rep === "week" || raw.rep === "month") ? raw.rep : "";
       if (okId(raw.src)) o.src = raw.src;
       if (o.date && isHm(raw.at)) o.at = raw.at;
+      var fix = o.rep === "month" ? cleanFix(raw.fix) : undefined;
+      if (fix) o.fix = fix;
       o.tags = tagsOf(o.text);
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
@@ -262,7 +316,7 @@
   function makeTodo(f, ctx) {
     var date = isYmd(f.date) ? f.date : "";
     return clean(stamp({ id: f.id || newId(), t: "todo", c: ctx.now, text: f.text, date: date, done: false,
-                         rep: f.rep || "", src: f.src, at: f.at }, null, ctx));
+                         rep: f.rep || "", src: f.src, at: f.at, fix: f.fix || (f.rep === "month" && date ? fixOf(date) : undefined) }, null, ctx));
   }
 
   function makeNote(f, ctx) {
@@ -281,6 +335,7 @@
     for (var k in item) next[k] = item[k];
     for (var p in patch) next[p] = patch[p];
     if (next.t === "todo" && !next.done) next.doneOn = "";
+    if (next.t === "todo" && next.rep === "month" && next.date && !next.fix && item.rep !== "month") next.fix = fixOf(next.date);
     return clean(stamp(next, item, ctx));
   }
 
@@ -306,11 +361,11 @@
     if (!it.done) {
       out.push(edit(it, { done: true, doneOn: ctx.today }, ctx));
       if (it.rep && it.date) {
-        var nd = nextDate(it.date, it.rep, ctx.today);
+        var nf = it.rep === "month" ? nextFix(it, ctx.today) : null, nd = nf ? monthDay(nf.mon, nf.day) : nextDate(it.date, it.rep, ctx.today);
         var nid = derivedId(it.id + ":" + nd);
         var prev = map[nid];
         if (!prev || prev.x) {                                          // 已經有了（別台裝置先打勾）就不再產生；被拿掉過的重新放回來
-          var nt = makeTodo({ id: nid, text: it.text, date: nd, rep: it.rep, src: it.id, at: it.at }, ctx);
+          var nt = makeTodo({ id: nid, text: it.text, date: nd, rep: it.rep, src: it.id, at: it.at, fix: nf || undefined }, ctx);
           if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
           nt.c = nt.u;
           out.push(nt);
@@ -324,6 +379,179 @@
       }
     }
     return out;
+  }
+
+  // ---------------------------------------------------------------- 每月固定（繳費、投資扣款…）
+  function fixOf(date) { return { day: +date.slice(8), mon: date.slice(0, 7) }; }
+  function shiftMonth(mon, n) { return addMonths(mon + "-01", n).slice(0, 7); }
+
+  /** 那個月的第幾天；沒有那一天就是月底（31 號的二月是 28／29，三月又回到 31）。 */
+  function monthDay(mon, day) {
+    var last = new Date(+mon.slice(0, 4), +mon.slice(5), 0, 12).getDate();
+    return mon + "-" + pad(Math.min(day, last));
+  }
+
+  /** 下一次的 fix。帳單和投資一個月都不跳（漏了兩個月就是兩筆要處理）；其他的（例如洗冷氣濾網）晚做就從下個月開始。 */
+  function nextFix(it, today) {
+    var f = it.fix || fixOf(it.date), n = {}, k;
+    for (k in f) n[k] = f[k];
+    n.mon = shiftMonth(f.mon, 1);
+    if (!f.grp) while (monthDay(n.mon, n.day) <= today) n.mon = shiftMonth(n.mon, 1);
+    return n;
+  }
+
+  /** 名字看起來是繳費還是投資（只是先幫忙選好，使用者可以改）。 */
+  function guessGrp(text) {
+    var s = String(text || "");
+    return /定期定額|定額|基金|股票|存股|投資|ETF|債券|儲蓄|存錢/i.test(s) ? "inv" : /費|房租|租金|貸|信用卡|卡費|保險|保單|稅|帳單|訂閱|會員|繳/.test(s) ? "pay" : "";
+  }
+
+  /** 自動扣款的：日子過了就當作扣好了，排出下個月。回傳要存的項目（兩台各自算，id 一樣，只會有一筆）。 */
+  function settleAuto(items, map, ctx) {
+    var out = [], tmp = {}, k;
+    items.forEach(function (it) {
+      if (it.t !== "todo" || it.done || !it.fix || !it.fix.auto || !it.date || it.date >= ctx.today) return;
+      for (k in map) tmp[k] = map[k];
+      for (var cur = it, n = 0; cur && cur.date < ctx.today && n < 36; n++) {
+        var got = toggleTodo(tmp, cur.id, ctx), next = null;
+        got.forEach(function (g) { if (g.id === cur.id) { g.doneOn = cur.date; } else next = g; tmp[g.id] = g; });
+        out = out.concat(got.filter(function (g) { return g.id === cur.id; }));
+        if (!next || next.date >= ctx.today) { if (next) out.push(next); break; }
+        cur = next;
+      }
+    });
+    return out;
+  }
+
+  /** 某個月的固定項目：[{ it, mon, date, state }]，照日子排。state：late 過了還沒好／open／done／plan（還沒到那個月，先看得到）。 */
+  function monthly(items, mon, today) {
+    var out = [], sum = { pay: 0, inv: 0, other: 0, left: 0, n: 0, open: 0 };
+    items.forEach(function (it) {
+      if (it.t !== "todo" || it.rep !== "month" || !it.date || it.of) return;
+      var f = it.fix || fixOf(it.date), here = f.mon === mon;
+      if (here) out.push({ it: it, mon: mon, date: it.date, state: it.done ? "done" : it.date < today ? "late" : "open" });
+      else if (!it.done && f.mon < mon) {
+        if (mon === today.slice(0, 7) && it.date < today) out.push({ it: it, mon: f.mon, date: it.date, state: "late" });        // 上個月的還沒處理：這個月也看得到
+        out.push({ it: it, mon: mon, date: monthDay(mon, f.day), state: "plan" });
+      }
+    });
+    out.sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : byCreated(a.it, b.it); });
+    out.forEach(function (r) {
+      var f = r.it.fix || {}, a = f.amt || 0;
+      sum.n++;
+      if (r.state !== "done") { sum.open++; sum.left += a; }
+      if (r.mon === mon) sum[f.grp || "other"] += a;
+    });
+    return { rows: out, sum: sum };
+  }
+
+  function fmtAmt(n) { return String(n).replace(/\B(?=(\d{3})+$)/g, ","); }
+  /** 「12,000 元」「１２０００」→ 12000；看不懂 → 0。 */
+  function readAmt(s) {
+    var t = String(s || "").replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); }).replace(/[,，\s元$]|NT/gi, "");
+    return /^\d{1,9}$/.test(t) ? +t : 0;
+  }
+
+  // ---------------------------------------------------------------- 記事裡的步驟、表格（存的就是一般的字：「1. …」「| … | … |」，貼到哪裡都看得懂）
+  var STEP = /^\s*(\d{1,3})[.)、]\s+(\S.*)$/, CELLS = /^\s*\|(.*)\|\s*$/, HEAD = /^#{1,3}\s+(\S.*)$/;
+  function cells(line) { return CELLS.exec(line)[1].split("|").map(function (c) { return c.trim(); }); }
+
+  /** 一頁的字 → 一段一段：{ k: "h"|"p"|"steps"|"table", from, to（第幾行，含）, text／items／head＋rows }。 */
+  function blocks(text) {
+    var L = String(text || "").split("\n"), out = [], i = 0, m, b;
+    while (i < L.length) {
+      if (!L[i].trim()) { i++; continue; }
+      b = { from: i, to: i };
+      if ((m = HEAD.exec(L[i]))) { b.k = "h"; b.text = m[1].trim(); }
+      else if (STEP.test(L[i])) {
+        b.k = "steps"; b.items = [];
+        for (; i < L.length && L[i].trim(); i++) {
+          if ((m = STEP.exec(L[i]))) b.items.push(m[2].trim());
+          else if (/^\s{2,}\S/.test(L[i])) b.items[b.items.length - 1] += "\n" + L[i].trim();
+          else break;
+        }
+        b.to = --i;
+      } else if (CELLS.test(L[i])) {
+        b.k = "table"; b.rows = [];
+        for (; i < L.length && CELLS.test(L[i]); i++) if (!/^[\s|:-]+$/.test(L[i])) b.rows.push(cells(L[i]));
+        b.to = --i;
+        b.head = b.rows.shift() || [""];
+        b.rows = b.rows.map(function (r) { r = r.slice(0, b.head.length); while (r.length < b.head.length) r.push(""); return r; });
+      } else {
+        b.k = "p";
+        for (; i < L.length && L[i].trim() && !STEP.test(L[i]) && !CELLS.test(L[i]) && !HEAD.test(L[i]); i++);
+        b.to = --i;
+        b.text = L.slice(b.from, b.to + 1).join("\n");
+      }
+      out.push(b);
+      i++;
+    }
+    return out;
+  }
+
+  function tableText(head, rows) {
+    function line(r) { return "| " + r.map(function (c) { return String(c || "").replace(/\|/g, "／").replace(/\s+/g, " ").trim(); }).join(" | ") + " |"; }
+    return [line(head)].concat(rows.map(line)).join("\n");
+  }
+
+  /** 把 from～to 那幾行換成 piece（from 超過最後一行就加在最後；前後留一行空白）。 */
+  function putLines(text, from, to, piece) {
+    var L = String(text || "").replace(/\s+$/, "").split("\n");
+    if (L.length === 1 && !L[0]) return piece;
+    if (from >= L.length) return L.join("\n") + "\n\n" + piece;
+    L.splice(from, to - from + 1, piece);
+    return L.join("\n");
+  }
+
+  /** 游標在的那一段（或選起來的幾行）每行變成一個步驟；已經是步驟就變回一般的字。回傳 { text, from, to }（字的位置）。 */
+  function toSteps(text, a, b) {
+    var s = String(text || ""), L = s.split("\n"), pos = 0, first = -1, last = -1, i;
+    for (i = 0; i < L.length; i++) {
+      if (pos <= b && pos + L[i].length >= a) { if (first < 0) first = i; last = i; }
+      pos += L[i].length + 1;
+    }
+    if (a === b) {
+      if (!L[first].trim()) { L[first] = "1. "; pos = L.slice(0, first + 1).join("\n").length; return { text: L.join("\n"), from: pos, to: pos }; }
+      while (first > 0 && L[first - 1].trim() && !HEAD.test(L[first - 1])) first--;
+      while (last < L.length - 1 && L[last + 1].trim()) last++;
+    }
+    var part = L.slice(first, last + 1), on = part.filter(function (x) { return x.trim(); }).every(function (x) { return STEP.test(x) || /^\s{2,}\S/.test(x); }), n = 0;
+    part = part.filter(function (x) { return x.trim(); }).map(function (x) {
+      if (on) return x.replace(/^\s*\d{1,3}[.)、]\s+/, "").trim();
+      n++;
+      return n + ". " + x.replace(/^\s*(?:\d{1,3}[.)、]\s+|[-•*・☐□]\s*)/, "").trim();
+    });
+    L.splice.apply(L, [first, last - first + 1].concat(part));
+    var from = L.slice(0, first).join("\n").length + (first ? 1 : 0);
+    return { text: L.join("\n"), from: from, to: from + part.join("\n").length };
+  }
+
+  /** 從 Excel、網頁貼上的表格（用 Tab 分欄）→ 表格；不是表格 → ""。 */
+  function fromTabs(s) {
+    var L = String(s || "").replace(/\r/g, "").replace(/\n+$/, "").split("\n");
+    if (L.length < 2 || !L.every(function (x) { return x.indexOf("\t") >= 0; })) return "";
+    var r = L.map(function (x) { return x.split("\t"); });
+    return tableText(r[0], r.slice(1));
+  }
+
+  /** 這一頁算哪一類：有步驟 sop、有表格 par、都有就兩類都算；都沒有是一般的記事。 */
+  function pageKinds(p) {
+    var l = blocks(p.text), o = { sop: 0, par: 0 };
+    l.forEach(function (b) { if (b.k === "steps") o.sop += b.items.length; if (b.k === "table") o.par += b.rows.length; });
+    return o;
+  }
+
+  /** 給清單看的一小段：不要露出「|」和「#」。 */
+  function plain(text) {
+    return String(text || "").split("\n").filter(function (x) { return !/^[\s|:-]+$/.test(x); }).map(function (x) {
+      return CELLS.test(x) ? cells(x).filter(Boolean).join("　") : x.replace(/^#{1,3}\s+/, "");
+    }).join("\n");
+  }
+
+  /** 表格的一列 → 「名字：欄 值、欄 值」（記進日誌用）。 */
+  function rowText(head, row) {
+    var rest = head.slice(1).map(function (h, i) { return row[i + 1] ? (h ? h + " " : "") + row[i + 1] : ""; }).filter(Boolean).join("、");
+    return row[0] ? row[0] + (rest ? "：" + rest : "") : rest;
   }
 
   // ---------------------------------------------------------------- 查詢
@@ -880,11 +1108,18 @@
    *  只看最前面，而且後面還有字才算；「明天的…」「今天天氣」這種是內容，不動。看不懂回傳 null。
    *  回傳 { text, date, at, rep }；date 是 "" 表示沒寫日期。 */
   function readTodo(text, today) {
-    var s = String(text || "").trim(), date = "", at = "", rep = "", m, n, h, mi;
+    var s = String(text || "").trim(), date = "", at = "", rep = "", fix = null, m, n, h, mi;
     m = /^每(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天])\s*/.exec(s);
     if (m) {                                                   // 「每週一 開會」：從最近的那個星期一開始
       rep = "week"; date = addDays(weekOf(today).from, "一二三四五六日".indexOf(m[1] === "天" ? "日" : m[1]));
       if (date < today) date = addDays(date, 7);
+      s = s.slice(m[0].length);
+    } else if ((m = /^每個?月(?:的)?(\d{1,2})[號日]\s*|^每個?月底\s*/.exec(s))) {      // 「每月5號 繳房租」：過了就從下個月開始
+      n = m[1] === undefined ? 31 : +m[1];
+      if (n < 1 || n > 31) return null;
+      rep = "month"; h = today.slice(0, 7); date = monthDay(h, n);
+      if (date < today) { h = shiftMonth(h, 1); date = monthDay(h, n); }
+      fix = { day: n, mon: h, grp: guessGrp(s) };
       s = s.slice(m[0].length);
     } else if ((m = /^每(天|日|週|周|個?月)\s*/.exec(s)) && !/^[的一二三四五六日天都次]/.test(s.slice(m[0].length))) { rep = /天|日/.test(m[1]) ? "day" : /月/.test(m[1]) ? "month" : "week"; date = today; s = s.slice(m[0].length); }
     if (!rep && (m = /^(今天|明天|後天|大後天|今晚|明晚)\s*/.exec(s))) {
@@ -915,7 +1150,12 @@
     s = s.replace(/^[\s，,：:、]+/, "");
     if ((!date && !at && !rep) || !s || /^的/.test(s)) return null;
     if (/^今(天\S|晚)/.test(String(text).trim()) && !at) return null;             // 「今天天氣…」：本來就會排在今天，不用拿掉字
-    return { text: s, date: date, at: at, rep: rep };
+    var o = { text: s, date: date, at: at, rep: rep };
+    if (fix) {
+      if ((m = /\s*([\d,]{1,11})\s*元$/.exec(s)) && s.length > m[0].length) { fix.amt = readAmt(m[1]); o.text = s.slice(0, -m[0].length); }
+      o.fix = fix;
+    }
+    return o;
   }
 
   /** 以前的今天：一年前、半年前、一個月前、一週前，找到第一個有寫日誌的。回傳 { say, date, note } 或 null。 */
@@ -939,6 +1179,8 @@
   }
 
   return {
+    nextFix: nextFix, monthDay: monthDay, shiftMonth: shiftMonth, monthly: monthly, settleAuto: settleAuto, guessGrp: guessGrp, fmtAmt: fmtAmt, readAmt: readAmt,
+    links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,

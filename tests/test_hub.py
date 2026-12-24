@@ -48,11 +48,13 @@ class StatusTest(HubCase):
 
     def test_card_shows_numbers_never_the_text(self):
         self.store.put([todo(1, "很私人的待辦內容", date="2036-01-02"), todo(2, "逾期的私事", date="2035-12-30"),
-                        note(1, "日誌裡的秘密 #A012")])
+                        note(1, "日誌裡的秘密 #A012"),
+                        dict(todo(3, "秘密的定期定額", date="2036-01-01"), rep="month", fix={"day": 1, "mon": "2036-01", "amt": 987654, "auto": 1, "grp": "inv"}),
+                        {"id": "aaaaaaaa9999", "t": "page", "u": 9, "by": "x", "title": "秘密的 SOP", "text": "1. 秘密步驟\n| 秘密 | 參數 |"}])
         path = hub.write_status(self.store, today="2036-01-02")
         with open(path, encoding="utf-8") as f:
             text = f.read()
-        for secret in ("私人", "私事", "秘密", "A012"):
+        for secret in ("私人", "私事", "秘密", "A012", "987654", "987,654"):
             self.assertNotIn(secret, text)
         data = json.loads(text)
         self.assertEqual([(i["label"], i["value"]) for i in data["items"]], [("1/2 待辦", "還有 1 項"), ("逾期", "1 項")])

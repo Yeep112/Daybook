@@ -308,7 +308,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 5]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 6]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -816,7 +816,7 @@ async function photoFlow(kind, browser, base) {
   await shot(page, kind + "-備份提醒");
   const text = await page.evaluate(() => DaybookStore.exportBlob().then((b) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsText(b); })));
   const data = JSON.parse(text);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [5, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [6, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1174,6 +1174,138 @@ async function pickFlow(kind, browser, base) {
 }
 
 /** v0.8.0：示範、第一次用的三步、存成網頁檔。 */
+/** 每月固定（繳費、投資扣款）和記事本（步驟、參數表、連結）。資料全部是編的。 */
+async function monthlyFlow(kind, browser, base) {
+  const label = kind + " 每月固定、記事本";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });                                              // 2036-03-12（三）
+  await page.goto(base);
+  await ready(page);
+
+  await goto(page, base, "#/monthly");
+  await page.click('.chips.common .chip:text-is("信用卡")');
+  eq(label + "：信用卡自動選繳費", await page.textContent('.dialog .chip[aria-pressed="true"]'), "繳費");
+  await page.selectOption('[aria-label="每月幾號"]', "31");
+  await page.fill('[aria-label="金額"]', "abc");
+  await page.click('.dialog .btn.primary');
+  ok(label + "：金額不是數字會說", /只要數字/.test(await page.textContent(".dialog")));
+  await page.fill('[aria-label="金額"]', "4500");
+  eq(label + "：加一項的視窗沒有超出", await overflow(page), []);
+  await shot(page, kind + "-每月固定-加");
+  await page.click('.dialog .btn.primary');
+  await until(page, () => !document.querySelector(".dialog"));
+  const add = async (name, day, amt, opts) => {
+    await page.click('.sheet-head button:text-is("加一項")');
+    await page.fill('[aria-label="名字"]', name);
+    await page.selectOption('[aria-label="每月幾號"]', day);
+    await page.fill('[aria-label="金額"]', amt);
+    for (const c of opts || []) await page.click('.dialog .chip:text-is("' + c + '")');
+    await page.click('.dialog .btn.primary');
+    await until(page, () => !document.querySelector(".dialog"));
+  };
+  await add("房租", "5", "12000", ["還沒"]);
+  await add("網路費", "3", "599");                                                       // 過了、已經好了 → 從下個月
+  await add("定期定額", "13", "3000", ["自動扣款"]);
+  const rows = () => page.$$eval(".row.fixed", (l) => l.map((r) => r.querySelector(".text").textContent + "|" + r.querySelector(".meta").textContent.slice(0, 7) + "|" + r.querySelector(".amt").textContent));
+  await until(page, () => document.querySelectorAll(".row.fixed").length === 3);
+  eq(label + "：這個月的照日子排", (await rows()).map((x) => x.split("|")[0] + x.split("|")[2]), ["房租12,000", "定期定額3,000", "信用卡4,500"]);
+  eq(label + "：加總分繳費和投資", await page.$$eval(".sums div", (l) => l.map((d) => d.textContent)), ["繳費16,500", "投資3,000", "還沒處理19,500"]);
+  eq(label + "：每月固定沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-每月固定");
+  await page.click('[aria-label="下個月"]');
+  await until(page, () => document.querySelectorAll(".row.fixed").length === 4);
+  ok(label + "：下個月看得到四項，31 號在四月是 30 號", (await rows()).some((x) => x.startsWith("信用卡|4/30")), await rows());
+  await page.click('[aria-label="上個月"]');
+  await until(page, () => document.querySelectorAll(".row.fixed").length === 3);
+  await toggle(page, "房租");
+  await until(page, () => [...document.querySelectorAll(".row.fixed.done")].some((r) => r.textContent.includes("房租")));
+  eq(label + "：繳完排好四月的", await page.evaluate(() => DaybookStore.items().filter((i) => i.text === "房租").map((i) => [i.date, i.done]).sort()), [["2036-03-05", true], ["2036-04-05", false]]);
+  await goto(page, base, "#/day");
+  ok(label + "：前一天說明天自動扣款", /明天自動扣款 3,000 元/.test(await page.textContent(".nudge")));
+  await shot(page, kind + "-明天扣款");
+  await page.clock.setFixedTime(new Date(new Date(NOW).getTime() + 40 * 86400000));                 // 40 天後打開：三月、四月的都當作扣好了
+  await page.reload();
+  await ready(page);
+  await until(page, () => DaybookStore.items().filter((i) => i.text === "定期定額").length === 3);
+  eq(label + "：自動扣款的自己往下排", await page.evaluate(() => DaybookStore.items().filter((i) => i.text === "定期定額").map((i) => [i.date, i.done]).sort()), [["2036-03-13", true], ["2036-04-13", true], ["2036-05-13", false]]);
+  await page.clock.setFixedTime(new Date(NOW));
+  await page.reload();
+  await ready(page);
+
+  // 記事本：貼一段字 → 變步驟 → 加參數表 → 照著做 → 記進日誌
+  await goto(page, base, "#/book/new");
+  await page.fill(".page-title", "鍍膜機 X-1");
+  await page.fill(".page-text", "先看配方\n\n開冷卻水\n放樣品\n等綠燈亮\n\n教學 https://youtu.be/abcdEFG123#t=30");
+  const caret = (word) => page.evaluate((w) => { const t = document.querySelector(".page-text"), k = t.value.indexOf(w); t.blur(); t.dispatchEvent(new Event("pointerdown")); t.focus(); t.setSelectionRange(k, k); }, word);
+  await caret("放樣品");
+  await page.waitForTimeout(460);                                                        // 確認這段時間內游標沒有被搬到最後
+  await page.click('.page-tools button:has-text("步驟")');
+  ok(label + "：游標那一段變成步驟", (await page.inputValue(".page-text")).includes("\n\n1. 開冷卻水\n2. 放樣品\n3. 等綠燈亮\n\n"));
+  await page.evaluate(() => { const t = document.querySelector(".page-text"), k = t.value.indexOf("等綠燈亮") + 4; t.setSelectionRange(k, k); });
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("關水");
+  ok(label + "：步驟按 Enter 自動接下一號", (await page.inputValue(".page-text")).includes("3. 等綠燈亮\n4. 關水\n"));
+  eq(label + "：寫的時候沒有超出畫面", await overflow(page), []);
+  await caret("先看");
+  await page.click('.page-tools button:has-text("參數表")');
+  await page.waitForSelector(".dialog");
+  const fill = async (v) => { for (let i = 0; i < v.length; i++) await page.fill(".dialog .box-input >> nth=" + i, v[i]); };
+  await fill(["薄", "20 A", "5 nm", "黏著層"]);
+  await page.click(".dialog .btn.primary");
+  await page.waitForSelector(".table-wrap tbody tr");
+  await page.click(".table-wrap tbody tr");
+  await page.click('.dialog button:has-text("照這列再加一列")');
+  await fill(["厚", "40 A", "50 nm", ""]);
+  await page.click(".dialog .btn.primary");
+  await until(page, () => document.querySelectorAll(".table-wrap tbody tr").length === 2);
+  eq(label + "：看的時候沒有超出畫面", await overflow(page), []);
+  await page.click(".steps-list li >> nth=0");
+  await page.click(".steps-list .step-no >> nth=1");
+  await until(page, () => /做到 2／4/.test(document.querySelector(".run").textContent));
+  await shot(page, kind + "-照著做");
+  await page.reload();
+  await ready(page);
+  await until(page, () => /做到 2／4/.test((document.querySelector(".run") || {}).textContent || ""));
+  ok(label + "：關掉再開還記得做到哪一步", true);
+  await page.click(".steps-list li >> nth=1");
+  await until(page, () => /做到 1／4/.test(document.querySelector(".run").textContent));
+  for (const i of [1, 2, 3]) await page.click(".steps-list li >> nth=" + i);
+  await until(page, () => /全部做完了/.test(document.querySelector(".run").textContent));
+  await page.click('.run button:has-text("記進日誌")');
+  eq(label + "：做完帶進日誌（還沒存，可以補字）", [await page.inputValue(".dialog textarea"), await page.evaluate(() => DaybookStore.items().filter((i) => i.t === "note").length)], ["照「鍍膜機 X-1」做完 4 步。\n", 0]);
+  await page.click('.dialog button:text-is("取消")');
+  await page.evaluate(() => 0);
+  await page.click(".table-wrap tbody tr >> nth=1");
+  await page.click('.dialog button:text-is("記進日誌")');
+  ok(label + "：參數表的一列帶進日誌", (await page.inputValue(".dialog textarea")).includes("鍍膜機 X-1　厚：設定 40 A、結果 50 nm"), await page.inputValue(".dialog textarea"));
+  await page.click('.dialog button:text-is("取消")');
+  await page.click('button:text-is("改欄位")');
+  await page.click('.dialog [aria-label="拿掉這一欄"] >> nth=3');
+  await page.click('.dialog button:text-is("加一欄")');
+  await page.keyboard.type("壓力");
+  await page.click(".dialog .btn.primary");
+  await until(page, () => document.querySelectorAll(".table-wrap th").length === 4);
+  eq(label + "：改欄位，其他的還在", await page.$$eval(".table-wrap tr", (l) => l.map((r) => [...r.children].map((c) => c.textContent).join(","))), ["條件,設定,結果,壓力", "薄,20 A,5 nm,", "厚,40 A,50 nm,"]);
+  const link = page.locator(".read-p a.link");
+  eq(label + "：影片網址可以點、另外開、不帶來源", [await link.textContent(), await link.getAttribute("href"), await link.getAttribute("target"), await link.getAttribute("rel")], ["YouTube 影片", "https://youtu.be/abcdEFG123#t=30", "_blank", "noopener noreferrer"]);
+  await goto(page, base, "#/book");
+  eq(label + "：清單看得到有幾步、幾列，沒有「|」", [/4 步/.test(await page.textContent(".row.page")), /\|/.test(await page.textContent(".row.page"))], [true, false]);
+  await page.click('[data-tab="link"]');
+  await page.fill('[data-keep="link-add"]', "對焦練習 https://example.com/a#b");
+  await page.keyboard.press("Enter");
+  await until(page, () => document.querySelectorAll("a.link-row").length === 2);
+  eq(label + "：影片、連結", (await page.$$eval("a.link-row .title-line", (l) => l.map((x) => x.textContent))).sort(), ["對焦練習", "教學"]);
+  eq(label + "：影片、連結沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-連結");
+  eq(label + "：網址裡的 # 不會變成標籤", await page.evaluate(() => DaybookStore.items().reduce((a, i) => a.concat(i.tags || []), [])), []);
+  eq(label + "：畫面沒有錯誤、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
 async function newcomerFlow(kind, browser, base) {
   const label = kind + " 第一次用";
   console.log("手機版（網站）：" + label);
@@ -1816,6 +1948,7 @@ else: open(f, "w").write(a[-1])
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
         if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
@@ -1827,6 +1960,7 @@ else: open(f, "w").write(a[-1])
         await drawFlow(kind, browser, base);
         await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);
+        await monthlyFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
         await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);

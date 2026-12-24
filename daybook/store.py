@@ -32,7 +32,7 @@ import shutil
 import threading
 import time
 
-FORMAT = 5                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）。舊的檔照讀
+FORMAT = 6                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 PREFIX, SUFFIX = "daybook-", ".jsonl"
@@ -90,7 +90,7 @@ def ver(it) -> str:
 
 
 def words(it) -> str:
-    return "" if it.get("x") else "\n".join([str(it.get("title") or ""), str(it.get("text") or "")] + sorted((it.get("caps") or {}).values())).strip()
+    return "" if it.get("x") else "\n".join([str(it.get("title") or ""), str(it.get("text") or "")] + sorted((it.get("caps") or {}).values()) + [str((it.get("fix") or {}).get("amt") or "")]).strip()
 
 
 def made_apart(a, b) -> bool:
@@ -112,6 +112,22 @@ def spare(lost, now_ms, device) -> dict:
     else:
         one["text"] = lost["text"][:19000 if lost["t"] == "note" else 480] + "（同時改的另一版）"
     return one
+
+
+def _fix(f):
+    """每月固定的欄位（和 core.js 的 cleanFix 一樣）；不完整 → None。"""
+    def whole(v, lo, hi):
+        return _num(v) and int(v) == v and lo <= v <= hi
+    if not isinstance(f, dict) or not whole(f.get("day"), 1, 31) or not isinstance(f.get("mon"), str) or not _ymd(f["mon"] + "-01"):
+        return None
+    out = {"day": int(f["day"]), "mon": f["mon"]}
+    if whole(f.get("amt"), 1, 10 ** 9):
+        out["amt"] = int(f["amt"])
+    if f.get("auto"):
+        out["auto"] = 1
+    if f.get("grp") in ("pay", "inv"):
+        out["grp"] = f["grp"]
+    return out
 
 
 def clean(raw):
@@ -142,6 +158,9 @@ def clean(raw):
             out["src"] = raw["src"]
         if date and isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
             out["at"] = raw["at"]
+        fix = _fix(raw.get("fix")) if out["rep"] == "month" else None
+        if fix:
+            out["fix"] = fix
     elif t == "note":
         text = _s(raw.get("text"), MAX_TEXT).strip()
         date = _ymd(raw.get("date"))
@@ -527,7 +546,7 @@ class Store:
                     out["done"] += it.get("doneOn") == today
                 elif not it.get("date"):
                     out["someday"] += 1
-                elif it["date"] < today:
+                elif it["date"] < today and not (it.get("fix") or {}).get("auto"):          # 自動扣款的：打開時會自己排下個月，不算逾期
                     out["late"] += 1
                 elif it["date"] == today:
                     out["today"] += 1

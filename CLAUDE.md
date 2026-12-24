@@ -13,7 +13,7 @@
   `docs/version.js`、`docs/sw.js` 由 `tools/gen_news.py` 產生（`tests/test_repo.py` 會檢查）。
 - 要付費的東西先問使用者，以免費的做法為主。這個 repo 是公開的，GitHub Actions 不算額度：雲端測試每一版都要過。
 - 每個功能都要能離線用（手機開飛航模式、電腦拔網路線都要能記、能看）。
-- 每個文字輸入框點進去時游標放在文字最後（`docs/app.js` 的 `focusin`）；「展開／收起」點整列都可以（`foldRow`、`tap`）。
+- 每個文字輸入框點進去時游標放在文字最後（`docs/app.js` 的 `focusin`；例外：記事本有好幾段的那一頁，點哪一段就留在哪一段，v0.14.0）；「展開／收起」點整列都可以（`foldRow`、`tap`）。
 - **收更新兩種收法都要能用**（使用者 2026-12-14）：在開發資料夾 `D:\Daybook` 雙擊 `收更新.bat`，或從 Yeep Hub 收
   （Yeep Hub 跑同一個 bat，加環境變數 `YEEP_RECEIVE_BY=yeephub`）。bat 不能變成要 Yeep Hub 才跑得了；兩邊用 `receivemark` 互相提醒
   （`.git/yeep-receive.json`）。`tools/receive.py` **不問任何問題**（Yeep Hub 可以在背景收）；以後要加確認，照 Yeep Hub `docs/integration.md` 的 `YEEP_RECEIVE_CONFIRMED`。
@@ -21,6 +21,7 @@
   叫使用者收之前用 Yeep Hub 的 `tools/check_receive.py daybook` 確認收得了（Daybook 加進 Yeep Hub 的清單之後）。
 - 測試用的暫存資料用完就刪：Python 測試用 `tests.helpers.tmpdir(self)`，`tests/test_zz_cleanup.py` 最後檢查；`tests/e2e.js` 自己刪。
 - 測試不能跟「今天幾號／現在幾點」綁死：日期用遠離今天的（2036 年），畫面測試把時鐘固定在 2036-03-12。
+- **記事只有本人能看，AI 和測試一律用新的資料檔**（使用者 2026-12-24；細節在下面「隱私」第 2 條）。
 - 測試不能碰使用者真的資料：`tests/__init__.py` 把 `DAYBOOK_HOME`、`YEEPHUB_STATUS_DIR`、`YEEP_MSG_DIR` 都指到暫存；收更新紀錄用 `testguard` 擋。
 
 ## 會涉及使用者隱私的改動：先問，沒同意就不做（使用者 2026-12-24，所有 Yeep 的軟體都一樣，以後新加的也是）
@@ -56,6 +57,11 @@
    只有 `tools/receive.py`（擁有者發佈用）會連 GitHub、`tools/make_portable.py`（雲端做免安裝版）會連 python.org，都不讀使用者的資料。
 2. **資料不放在程式資料夾、不進 repo。** 電腦：`%LOCALAPPDATA%\Daybook\data`（或使用者選的資料夾）；手機：那支手機的 IndexedDB。
    伺服器拒絕把資料夾設在程式資料夾裡（更新會把它換掉）。`.gitignore` 擋 `daybook-*.jsonl`、`daybook-backup-*`。測試資料、截圖一律用編的。
+   **記事只有本人能看**（使用者 2026-12-24 明講，要寫進 repo）：
+   - Claude／AI、開發、測試**一律用新建的資料檔**，不開、不讀、不改使用者真的資料（`%LOCALAPPDATA%\Daybook\data`、他選的資料夾、`daybook-*.jsonl`、備份、手機裡的）；連得到他的電腦也一樣。要看問題就請他截圖或說明。
+     要改、要優化、要測試：每次自己建一份編的測試檔來用，用完就刪（使用者 2026-12-24，和 Tallomi 不看真的帳本一樣）。
+   - 每個使用者各自一份資料檔，程式裡沒有任何地方可以看到別人的。測試的資料夾由 `tests/__init__.py` 指到暫存，指不到就不跑（`tests/test_repo.py`）。
+   - 使用者傳來的截圖、筆記內容（參數、SOP、金額）不寫進 repo、示範、測試、開發紀錄；要例子就另外編。
 3. **Yeep Hub 卡片只給數字**（今天幾項、逾期幾項），不給待辦和日誌的內容、不給 `context`（`daybook/hub.py`；卡片可能在別人看得到的螢幕上）。
 4. **電腦版的伺服器（`server.py`）只給自己的視窗用**（手機走 `phone.py` 另外一個）：只聽 127.0.0.1；每次打開換一組通行碼（頁面要帶、`/api` 每個請求要帶 `X-Daybook-Key`，cookie 不算）；
    檢查 `Host`；只給 `docs/` 裡白名單副檔名的檔（不給 `sw.js`、`.md`）。改 `daybook/server.py` 時這些都要留著（`tests/test_server.py`）。
@@ -115,6 +121,11 @@
     三套的欄位要一樣，生活和工作那兩套不能有實驗的字（測試會擋）。只換字，資料格式、`kind` 的代號不變。種類的名字在 `slides.py` 也有一份（`test_slides_use_the_same_kind_names`）。
 32. 第一次打開一次只問一件事（`starter`）；「今天」的提示一次只出現一句（`nudge`），都要關得掉。留住人靠「有用」：不做連續天數、不催、不用紅點逼人打開。
 33. `core.readTodo` 只看最前面、後面還有字才算；拿不準就不動，動了一定要說排在哪一天、給「照我打的字」。
+
+34. 每月固定（v0.14.0）：就是 `rep = "month"` 的待辦加上 `fix`（`day` 每月幾號，31＝月底；`mon` 哪個月的；`amt`、`auto`、`grp`）。下一次由 `nextFix` 算：繳費、投資一個月都不跳，其他的晚做就從下個月開始。
+    自動扣款由 `settleAuto` 往下排（打開、換日、別台同步進來時），兩台各自算的 id 一樣。金額不給 Yeep Hub 卡片、不放進簡報和網頁檔（`test_card_shows_numbers_never_the_text`）。這裡只提醒，不是記帳：記帳是 Tallomi。
+35. 記事本的步驟、表格、小標就是一般的字（`1. `、`| a | b |`、`# `），由 `core.blocks` 認，**不加新的欄位**；改一律走 `putLines`、`tableText`、`toSteps`。做到哪一步只記在這台裝置（偏好 `run0`～`run2`，隔天從頭）。
+36. 連結（`core.linkInfo`、`links`）：只看網址本身，**不連過去抓標題、縮圖**（第 1 條）；一律 `target=_blank`、`rel="noopener noreferrer"`，只認 http／https。
 
 ### 測試（交付前全部要過）
 

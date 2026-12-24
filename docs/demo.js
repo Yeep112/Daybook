@@ -76,6 +76,14 @@
       if (what === "life") life(); else if (what === "work") work(); else lab();
       function closed(tag, text) { list.push(C.closeWrite({}, tag, text, ctx())); }
       function plan(from, now, next) { list.push(C.planWrite({}, from, { now: now, next: next }, ctx())); }
+      function fixed(text, d, grp, amt, auto) {                  // 這個月過了的當作做完，下個月的排好
+        var m = today.slice(0, 7), here = C.monthDay(m, d), late = here < today;
+        [late ? [m, true] : null, [late ? C.shiftMonth(m, 1) : m, false]].forEach(function (x) {
+          if (!x) return;
+          var it = C.makeTodo({ text: text, date: C.monthDay(x[0], d), rep: "month", fix: { day: d, mon: x[0], amt: amt || undefined, grp: grp, auto: auto } }, ctx());
+          list.push(x[1] ? C.edit(it, { done: true, doneOn: here }, ctx()) : it);
+        });
+      }
       function cap(i, text) { var o = {}; o[pics[i].id] = text; return o; }
       function life() {
         todo("繳電話費", day(-1));
@@ -92,7 +100,9 @@
         note("#旅行 找到一個看得到日落的海邊，存起來。", today, "12:20", "idea", { pics: [pics[0].id], caps: cap(0, "就是這裡") });
         note("今天提早下班，走路回家，天空是粉紅色的。", today, "18:05", "log");
         note("#健身 辦了一個月的會員，只去了三次。", day(-20), "22:00", "log");
-        list.push(C.makePage({ title: "出門前檢查", text: "鑰匙、錢包、手機\n關瓦斯\n餵貓", pin: true }, ctx()));
+        list.push(C.makePage({ title: "出門前檢查", text: "1. 鑰匙、錢包、手機\n2. 關瓦斯\n3. 餵貓", pin: true }, ctx()));
+        list.push(C.makePage({ title: "草莓蛋糕", text: "# 材料\n\n| 名稱 | 數量 | 備註 |\n| 雞蛋 | 4 顆 | 常溫 |\n| 麵粉 | 90 g | 過篩 |\n| 草莓 | 一盒 | 不要放太多 |\n\n# 做法\n1. 烤箱預熱 170 度\n2. 蛋白打到有小勾\n3. 拌進麵粉，動作輕一點\n4. 烤 25 分鐘" }, ctx()));
+        fixed("房租", 5, "pay", 8000); fixed("電話費", 18, "pay", 499); fixed("定期定額", 16, "inv", 3000, 1);
         closed("健身", "下次先從散步開始就好。");
         plan(C.addDays(monday, -7), "#旅行 決定去海邊", "#旅行 訂車票\n做 #生日 蛋糕");
         plan(monday, "蛋糕大成功", "#旅行 收行李");
@@ -112,7 +122,8 @@
         note("#報告 去店裡數了一個小時：八點整最多人。", today, "10:40", "exp", { pics: [pics[0].id], caps: cap(0, "排隊人數，每 10 分鐘數一次") });
         note("也許可以讓客人先在手機上點？", today, "13:15", "idea");
         note("#迎新 活動結束，來了 42 個人。", day(-20), "18:30", "log");
-        list.push(C.makePage({ title: "開會前準備", text: "上次的決定\n這週做了什麼\n要大家幫忙的事", pin: true }, ctx()));
+        list.push(C.makePage({ title: "開會前準備", text: "1. 看上次的決定\n2. 寫下這週做了什麼\n3. 想好要大家幫忙的事", pin: true }, ctx()));
+        fixed("交月報", 28, "", 0); fixed("軟體訂閱", 10, "pay", 330, 1);
         closed("迎新", "點心準備太少，下次多三成。");
         plan(C.addDays(monday, -7), "#報告 題目定案", "#報告 到店裡觀察");
         plan(monday, "找到最擠的時段", "寫完 #報告 初稿");
@@ -134,7 +145,9 @@
         note("組會：老師建議先量小電流，確認沒有加熱再往上加。", day(-1), "15:00", "meet");
         note("#A012 降到 1.5 K，3 K 附近電阻掉到零！", today, "10:40", "exp", { pics: [pics[1].id], caps: cap1 });
         note("想試試看把 #B034 的接點做寬一點，比較接觸電阻。", today, "13:15", "idea");
-        list.push(C.makePage({ title: "降溫前檢查", text: "接地線接好\n確認液氦液位\n先用小電流測每一組接點", pin: true }, ctx()));
+        list.push(C.makePage({ title: "降溫前檢查", text: "1. 接地線接好\n2. 確認液氦液位\n3. 先用小電流測每一組接點", pin: true }, ctx()));
+        list.push(C.makePage({ title: "鍍膜機 X-1", text: "# 配方\n\n| 條件 | 電流 | 速率 | 備註 |\n| 薄（5 nm） | 20 A | 0.1 nm/s | 黏著層 |\n| 厚（50 nm） | 40 A | 0.3 nm/s | 中途停 5 分鐘 |\n\n# 步驟\n1. 開冷卻水\n2. 放樣品、關門\n3. 抽真空，等綠燈亮\n4. 慢慢加電流，看速率穩定\n5. 鍍完等 10 分鐘再破真空\n\n# 收尾\n1. 關冷卻水\n2. 寫使用紀錄" }, ctx()));
+        fixed("交使用時數表", 5, "", 0); fixed("定期定額", 16, "inv", 3000, 1); fixed("電話費", 18, "pay", 499);
         note("#C007 氣泡太多，接點只通了一個。", day(-20), "11:30", "exp");
         list.push(C.closeWrite({}, "C007", "氣泡太多，沒有量。下一顆轉移時放慢。", ctx()));
         list.push(C.planWrite({}, C.addDays(monday, -7), { now: "#A012 蒸鍍完成", next: "#A012 降溫，看有沒有超導" }, ctx()));
