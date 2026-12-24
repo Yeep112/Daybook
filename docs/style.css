@@ -283,8 +283,15 @@ main { outline: none; }
 .toast button { border: 0; background: transparent; color: inherit; font-weight: 700; text-decoration: underline; padding: 4px; white-space: nowrap; }
 
 /* ------------------------------------------------------------------ 手感 */
-.btn:active, .chip:active, .icon-btn:active, .cal-day:active, .find-btn:active { transform: scale(.96); }
-.btn, .chip, .icon-btn { transition: transform .12s ease-out, background .15s; }
+/* 果凍：按下去馬上壓扁（.06 秒），放開彈回來、衝過頭一點（和 Tallomi 同一套手感） */
+:root { --press: scale(.93, .88); --spring: transform .34s cubic-bezier(.3, 1.7, .5, 1); }
+.btn, .chip, .icon-btn, .cal-day, .find-btn, .pick, .seg button, .file, .check .box { transition: var(--spring), background .15s, border-color .15s; }
+:is(.btn, .chip, .find-btn, .pick):active:not([disabled]) { transform: var(--press); transition: transform .06s ease-out; }
+:is(.icon-btn, .cal-day, .check):active:not(.check) { transform: scale(.84); transition: transform .06s ease-out; }
+.check:active .box { transform: scale(.78); transition: transform .06s ease-out; }
+.seg button:active { transform: scale(.94, .9); transition: transform .06s ease-out; }
+.file:active { transform: scale(.98, .93); transition: transform .06s ease-out; }
+a[href^="#"], button { -webkit-touch-callout: none; -webkit-user-drag: none; }
 .row.tap:active, .row .body[role="button"]:active { background: var(--wash); }
 .dialog, .side { overscroll-behavior: contain; }
 .sheet.enter { animation: page-in .14s ease-out; }
@@ -313,9 +320,9 @@ main { outline: none; }
 .fab {
   position: fixed; right: 16px; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 16px); z-index: 19;
   width: 54px; height: 54px; border: 0; border-radius: 16px; background: var(--margin); color: var(--sheet); padding: 0;
-  display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(16, 22, 26, .24); transition: transform .2s ease-out, opacity .2s;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 14px rgba(16, 22, 26, .24); transition: var(--spring), opacity .2s;
 }
-.fab:active { transform: scale(.92); }
+.fab:active { transform: scale(.86, .8); transition: transform .06s ease-out; }
 html.fab-away .fab { transform: translateY(90px); opacity: 0; pointer-events: none; }
 
 /* 打字時（手機鍵盤開著）：選單和＋讓開，小視窗站到鍵盤上面 */
@@ -655,6 +662,44 @@ html.has-bg[data-look="cute"] body::before { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
+  :is(.btn, .chip, .find-btn, .pick, .icon-btn, .cal-day, .fab, .file, .seg button, .check .box):active { transform: none; }
+}
+
+/* ------------------------------------------------------------------ 按鈕質感（設定 → 外觀，data-gloss）：只疊光和影子，字和底色不變；不用模糊，手機捲動不會卡 */
+:root { --lite: rgba(255, 255, 255, .5); --lite-2: rgba(255, 255, 255, .75); --dim: rgba(16, 22, 30, .09); --dim-2: rgba(16, 22, 30, .13); }
+:root[data-theme="dark"] { --lite: rgba(255, 255, 255, .13); --lite-2: rgba(255, 255, 255, .22); --dim: rgba(0, 0, 0, .22); --dim-2: rgba(0, 0, 0, .36); }
+:root[data-gloss="jelly"] :is(.btn, .fab, .chip[aria-pressed="true"], .seg button[aria-pressed="true"]) {
+  background-image: linear-gradient(180deg, var(--lite), transparent 44%, transparent 62%, var(--dim)) !important;
+  box-shadow: inset 0 1.5px 0 var(--lite-2), inset 0 -3px 0 var(--dim-2), 0 3px 9px var(--dim-2) !important;
+}
+:root[data-gloss="jelly"] :is(.btn.primary, .fab, .chip[aria-pressed="true"], .seg button[aria-pressed="true"]) { --lite: rgba(255, 255, 255, .34); --lite-2: rgba(255, 255, 255, .5); --dim: rgba(0, 0, 0, .16); --dim-2: rgba(0, 0, 0, .24); }
+:root[data-gloss="jelly"][data-look="book"] .btn { border-radius: 14px; }
+:root[data-gloss="bubble"] :is(.btn, .fab, .chip[aria-pressed="true"], .seg button[aria-pressed="true"]) {
+  background-image: radial-gradient(34% 30% at 22% 18%, var(--lite-2), transparent), radial-gradient(90% 70% at 50% 118%, var(--lite), transparent) !important;
+  box-shadow: inset 0 0 0 1px var(--lite), inset 0 1px 1px var(--lite-2), inset 0 -6px 10px var(--dim), 0 4px 10px var(--dim-2) !important;
+}
+:root[data-gloss="bubble"] .btn { border-radius: 999px; }
+:root[data-gloss="frost"] :is(.btn, .fab, .chip[aria-pressed="true"], .seg button[aria-pressed="true"]) {
+  background-image: linear-gradient(160deg, var(--lite), transparent 70%) !important; box-shadow: inset 0 0 0 1px var(--lite), 0 2px 10px var(--dim) !important;
+}
+:root[data-gloss="frost"] .btn { border-radius: 12px; }
+:root[data-gloss="flat"] :is(.btn, .fab) { box-shadow: none !important; }
+:root[data-look="gem"]:not([data-gloss="flat"]) .fab { background-color: var(--h1); }
+
+/* 手機下面的選單：果凍泡泡（touch.js 的 lens；電腦左邊的選單不用） */
+.nav-lens { display: none; }
+@media (max-width: 759px) {
+  .nav { touch-action: none; -webkit-user-select: none; user-select: none; }
+  .nav a { position: relative; z-index: 1; }
+  .nav.has-lens .nav-lens {
+    display: block; position: absolute; left: 0; top: 5px; height: calc(var(--nav-h) - 10px); z-index: 0; border-radius: 20px; pointer-events: none; will-change: transform;
+    background: linear-gradient(180deg, var(--lite), transparent 50%), var(--margin-wash); box-shadow: inset 0 1px 0 var(--lite-2), inset 0 -2px 0 var(--dim); transition: box-shadow .16s;
+  }
+  .nav.live .nav-lens { box-shadow: inset 0 1.5px 0 var(--lite-2), inset 0 -3px 0 var(--dim-2), 0 6px 18px var(--dim-2); }
+  .nav-ico { transition: transform .3s cubic-bezier(.3, 1.7, .5, 1); }
+  .nav a.under .nav-ico { transform: scale(1.2) translateY(-1px); }
+  .nav.live a[aria-current="page"]:not(.under), .nav.live a[aria-current="page"]:not(.under) .nav-ico { color: var(--ink-3); }
+  .nav.live a.under, .nav.live a.under .nav-ico { color: var(--margin); }
 }
 
 /* ------------------------------------------------------------------ 寬一點（平板、電腦）：選單到左邊，紙放在桌面上 */

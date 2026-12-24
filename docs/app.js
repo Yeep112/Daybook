@@ -2353,6 +2353,7 @@
     if (t !== "light" && t !== "dark") t = root.matchMedia && root.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
     el.setAttribute("data-theme", t);
     el.setAttribute("data-look", pick(LOOKS, S.getPref("look", "")));
+    el.setAttribute("data-gloss", pick(GLOSS, S.getPref("gloss", "")));
     var tone = S.getPref("tone", ""), mine = null;
     if (tone === "pic" && S.getPref("bg", "") === "1") try { mine = JSON.parse(S.getPref("pic-hue", "")); } catch (e) { /* 還沒算過 */ }
     el.setAttribute("data-tone", mine ? "pic" : pick(TONES, tone));
@@ -2367,6 +2368,7 @@
 
   // 名字給人看、代號寫在 style.css（data-look、data-tone）；第一個是預設
   var LOOKS = [["gem", "水晶"], ["book", "筆記本"], ["cute", "可愛風"]];
+  var GLOSS = [["jelly", "果凍"], ["bubble", "玻璃泡泡"], ["frost", "霧面玻璃"], ["flat", "平的"]];      // 按鈕質感：只換光影，字和底色不變
   var TONES = [["red", "胭脂"], ["sakura", "櫻花"], ["mint", "薄荷"], ["sky", "天空"], ["lavender", "薰衣草"], ["honey", "蜂蜜"]];
   var SIZES = [["s", "小", .9], ["m", "標準", 1], ["l", "大", 1.12], ["xl", "特大", 1.25]];
   function isGem() { return pick(LOOKS, S.getPref("look", "")) === "gem"; }
@@ -2927,6 +2929,7 @@
       pickRow("深淺", [["auto", "跟著系統"], ["light", "淺色"], ["dark", "深色"]], S.getPref("theme", "auto"), look("theme")),
       h("div", { class: "pick-row" }, h("span", { class: "lab", text: "風格" }), looksRow()),
       pickRow("顏色", (S.getPref("bg", "") === "1" ? [["pic", "跟著圖片"]] : []).concat(TONES), S.getPref("bg", "") === "1" && S.getPref("tone", "") === "pic" ? "pic" : pick(TONES, S.getPref("tone", "")), look("tone"), "tone"),
+      pickRow("按鈕質感", GLOSS, pick(GLOSS, S.getPref("gloss", "")), look("gloss")),
       bgRow(),
       T.coarse() ? pickRow("字級", SIZES, S.getPref("text", "m"), function (v) { S.setPref("text", v); applySize(); }) : null));
 
@@ -3027,12 +3030,14 @@
     else { state.view = "day"; state.day = C.isYmd(p[1]) ? p[1] : S.today(); }
   }
 
+  var lens = null;                                             // 手機下面選單的果凍泡泡（touch.js）
   function renderNav() {
     var links = doc.querySelectorAll("#nav a[data-nav]");
     for (var i = 0; i < links.length; i++) {
       var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "week" ? "journal" : state.view === "monthly" ? "todos" : state.view);
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
+    if (lens) lens.sync();
     var gear = doc.querySelector('#nav a[data-nav="settings"]'), due = backupDue();
     gear.classList.toggle("due", !!due);
     if ($unit.getAttribute("data-ico") !== W.ico || $unit.textContent !== W.unit) { $unit.textContent = W.unit; $unit.setAttribute("data-ico", W.ico); var ni = $unit.previousElementSibling; ni.textContent = ""; ni.appendChild(svg(W.ico)); }
@@ -3143,6 +3148,8 @@
     try { root.history.scrollRestoration = "manual"; } catch (e) { /* 舊的瀏覽器 */ }
     T.keyboard();
     T.scrollAway();
+    T.press();
+    lens = T.lens(doc.getElementById("nav"));
     $fab.addEventListener("click", function () { if (state.view === "monthly") { openFixed(null); return; } openQuick(); });
     doc.getElementById("find").addEventListener("click", openFind);
     doc.getElementById("nav").addEventListener("click", function (e) {       // 再點一次現在這一頁：捲回最上面

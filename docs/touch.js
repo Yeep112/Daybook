@@ -179,6 +179,105 @@
     dlg.addEventListener("touchcancel", end);
   };
 
+  // ------------------------------------------------------------ 下面的選單：一顆果凍泡泡，跟著手指滑，放開就到那一頁（做法從 Tallomi 的 navLens 來）
+  /** nav：那一排選單（手機才有作用）。回傳 { sync }：換頁以後叫一次，泡泡彈到現在這一頁。
+   *  整排的觸控自己接（touchstart 就 preventDefault）：不然 iPhone 會把圖示當連結拖出來、按久一點跳出網頁預覽。
+   *  用 touch 事件不用 pointer：手指滑出選單、滑到螢幕最下面，還是收得到放開。旁白、鍵盤、滑鼠照舊走連結。 */
+  T.lens = function (nav) {
+    var el = doc.createElement("span"), raf = 0, last = 0, id = null, off = false, under = null, seen = false;
+    var x = { at: 0, to: 0, v: 0 }, s = { at: 1, to: 1, v: 0 };     // 位置、大小：各一條彈簧
+    el.className = "nav-lens";
+    el.setAttribute("aria-hidden", "true");
+    nav.insertBefore(el, nav.firstChild);
+
+    function links() { return [].filter.call(nav.querySelectorAll("a[data-nav]"), function (a) { return a.offsetWidth > 0; }); }
+    function mid(a) { return a.offsetLeft + a.offsetWidth / 2; }
+    function here() { var a = nav.querySelector('a[aria-current="page"]'); return a && a.offsetWidth ? a : null; }
+
+    function paint() {
+      var pull = Math.min(.34, Math.abs(x.v) / 2600);               // 動得快就拉長、變扁：體積差不多，像果凍
+      el.style.transform = "translateX(" + (x.at - el.offsetWidth / 2).toFixed(2) + "px) scale(" + (s.at * (1 + pull)).toFixed(4) + "," + (s.at * (1 - pull * .55)).toFixed(4) + ")";
+    }
+    function spring(o, k, c, dt) { o.v += ((o.to - o.at) * k - o.v * c) * dt; o.at += o.v * dt; }
+    function step(t) {
+      var left = Math.min(.05, Math.max(.001, (t - last) / 1000)), live = id !== null;
+      last = t; raf = 0;
+      while (left > 0) {                                            // 固定的小步：60、120 Hz 的螢幕彈起來一樣
+        var dt = Math.min(left, 1 / 240);
+        spring(x, live ? 900 : 330, live ? 46 : 21, dt);            // 跟著手指：緊緊跟著；放開：衝過頭一點再彈回來
+        spring(s, 420, 17, dt);
+        left -= dt;
+      }
+      if (!live && Math.abs(x.to - x.at) < .2 && Math.abs(x.v) < 4 && Math.abs(s.to - s.at) < .002 && Math.abs(s.v) < .02) { x.at = x.to; x.v = 0; s.at = s.to; s.v = 0; paint(); return; }
+      paint();
+      raf = root.requestAnimationFrame(step);
+    }
+    function move(jump) {
+      if (jump || T.still() || !seen) { x.at = x.to; s.at = s.to = 1; x.v = s.v = 0; seen = true; paint(); return; }
+      if (!raf) { last = root.performance.now(); raf = root.requestAnimationFrame(step); }
+    }
+    function mark(a) {
+      if (a === under) return;
+      if (under) under.classList.remove("under");
+      under = a;
+      if (a) a.classList.add("under");
+    }
+    function sync(jump) {
+      if (id !== null) return;
+      var a = T.phone() ? here() : null;
+      nav.classList.toggle("has-lens", !!a);
+      if (!a) { seen = false; return; }
+      el.style.width = Math.min(a.offsetWidth - 2, 84) + "px";
+      x.to = mid(a);
+      s.to = 1;
+      move(jump);
+    }
+
+    function follow(t) {
+      var r = nav.getBoundingClientRect(), all = links(), px = t.clientX - r.left - nav.clientLeft, best = null, a = mid(all[0]), b = mid(all[all.length - 1]);
+      all.forEach(function (l) { if (!best || Math.abs(mid(l) - px) < Math.abs(mid(best) - px)) best = l; });
+      off = t.clientY < r.top - 80;                                 // 手指往上離開選單：不換頁
+      if (off) { mark(null); x.to = mid(here() || best); s.to = 1; move(); return; }
+      var edge = el.offsetWidth * .58 + 2, pull = Math.max(0, a - px, px - b);
+      x.to = Math.max(edge, Math.min(nav.clientWidth - edge, px));      // 拉到底就停在邊邊，再拉只會被擠扁
+      s.to = T.still() ? 1 : 1.16 - Math.min(.12, pull / 400);
+      if (under && best !== under) T.tick();
+      mark(best);
+      move();
+    }
+    function mine(e) { for (var i = 0; i < e.changedTouches.length; i++) if (e.changedTouches[i].identifier === id) return e.changedTouches[i]; return null; }
+    function done(open) {
+      var a = under;
+      id = null;
+      mark(null);
+      nav.classList.remove("live");
+      if (open && a && !off) a.click();
+      sync();
+    }
+    nav.addEventListener("touchstart", function (e) {
+      if (!T.phone() || !links().length) return;
+      if (e.cancelable) e.preventDefault();
+      if (id !== null && e.touches.length > 1) return;              // 第二根手指不算
+      var t = e.changedTouches[0];
+      id = t.identifier; off = false;
+      nav.classList.add("live", "has-lens");
+      follow(t);
+    }, { passive: false });
+    nav.addEventListener("touchmove", function (e) { var t = mine(e); if (!t) return; if (e.cancelable) e.preventDefault(); follow(t); }, { passive: false });
+    nav.addEventListener("touchend", function (e) { if (!mine(e)) return; if (e.cancelable) e.preventDefault(); done(true); }, { passive: false });
+    nav.addEventListener("touchcancel", function () { if (id !== null) done(false); });
+    doc.addEventListener("visibilitychange", function () { if (id !== null) done(false); });
+    nav.addEventListener("contextmenu", function (e) { if (T.phone() && T.coarse()) e.preventDefault(); });
+    if (root.ResizeObserver) new root.ResizeObserver(function () { sync(true); }).observe(nav); else root.addEventListener("resize", function () { sync(true); });
+    return { sync: sync };
+  };
+
+  /** 頁面裡的連結（#標籤、月曆…）是按鈕，不是網頁：按住不要拖出來。順便讓 iPhone 的按下去（:active）有反應。 */
+  T.press = function () {
+    doc.addEventListener("dragstart", function (e) { var a = e.target && e.target.closest && e.target.closest('a[href^="#"]'); if (a) e.preventDefault(); });
+    doc.addEventListener("touchstart", function () {}, { passive: true });
+  };
+
   // ------------------------------------------------------------ 輕輕一震：Android 有 vibrate；iPhone 用系統開關被撥動時自己的那一下（iOS 17.4 起）
   var lb = null;
   T.tick = function () {

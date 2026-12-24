@@ -472,6 +472,59 @@ async function touchFlow(kind, browser, base) {
   await until(page, () => document.querySelector(".date-num").textContent === "3/12");
   ok(label + "：日期左右滑換一天", true);
 
+  // 下面的選單：按住滑，果凍泡泡跟著手指，放開才換頁；iPhone 不會把圖示當連結拖出來
+  const lens = () => page.evaluate(() => { const l = document.querySelector(".nav-lens"), r = l.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), w: r.width / l.offsetWidth, show: getComputedStyle(l).display !== "none" }; });
+  const over = (n) => page.evaluate((n) => { const r = document.querySelector(`#nav a[data-nav="${n}"]`).getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; }, n);
+  const finger = (type, x, y) => page.evaluate(([type, x, y]) => {                     // 自己組觸控事件：WebKit 的測試環境不能 new Touch
+    const e = new Event(type, { bubbles: true, cancelable: true }), t = { identifier: 5, clientX: x, clientY: y, target: document.getElementById("nav") };
+    Object.defineProperty(e, "changedTouches", { value: [t] }); Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [t] });
+    document.querySelector('#nav a[data-nav="day"] .nav-ico').dispatchEvent(e);
+    return e.defaultPrevented;
+  }, [type, x, y]);
+  const rest = async (n) => { const to = await over(n); await until(page, (x) => { const l = document.querySelector(".nav-lens"), r = l.getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - x) < 2 && Math.abs(r.width / l.offsetWidth - 1) < .02; }, to.x); };
+  await rest("day");
+  const from = await over("day"), book = await over("book"), todos = await over("todos");
+  ok(label + "：按下去就接手，不讓系統拖連結、跳預覽", await finger("touchstart", from.x, from.y));
+  await finger("touchmove", todos.x, todos.y);
+  await until(page, (x) => { const r = document.querySelector(".nav-lens").getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - x) < 4; }, todos.x);
+  ok(label + "：泡泡跟到手指下面、變大，還沒換頁", (await lens()).w > 1.05 && await page.evaluate(() => document.querySelector("#nav a.under").dataset.nav === "todos" && !/todos/.test(location.hash)));
+  await finger("touchmove", book.x + 60, book.y);
+  await until(page, (x) => { const r = document.querySelector(".nav-lens").getBoundingClientRect(); return Math.abs(r.left + r.width / 2 - x) < 12; }, book.x);
+  await page.waitForTimeout(400);
+  ok(label + "：拉過頭就停在邊邊", Math.abs((await lens()).x - book.x) < 12);
+  eq(label + "：滑選單時沒有東西超出畫面", await overflow(page), []);
+  await finger("touchend", book.x, book.y);
+  await until(page, () => location.hash === "#/book");
+  await rest("book");
+  ok(label + "：放開才換頁，泡泡停在那一頁", true);
+  await finger("touchstart", todos.x, todos.y);
+  await finger("touchmove", todos.x, todos.y - 200);
+  await finger("touchend", todos.x, todos.y - 200);
+  await rest("book");
+  ok(label + "：手指往上移開就不換頁", await page.evaluate(() => location.hash === "#/book" && !document.querySelector("#nav.live, #nav .under")));
+  await finger("touchstart", todos.x, todos.y);
+  await finger("touchcancel", todos.x, todos.y);
+  await rest("book");
+  ok(label + "：電話打進來這類中斷，選單不會卡住", await page.evaluate(() => location.hash === "#/book" && !document.querySelector("#nav.live")));
+  await page.tap('#nav a[data-nav="day"]');
+  await until(page, () => location.hash === "#/day");
+  await rest("day");
+  ok(label + "：點一下照樣換頁", true);
+  await goto(page, base, "#/settings");
+  await until(page, () => getComputedStyle(document.querySelector(".nav-lens")).display === "none");
+  await page.click('.chip[data-v="bubble"]');
+  eq(label + "：按鈕質感換得了", await page.getAttribute("html", "data-gloss"), "bubble");
+  ok(label + "：＋號的顏色還在", await page.evaluate(() => !/rgba\(0, 0, 0, 0\)|transparent/.test(getComputedStyle(document.getElementById("fab")).backgroundColor)));
+  await page.click('.chip[data-v="jelly"]');
+  const [deep] = await Promise.all([page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--press").trim())]);
+  eq(label + "：按下去會壓扁", deep, "scale(.93, .88)");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await finger("touchstart", todos.x, todos.y);
+  eq(label + "：系統選了減少動態：泡泡直接到位，不彈", [(await lens()).x, (await lens()).w], [todos.x, 1]);
+  await finger("touchend", todos.x, todos.y);
+  await until(page, () => location.hash === "#/todos");
+  await page.emulateMedia({ reducedMotion: null });
+
   // ＋：在哪一頁都能記；關掉再開，打到一半的字還在
   await goto(page, base, "#/journal");
   await page.waitForSelector(".title");
