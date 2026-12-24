@@ -6,6 +6,7 @@
  ],
  "keep": [
   ["daybook/window.py", "\"--proxy-server=http://127.0.0.1:9\""],
+  ["daybook/window.py", "\"--host-resolver-rules=MAP * ~NOTFOUND"],
   ["docs/index.html", "connect-src 'self'"],
   [".github/workflows/test.yml", "node tools/net_audit.js"],
   [".github/workflows/test.yml", "python tools/lock_check.py"],

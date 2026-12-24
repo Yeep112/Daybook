@@ -44,15 +44,16 @@ function read(file) {
     if (seen && out.length) out.forEach((h) => bad.add(h));
   }
   // 真的連出去的（TCP／UDP 接上別人的位址）；只有「想連」沒連成的不算漏，但列出來看瀏覽器想做什麼
-  const kind = Object.fromEntries(Object.entries(log.constants.logEventTypes).map(([k, v]) => [v, k])), went = new Set(), wanted = new Set();
+  const kind = Object.fromEntries(Object.entries(log.constants.logEventTypes).map(([k, v]) => [v, k])), went = new Set(), wanted = new Set(), names = new Set();
   for (const e of log.events) {
     const p = e.params || {}, t = kind[e.type] || "";
     // UDP 只「接上」不會送出任何封包（瀏覽器這樣看有沒有 IPv6 的路）：同一條真的送過位元組才算
     const sent = /^UDP/.test(t) ? by.get(e.source.id).some((x) => kind[x.type] === "UDP_BYTES_SENT") : true;
     if (/^(TCP_CONNECT|UDP_CONNECT)/.test(t) && sent) for (const a of [p.address, ...(p.address_list || [])].filter(Boolean)) if (!LOCAL.test(a)) went.add(t.slice(0, 3) + " " + a);
+    if (/^DNS_TRANSACTION/.test(t) && (p.hostname || p.query_name)) names.add(p.hostname || p.query_name);
     if (typeof p.url === "string" && /^https?:/.test(p.url) && !LOCAL.test(new URL(p.url).host)) wanted.add(p.url.replace(/[?#].*$/, "").slice(0, 110));
   }
-  return { bad: [...bad], went: [...went].sort(), wanted: [...wanted].sort() };
+  return { bad: [...bad], went: [...went].sort(), wanted: [...wanted].sort(), names: [...names].sort() };
 }
 
 (async () => {
@@ -94,7 +95,7 @@ function read(file) {
     console.log("瀏覽器：" + exe);
     check("頁面只連這台電腦自己", !web.length, web.join("、"));
     check("打的字、檔名、檔案內容沒有出現在任何往外的連線裡", !got.bad.length, got.bad.join("、"));
-    check("瀏覽器整個程式沒有連到這台電腦以外的任何地方", !got.went.length, got.went.slice(0, 12).join("、"));
+    check("瀏覽器整個程式沒有連到這台電腦以外的任何地方", !got.went.length, got.went.slice(0, 12).join("、") + (got.names.length ? "（查了這些網址：" + got.names.slice(0, 12).join("、") + "）" : ""));
     check("Daybook 的程式（Python）沒有連到別的地方", !others.length, others.slice(0, 5).join("；"));
     console.log("  瀏覽器自己想連、被擋下來的：" + (got.wanted.length ? "" : "沒有"));
     got.wanted.forEach((u) => console.log("    " + u));
