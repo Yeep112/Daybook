@@ -63,6 +63,7 @@ function watch(page, label, base, problems) {
     problems.push(label + " console: " + m.text());
   });
   page.on("pageerror", (e) => problems.push(label + " pageerror: " + e.message));
+  page.on("crash", () => console.log("  ✗ " + label + " 分頁當掉：" + page.url()));
   page.on("request", (r) => { const u = r.url(); if (!u.startsWith(base) && !u.startsWith("data:") && !u.startsWith("blob:")) problems.push(label + " 連到別的地方：" + u); });
 }
 
@@ -1727,6 +1728,7 @@ else: open(f, "w").write(a[-1])
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
+        if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }

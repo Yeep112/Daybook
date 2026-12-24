@@ -17,4 +17,13 @@ jobs:
           git worktree add old 52ab92c725d6c17328cd4247d6ffc8e7153717e4
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit > /dev/null
-          NODE_PATH="$RUNNER_TEMP/pw/node_modules" node probe/crash.js
+          cp tests/e2e.js old/tests/e2e.js
+          sed -i 's/.look-opt\[data-v="cute"\]/.chip:text-is("可愛風")/' old/tests/e2e.js
+          sed -i '/水晶（預設）/,/await page.click(.\.chip:text-is("可愛風")/{/await page.click(.\.chip:text-is("可愛風")/!d}' old/tests/e2e.js
+          export NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=webkit E2E_ONLY=touch
+          for r in 1 2 3 4 5 6 7 8 9 10 11 12; do
+            for d in . old; do
+              (cd $d; if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE $r $d ok"; else echo "PROBE $r $d BAD $(grep -a '✗\|Error\|closed\|e2e.js:' /tmp/o.txt | head -4 | tr '\n' ' ')"; fi)
+            done
+          done
+          free -m; nproc
