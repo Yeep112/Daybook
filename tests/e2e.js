@@ -1487,6 +1487,8 @@ async function tidyFlow(kind, browser, base) {
   // 長的一頁：收鍵盤時下面多出一大片空白，不會停在空白的地方（iPhone 錄影 2026-12-25）
   const long = await page.evaluate(() => DaybookStore.items().find((i) => i.t === "page" && /第2599步/.test(i.text)).id);
   await goto(page, base, "#/book/" + long);
+  await page.waitForSelector(".read");                                                    // 換頁時會捲回最上面：等換好再捲
+  await page.waitForTimeout(300);
   await page.evaluate(() => { document.querySelector(".stage").style.paddingBottom = "2500px"; scrollTo(0, 1e7); });
   await until(page, () => { const r = document.getElementById("main").lastElementChild.getBoundingClientRect(); return r.bottom > innerHeight * .4 && r.bottom <= innerHeight; });
   ok(label + "：不會停在一片空白", true);

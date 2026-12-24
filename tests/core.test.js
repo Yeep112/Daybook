@@ -676,6 +676,10 @@ test("自動整理：各種編號、補充、材料、參數", () => {
   assert.equal(tidy("清洗 → 塗佈 → 烤")[1], "1. 清洗\n2. 塗佈\n3. 烤");
   assert.equal(tidy("一、清洗\n1. 甲\n2. 乙\n二、塗佈\n1. 4000 rpm")[1], "# 清洗\n\n1. 甲\n2. 乙\n\n# 塗佈\n\n1. 4000 rpm");
   assert.equal(tidy("1. a\n1.1 b\n2. c")[1], "1. a\n   ・b\n2. c");
+  const two = T.read("1. a\n2. b\n\n1. c\n2. d\n\n3. e").lines;                       // 空一行又從 1 開始是另外一串；接著數的不是
+  assert.equal(T.write(two), "1. a\n2. b\n\n1. c\n2. d\n3. e");
+  assert.deepEqual(T.numbers(two), [1, 2, 1, 2, 3]);
+  assert.equal(C.blocks(T.write(T.read(Array.from({ length: 1500 }, () => "- 量測一次").join("\n")).lines)).every((b) => b.k === "steps"), true);
 });
 
 test("自動整理：沒有編號的看字面猜，會標出來；一般的清單、文章不亂動", () => {

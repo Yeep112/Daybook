@@ -76,7 +76,7 @@
       if (PIPE.test(s)) { o.k = "r"; o.cells = split(s); }
       else if ((k = MARK.exec(body)) || (k = BOX.exec(body)) || (k = BOLD.exec(body))) { o.k = "h"; o.t = tidyText(k[1]).replace(/[:：]$/, ""); }
       else if (row.arrow) { o.m = "n"; k = marker(body); o.t = tidyText(k ? k.t : body); }
-      else if ((k = marker(body)) && !(k.m === "d" && k.n !== lead)) { o.m = k.m; o.t = tidyText(k.t); if (k.m === "n") lead = k.n; }      // 「3.5 nm …」：前面有第 3 步才算 3.5
+      else if ((k = marker(body)) && !(k.m === "d" && k.n !== lead)) { o.m = k.m; o.t = tidyText(k.t); if (k.m === "n") { lead = k.n; o.one = k.n === 1 && o.gap; } }      // 「3.5 nm …」：前面有第 3 步才算 3.5
       else {
         x = s.trim().split(/\t+| {3,}/).map(tidyText).filter(Boolean);
         if (x.length >= 2 && x.length <= 12) { o.col = x; }
@@ -148,7 +148,7 @@
     // 第一行是標題
     var alone = out[0] && !(out[0].zh && out.some(function (z, n) { return n && z.zh; }));       // 「一、」「二、」裡的第一個不是整頁的標題
     if (!opt.keepTitle && out.length > 1 && alone && (out[0].k === "h" || (out[0].k === "p" && !out[0].m && (out[1].gap || out[1].k !== "p"))) && out[0].t.length <= 60) { title = out.shift().t; if (out[0]) out[0].gap = false; }
-    return { title: title, lines: out.map(function (z) { var r = { k: z.k, t: z.t, gap: !!z.gap, sure: z.sure !== false }; if (z.cells) r.cells = z.cells; if (z.kv) r.kv = true; return r; }) };
+    return { title: title, lines: out.map(function (z) { var r = { k: z.k, t: z.t, gap: !!z.gap, sure: z.sure !== false }; if (z.cells) r.cells = z.cells; if (z.kv) r.kv = true; if (z.one) r.one = true; return r; }) };
   }
 
   function cellsOf(l) {
@@ -163,6 +163,7 @@
       var l = L[i], k = l.k === "c" ? (prev === "s" ? "s" : "p") : l.k;
       if (out.length && (k !== prev || k === "h" || (k === "p" && l.gap))) out.push("");
       if (k !== "s") n = 0;
+      else if (l.k === "s" && prev === "s" && (l.one || n >= 999)) { out.push(""); n = 0; }        // 空一行又從 1 開始：另外一串
       if (k === "s") out.push(l.k === "c" ? "   " + l.t : ++n + ". " + l.t);
       else if (k === "h") out.push("# " + l.t);
       else if (k === "r") {
@@ -177,6 +178,17 @@
       prev = k;
     }
     return out.join("\n");
+  }
+
+  /** 每一行的步驟編號（不是步驟 → 0），和 write 出來的一樣。 */
+  function numbers(lines) {
+    var n = 0, prev = "";
+    return lines.map(function (l) {
+      if (l.k === "x" || l.k === "c") return 0;
+      if (l.k !== "s" || (prev === "s" && (l.one || n >= 999))) n = 0;
+      prev = l.k;
+      return l.k === "s" ? ++n : 0;
+    });
   }
 
   function count(lines) {
@@ -272,5 +284,5 @@
     return text.trim() ? [{ title: base, text: text, own: true }] : [];
   }
 
-  return { read: read, write: write, count: count, mates: mates, change: change, fromHtml: fromHtml, hasShape: hasShape, fromFile: fromFile, csv: csv };
+  return { read: read, write: write, count: count, numbers: numbers, mates: mates, change: change, fromHtml: fromHtml, hasShape: hasShape, fromFile: fromFile, csv: csv };
 });

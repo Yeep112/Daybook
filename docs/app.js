@@ -1935,7 +1935,7 @@
         closeDialog(); done(out);
       } });
       function paint(hot) {
-        var p = P[at], n = R.count(p.lines), num = 0;
+        var p = P[at], n = R.count(p.lines), nums = R.numbers(p.lines);
         top.textContent = ""; list.textContent = "";
         yes.textContent = o.yes || (P.length > 1 ? "存成 " + P.length + " 頁" : "存成一頁");
         if (P.length > 1) add(top, h("div", { class: "tidy-turn" }, h("button", { class: "btn small", type: "button", text: "上一頁", disabled: at === 0, onclick: function () { at--; paint(); } }), h("span", { text: "第 " + (at + 1) + " 頁，共 " + P.length + " 頁" }),
@@ -1949,7 +1949,6 @@
           whole("照原本的字", !!p.asIs, function () { p.asIs = true; })));
         if (p.asIs) { add(list, h("div", { class: "tidy-raw", text: p.raw })); return; }
         p.lines.slice(0, 500).forEach(function (l, i) {
-          if (l.k === "s") num++; else if (l.k !== "c" && l.k !== "x") num = 0;
           var pickKind = h("select", { class: "pick", "aria-label": "這一行是什麼：" + l.t.slice(0, 20) }, KINDS.map(function (k) { return h("option", { value: k[0], text: k[1] }); }));
           pickKind.value = l.k;
           pickKind.addEventListener("change", function () {
@@ -1957,7 +1956,7 @@
             p.lines = R.change(p.lines, [i], k);
             paint({ i: i, k: k, more: was }); list.scrollTop = y;
           });
-          add(list, h("div", { class: "tidy-row", "data-k": l.k }, pickKind, h("div", { class: "tidy-text" }, l.k === "s" ? h("b", { text: num + ". " }) : null, l.cells ? l.cells.join("　｜　") : l.t, l.k === "s" && !l.sure ? h("span", { class: "guess", text: "猜" }) : null)));
+          add(list, h("div", { class: "tidy-row", "data-k": l.k }, pickKind, h("div", { class: "tidy-text" }, l.k === "s" ? h("b", { text: nums[i] + ". " }) : null, l.cells ? l.cells.join("　｜　") : l.t, l.k === "s" && !l.sure ? h("span", { class: "guess", text: "猜" }) : null)));
           if (hot && hot.i === i && hot.more.length) add(list, h("div", { class: "tidy-more" }, h("button", { class: "btn small", type: "button", text: "同一段另外 " + hot.more.length + " 行也改成「" + kindName(hot.k) + "」", onclick: function () { var y = list.scrollTop; p.lines = R.change(p.lines, hot.more, hot.k); paint(); list.scrollTop = y; } })));
         });
         if (p.lines.length > 500) add(list, h("p", { class: "say small", text: "後面還有 " + (p.lines.length - 500) + " 行，照自動認的放進去，存好以後可以再改。" }));
@@ -1971,7 +1970,12 @@
   function parts(p) {
     var out = [], cur = "", max = C.MAX.text - 200;
     p.text.split("\n\n").forEach(function (b) {
-      while (b.length > max) { if (cur) { out.push(cur); cur = ""; } out.push(b.slice(0, max)); b = b.slice(max); }
+      while (b.length > max) {                                  // 一大段：在換行的地方切，整段都沒有換行才硬切
+        var cutAt = b.lastIndexOf("\n", max);
+        if (cutAt < 1) cutAt = max;
+        if (cur) { out.push(cur); cur = ""; }
+        out.push(b.slice(0, cutAt)); b = b.slice(cutAt).replace(/^\n/, "");
+      }
       if (cur && cur.length + b.length + 2 > max) { out.push(cur); cur = b; } else cur = cur ? cur + "\n\n" + b : b;
     });
     if (cur.trim()) out.push(cur);
