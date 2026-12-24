@@ -467,6 +467,9 @@ html.kb-open .viewer .photo { max-height: 30vh; }
 .look-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
 .look-row .check-line { margin: 0; flex: 0 1 auto; min-width: 0; }
 .look-row .name { min-width: 0; overflow-wrap: anywhere; }
+.left-todos { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--margin-wash); font-size: 14px; }
+.left-todos ul { margin: 4px 0 10px; padding-left: 1.3em; color: var(--ink-2); overflow-wrap: anywhere; }
+.left-todos p { margin-top: 8px; color: var(--ink-2); }
 .row.closed .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .row.closed .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .row.magic b { font-weight: 600; }

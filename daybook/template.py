@@ -168,6 +168,15 @@ class TSlide(Slide):
         x, y, w, _h = d.body                              # 範本沒有標題框：放在內容區上面
         super().text(x, max(0.1, y - 0.9 * d.k), w, 0.8 * d.k, [[(title + ("　" + sub if sub else ""), {"bold": True})]], size=26 * d.k, color=INK, anchor="m")
 
+    def number(self):
+        """範本有頁碼框才放（位置、字型都是範本的）；範本沒有放頁碼的地方就不放，免得壓到 LOGO。"""
+        idx = self.deck.num_ph
+        if idx is None:
+            return
+        i, n = self._nid(), self.deck.slides.index(self) + 1
+        self.shapes.append(f'<p:sp><p:nvSpPr><p:cNvPr id="{i}" name="Slide Number {i}"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph type="sldNum" sz="quarter" idx="{idx}"/></p:nvPr></p:nvSpPr>'
+                           f'<p:spPr/><p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:fld id="{{5C1D0A52-7B0E-4E0B-9B7E-6D61796B0001}}" type="slidenum"><a:rPr lang="en-US"/><a:t>{n}</a:t></a:fld><a:endParaRPr lang="en-US"/></a:p></p:txBody></p:sp>')
+
     def _to(self, x, y, w, h):
         d = self.deck
         return d.body[0] + (x - SRC[0]) * d.k, d.body[1] + (y - SRC[1]) * d.k, w * d.k, h * d.k
@@ -205,6 +214,7 @@ class TDeck(Deck):
             raise Bad("範本的投影片大小不對")
         super().__init__(width=w, height=h, title=title, author=author)
         self.layout, self.title_ph, title_box, body = self._pick(pres)
+        self.num_ph = self._num(pk.xml(self.layout))
         if body is None:
             body = [w * 0.055, h * 0.21, w * 0.89, h * 0.72]
         if title_box and body[1] < title_box[1] + title_box[3] < h * 0.6:   # 標題框比較低：內容從它下面開始
@@ -216,6 +226,13 @@ class TDeck(Deck):
             body = [w * 0.055, max(y, h * 0.21) if y < h * 0.4 else h * 0.21, w * 0.89, h * 0.68]
         self.k = min(body[2] / SRC[2], body[3] / SRC[3])
         self.body = body
+
+    @staticmethod
+    def _num(layout):
+        for ph in layout.iter(P + "ph"):
+            if ph.get("type") == "sldNum" and re.fullmatch(r"\d{1,10}", ph.get("idx", "")):
+                return int(ph.get("idx"))
+        return None
 
     def _pick(self, pres):
         """選版面：只有標題的 → 標題＋內容 → 任何有標題的 → 第一個。回傳 (版面, 有沒有標題框, 標題位置, 內容位置)。"""

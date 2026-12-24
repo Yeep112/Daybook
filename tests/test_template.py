@@ -9,10 +9,10 @@ from daybook import slides, store, template
 from daybook.yeep_core.pptx import Deck
 from tests.helpers import tmpdir
 
+IN = 914400
 SP = ('<p:sp><p:nvSpPr><p:cNvPr id="{n}" name="x"/><p:cNvSpPr/><p:nvPr><p:ph type="{kind}"/></p:nvPr></p:nvSpPr><p:spPr><a:xfrm><a:off x="{x}" y="{y}"/>'
       '<a:ext cx="{w}" cy="{h}"/></a:xfrm></p:spPr><p:txBody><a:bodyPr/><a:p><a:endParaRPr/></a:p></p:txBody></p:sp>')
 SECTION = '<p:extLst><p:ext uri="{521415D9-36F7-43E2-AB2F-B90AF26B5E84}"><p14:sectionLst xmlns:p14="http://x"><p14:section name="SECRET"/></p14:sectionLst></p:ext></p:extLst>'
-IN = 914400
 
 
 def rezip(data, change):
@@ -26,7 +26,10 @@ def rezip(data, change):
     return out.getvalue()
 
 
-def lab(d, titled=True, width=10):
+NUM = SP.format(n=7, kind="sldNum", x=8 * IN, y=7 * IN, w=IN, h=int(.3 * IN)).replace('type="sldNum"', 'type="sldNum" sz="quarter" idx="12"')
+
+
+def lab(d, titled=True, width=10, number=True):
     """一份假的實驗室範本：4:3、有標題框和內容框、裡面有一張舊投影片。"""
     deck = Deck(width=width, height=7.5, title="SECRET", author="SECRET")
     deck.slide("SECRET").text(1, 1, 5, 1, ["SECRET OLD"])
@@ -37,7 +40,7 @@ def lab(d, titled=True, width=10):
 
     def change(name, body):
         if titled and name.endswith("slideLayout1.xml"):
-            return body.replace(b"</p:spTree>", SP.format(n=5, kind="title", x=int(.5 * IN), y=int(.3 * IN), w=9 * IN, h=IN).encode() + b"</p:spTree>")
+            return body.replace(b"</p:spTree>", SP.format(n=5, kind="title", x=int(.5 * IN), y=int(.3 * IN), w=9 * IN, h=IN).encode() + (NUM.encode() if number else b"") + b"</p:spTree>")
         if titled and name.endswith("slideMaster1.xml"):
             return body.replace(b"</p:spTree>", SP.format(n=6, kind="body", x=int(.5 * IN), y=int(1.75 * IN), w=9 * IN, h=int(4.95 * IN)).encode() + b"</p:spTree>")
         if name == "ppt/presentation.xml":
@@ -110,6 +113,21 @@ class TemplateTest(unittest.TestCase):
             if n.startswith("ppt/slides/slide"):
                 for x, y, w, h in boxes(z.read(n)):
                     self.assertTrue(x >= 0 and y >= 0 and x + w <= 10.01 and y + h <= 7.51, (n, x, y, w, h))
+
+    def test_page_numbers(self):
+        mine = [n for n in self.build(lab(self.d)).namelist() if n.startswith("ppt/slides/slide")]
+        z = self.build(lab(self.d))
+        for i in range(1, len(mine) + 1):
+            xml = z.read(f"ppt/slides/slide{i}.xml").decode("utf-8")
+            self.assertIn('<p:ph type="sldNum" sz="quarter" idx="12"/>', xml)
+            self.assertRegex(xml, rf'type="slidenum">.*<a:t>{i}</a:t></a:fld>')
+        self.assertNotIn("slidenum", self.build(lab(self.d, number=False)).read("ppt/slides/slide1.xml").decode("utf-8"))      # 範本沒有頁碼的位置：不放
+        plain = self.build(None)
+        for i in range(1, len(mine) + 1):
+            xml = plain.read(f"ppt/slides/slide{i}.xml").decode("utf-8")
+            ET.fromstring(xml)
+            self.assertEqual(xml.count('type="slidenum"'), 1)
+            self.assertIn(f"<a:t>{i}</a:t></a:fld>", xml)
 
     def test_potx_becomes_a_normal_file(self):
         z = self.build(rezip(lab(self.d), lambda n, b: b.replace(b"presentation.main+xml", b"template.main+xml") if n == "[Content_Types].xml" else b))

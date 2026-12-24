@@ -64,6 +64,16 @@ def _head(s, title, sub=""):
         s.text(10.0, 0.5, 2.75, 0.8, [sub], size=14, color=SOFT, align="r", anchor="m")
 
 
+def _number(s):
+    """頁碼：PowerPoint 的頁碼欄位，換順序、加頁會自己更新。用自己的範本時放在範本的頁碼位置（template.TSlide.number）。"""
+    if hasattr(s, "number"):
+        return s.number()
+    s.text(11.95, 7.0, 0.85, 0.4, ["#"], size=14, color=SOFT, align="r", anchor="m")
+    a, b = s.shapes[-1].rsplit("<a:r>", 1)
+    run, rest = b.split("</a:r>", 1)
+    s.shapes[-1] = a + '<a:fld id="{5C1D0A52-7B0E-4E0B-9B7E-6D61796B0001}" type="slidenum">' + run.replace("<a:t>#</a:t>", f"<a:t>{s.deck.slides.index(s) + 1}</a:t>") + "</a:fld>" + rest
+
+
 def _page(deck, title, sub, lines, pics, store, caps=None):
     s = deck.slide(title)
     _head(s, title, sub)
@@ -206,6 +216,8 @@ def build(store, first="", last="", tag="", ids=None, week=False, today=None, st
             lines, pics, k = lines[LINES:], pics[4:], k + 1
     if not deck.slides:
         deck.slide("沒有日誌").text(0.75, 3, 11.8, 1.5, [f"{span} 這段時間沒有日誌" if span else "沒有日誌"], size=24, color=SOFT, align="c")
+    for s in deck.slides:
+        _number(s)
     fd, path = tempfile.mkstemp(prefix="daybook-", suffix=".pptx")
     os.close(fd)
     try:

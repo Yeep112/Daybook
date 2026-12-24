@@ -1145,12 +1145,26 @@
     openDialog(was ? "#" + tag + " 的結論" : "#" + tag + " 結案", function (dlg, dl) {
       var ta = h("textarea", { class: "box-input", rows: "4", maxlength: "2000", "data-first": true, "aria-label": "結論", placeholder: "例如：接觸電阻太大，下一顆改用邊緣接觸", value: was ? was.text : "" });
       ta.addEventListener("input", dl.dirty);
-      if (!was) add(dlg, h("p", { class: "say", text: "寫一句結論，以後翻到就知道（可以空白）。它會收到樣品總覽最下面，日誌和照片都還在，隨時可以重新打開。" }));
+      if (!was) add(dlg, h("p", { class: "say", text: "寫一句結論，以後翻到就知道（可以空白）。它會收到「樣品」最下面，日誌和照片都還在，隨時可以重新打開。" }));
       add(dlg, ta);
+      var todo = was ? { mine: [], shared: [] } : C.closeTodos(S.items(), tag), how = "keep";
+      if (todo.mine.length) {
+        var pickBox = h("div", { class: "left-todos" }), chips = h("div", { class: "chips" });
+        add(pickBox, [h("b", { text: "還有 " + todo.mine.length + " 項沒做" }), h("ul", null, todo.mine.slice(0, 5).map(function (t) { return h("li", { text: t.text }); }), todo.mine.length > 5 ? h("li", { text: "…還有 " + (todo.mine.length - 5) + " 項" }) : null), chips]);
+        [["keep", "留著"], ["done", "一起完成"], ["del", "刪掉"]].forEach(function (p) {
+          add(chips, h("button", { class: "chip", type: "button", "data-how": p[0], "aria-pressed": how === p[0] ? "true" : "false", text: p[1], onclick: function () {
+            how = p[0]; dl.dirty();
+            [].forEach.call(chips.children, function (c) { c.setAttribute("aria-pressed", c.getAttribute("data-how") === how ? "true" : "false"); });
+          } }));
+        });
+        if (todo.shared.length) add(pickBox, h("p", { text: "另外 " + todo.shared.length + " 項也寫到別的編號，會留著。" }));
+        add(dlg, pickBox);
+      }
       add(dlg, h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: was ? "存好" : "結案", onclick: function () {
         var it = C.closeWrite(S.map, tag, ta.value, S.ctx());
         closeDialog();
-        if (it) save([it]).then(function () { toast(was ? "結論改好了" : "#" + tag + " 結案了"); });
+        if (it && how !== "keep") saveMany([it].concat(C.endTodos(todo.mine, how, S.ctx())), "#" + tag + " 結案了，" + (how === "del" ? "刪掉 " : "完成 ") + todo.mine.length + " 項");
+        else if (it) save([it]).then(function () { toast(was ? "結論改好了" : "#" + tag + " 結案了"); });
       } }), h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })));
     });
   }

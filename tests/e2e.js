@@ -961,6 +961,21 @@ async function sampleFlow(kind, browser, base) {
   await page.click('.row.closed button:text-is("重新打開")');
   await page.waitForSelector(".row.closed", { state: "detached" });
   ok(label + "：可以重新打開、復原", true);
+  // 結案時把沒做完的一起完成；一次復原
+  const undone = () => page.evaluate(() => DaybookStore.items().filter((i) => i.t === "todo" && !i.done && (i.tags || []).some((t) => t.toLowerCase() === "a012")).length);
+  const had = await undone();
+  await page.click('.head-tools button:text-is("結案")');
+  eq(label + "：列出沒做完的，預設留著", [await page.locator(".left-todos li").count() > 0, await page.getAttribute('.left-todos [data-how="keep"]', "aria-pressed")], [true, "true"]);
+  await page.click('.left-todos [data-how="done"]');
+  eq(label + "：有待辦的結案視窗沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-結案待辦");
+  await page.click('.dialog button:text-is("結案")');
+  await page.waitForSelector(".row.closed");
+  await until(page, () => /完成 \d+ 項/.test(document.getElementById("toast").textContent));
+  ok(label + "：一起完成了", (await undone()) < had, [had, await undone()]);
+  await page.click('#toast button:text-is("復原")');
+  await page.waitForSelector(".row.closed", { state: "detached" });
+  eq(label + "：一次復原（結案和待辦都回來）", await undone(), had);
 
   // 每週回顧
   await goto(page, base, "#/week");

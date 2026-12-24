@@ -488,3 +488,12 @@ test("這一週七天：逾期的算在今天，做完的算在做完那天", ()
   const at = (x) => d.find((y) => y.date === x);
   assert.deepEqual([at(w.from).done, at(w.from).notes, at(c.today).open], [1, 1, 2]);
 });
+
+test("結案時的待辦：只動只寫這個編號的；重複的不再排下一次；預設留著", () => {
+  const c = ctx(), a = C.makeTodo({ text: "量 #A012", date: c.today, rep: "w" }, c), b = C.makeTodo({ text: "寄 #a012 和 #B034" }, c), d = C.makeTodo({ text: "別的" }, c), e = Object.assign(C.makeTodo({ text: "#A012 做過" }, c), { done: true, doneOn: c.today });
+  const got = C.closeTodos([a, b, d, e], "A012");
+  assert.deepEqual([got.mine.map((x) => x.id), got.shared.map((x) => x.id)], [[a.id], [b.id]]);
+  const [x] = C.endTodos(got.mine, "done", c);
+  assert.deepEqual([x.done, x.doneOn, !!x.rep, x.text], [true, c.today, false, a.text]);
+  assert.equal(C.endTodos(got.mine, "del", c)[0].x, 1);
+});

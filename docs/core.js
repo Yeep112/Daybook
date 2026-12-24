@@ -646,6 +646,17 @@
     return clean(stamp(one, cur || null, ctx));
   }
 
+  /** 結案時還沒做的待辦：{ mine（只寫這個編號的）, shared（也寫到別的編號的：結案時不動它） }。 */
+  function closeTodos(items, tag) {
+    var open = items.filter(function (it) { return it.t === "todo" && !it.done && hasTag(it, tag); });
+    function only(it) { return (it.tags || []).every(function (t) { return t.toLowerCase() === String(tag).toLowerCase(); }); }
+    return { mine: open.filter(only), shared: open.filter(function (it) { return !only(it); }) };
+  }
+  /** how：done 完成、del 刪掉。每週重複的也到此為止，不再排下一次。 */
+  function endTodos(list, how, ctx) {
+    return list.map(function (it) { return how === "del" ? remove(it, ctx) : edit(it, { done: true, doneOn: ctx.today, rep: "" }, ctx); });
+  }
+
   /** 樣品總覽怎麼排：recent 最近動過、name 照編號（A2 在 A10 前面）、open 還沒做的多。 */
   function sortSamples(list, how) {
     function name(a, b) { return a.tag.localeCompare(b.tag, "en", { numeric: true, sensitivity: "base" }); }
@@ -865,7 +876,7 @@
 
   return {
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
+    closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
