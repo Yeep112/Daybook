@@ -84,6 +84,7 @@ class State:
         self.started = time.time()
         self.last_alive = 0.0
         self.bye = 0.0
+        self.gone = {}                       # 剛說要關的視窗（只記最後一個）
         self.windows = {}                    # 開著的視窗：代號 → 最後一次回報的時間（兩個視窗時關掉一個不算全部關了）
         self.raise_window = False
         self.go = {}
@@ -569,8 +570,10 @@ class Handler(BaseHTTPRequestHandler):
         win = body.get("w")
         win = win[:24] if isinstance(win, str) and win else "w"
         if path == "/api/alive":
-            st.last_alive = time.time()
             with st.lock:
+                if win in st.gone and time.time() - st.gone[win] < 3:      # 和「要關了」同時送出、晚一步才處理到的：不算還開著（不然關掉視窗後程式要等十分鐘才結束）
+                    return self._json({"rev": st.store.rev})
+                st.last_alive = time.time()
                 if len(st.windows) < 50 or win in st.windows:
                     st.windows[win] = st.last_alive
             return self._json({"rev": st.store.rev})           # 手機剛同步進來的：畫面看到數字變大就來拿
@@ -579,7 +582,8 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/bye":
             with st.lock:
                 st.windows.pop(win, None)
-            st.bye = time.time()
+                st.bye = time.time()
+                st.gone = {win: st.bye}
             return self._json({})
         if path == "/api/raise":
             st.raise_window = True

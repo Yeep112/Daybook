@@ -1390,6 +1390,116 @@ async function monthlyFlow(kind, browser, base) {
   await ctx.close();
 }
 
+/** 從別的記事本貼上、匯入：自動認步驟，認錯的改得掉。內容全部是編的。 */
+async function tidyFlow(kind, browser, base) {
+  const label = kind + " 匯入、自動整理";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.clock.install({ time: NOW });
+  await page.goto(base);
+  await ready(page);
+  const paste = (sel, plain, html) => page.evaluate(([sel, plain, html]) => {                 // 自己組貼上的事件：測試環境不能碰真的剪貼簿
+    const el = document.querySelector(sel), e = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "clipboardData", { value: { getData: (t) => t === "text/html" ? html || "" : plain, files: [], items: [], types: [] } });
+    if (el.dispatchEvent(e)) { el.setRangeText(plain, el.selectionStart, el.selectionEnd, "end"); el.dispatchEvent(new Event("input", { bubbles: true })); }
+  }, [sel, plain, html]);
+  const saved = () => page.evaluate(() => DaybookStore.items().filter((i) => i.t === "page" && !i.x).map((i) => [i.title, i.text]));
+  const recipe = "示範製程\n\n材料\n- 藥水甲\n\n旋塗 4000 rpm 60 s\n烤 180 °C 3 min\n顯影 60 s\n\n功率：50 W\n流量：40 sccm";
+
+  // 貼在新的一頁：馬上排好，按「調整」可以改
+  await goto(page, base, "#/book/new");
+  await page.click(".page-text");
+  await paste(".page-text", recipe);
+  const want = "# 材料\n\n・藥水甲\n\n1. 旋塗 4000 rpm 60 s\n2. 烤 180 °C 3 min\n3. 顯影 60 s\n\n| 項目 | 數值 |\n| 功率 | 50 W |\n| 流量 | 40 sccm |";
+  eq(label + "：貼上就排好了", [await page.inputValue(".page-title"), await page.inputValue(".page-text")], ["示範製程", want]);
+  await page.click('#toast button:has-text("調整")');
+  await page.waitForSelector(".tidy-row");
+  eq(label + "：用字面猜的有標出來", await page.locator(".tidy .guess").count(), 3);
+  await page.waitForTimeout(700);                                                        // 等下面選單的泡泡停好
+  eq(label + "：看一下的視窗沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-匯入-看一下");
+  await page.locator(".tidy-row", { hasText: "旋塗" }).locator("select").selectOption("p");
+  await page.click(".tidy-more button");
+  eq(label + "：同一段一起改", await page.$$eval(".tidy-row", (l) => l.map((x) => x.dataset.k).join("")), "hppppprr".replace("ppppp", "pppp"));
+  await page.click('.dialog .chip:has-text("自動認的")');
+  await page.locator(".tidy-row", { hasText: "烤" }).locator("select").selectOption("c");
+  await page.click('.dialog button:has-text("套用")');
+  ok(label + "：改過的套用回那一頁", (await page.inputValue(".page-text")).includes("1. 旋塗 4000 rpm 60 s\n   烤 180 °C 3 min\n2. 顯影 60 s"));
+  await page.click('.page-tools button:has-text("寫好了")');
+  await page.waitForSelector(".read");
+  eq(label + "：看的時候是可以打勾的步驟", await page.locator(".read .run-line, .read ol, .read .steps").count() > 0, true);
+  ok(label + "：存好了，看的時候就是可以打勾的步驟", (await saved())[0][0] === "示範製程");
+
+  // 一般的文章、片單照平常的貼，不亂動
+  await goto(page, base, "#/book/new");
+  await page.click(".page-text");
+  await paste(".page-text", "甲片名\n乙片名\n丙片名\n丁片名");
+  eq(label + "：一般的清單照原樣", await page.inputValue(".page-text"), "甲片名\n乙片名\n丙片名\n丁片名");
+  await page.click('.page-tools button:has-text("自動整理")');
+  await page.click('.dialog .chip:has-text("每行一步")');
+  await page.click('.dialog button:has-text("套用")');
+  eq(label + "：自己按「每行一步」就全部變步驟", await page.inputValue(".page-text"), "1. 甲片名\n2. 乙片名\n3. 丙片名\n4. 丁片名");
+
+  // 匯入：網頁格式（Notion、Word、備忘錄複製來的）、檔案
+  await goto(page, base, "#/book");
+  await page.click('.head-tools button:has-text("匯入")');
+  await page.waitForSelector(".tidy-in");
+  await paste(".tidy-in", "示範 甲 乙 丙 欄 值 1 2", '<h2>示範</h2><ol><li>甲<ul><li>乙</li></ul></li><li><b>丙</b></li></ol><table><tr><th>欄</th><th>值</th></tr><tr><td>1</td><td>2</td></tr></table><img src="https://example.com/x.png" onerror="window.__bad=1"><script>window.__bad=1</scr' + 'ipt>');
+  eq(label + "：網頁格式的清單、表格讀得出來", await page.inputValue(".tidy-in"), "# 示範\n\n1. 甲\n   - 乙\n2. 丙\n\n| 欄 | 值 |\n| 1 | 2 |");
+  await page.click('.dialog button:has-text("下一步")');
+  await page.waitForSelector(".tidy-row");
+  eq(label + "：標題自動填好", await page.inputValue(".dialog .box-input"), "示範");
+  await page.click('.dialog button:has-text("存成一頁")');
+  await page.waitForSelector(".read");
+  ok(label + "：貼來的網頁裡的程式和圖都沒有動", await page.evaluate(() => !window.__bad));
+  await goto(page, base, "#/book");
+  const before = (await saved()).length;
+  await page.click('.head-tools button:has-text("匯入")');
+  await page.setInputFiles('.dialog input[type="file"]', [
+    { name: "機台.txt", mimeType: "text/plain", buffer: Buffer.from("1) 開機\n2) 等 5 分鐘\n3) 量測") },
+    { name: "參數.csv", mimeType: "text/csv", buffer: Buffer.from("項目,值\n功率,50 W\n") },
+    { name: "舊筆記.enex", mimeType: "application/xml", buffer: Buffer.from('<?xml version="1.0"?><en-export><note><title>第一則</title><content><![CDATA[<?xml version="1.0"?><!DOCTYPE en-note SYSTEM "x"><en-note><div>早安</div><div><en-todo checked="false"/>量測甲</div></en-note>]]></content></note><note><title>第二則</title><content><![CDATA[<en-note><ol><li>甲</li><li>乙</li></ol></en-note>]]></content></note></en-export>') }]);
+  await until(page, () => /共 4 頁/.test(document.querySelector(".dialog").innerText));
+  for (const w of [320, 390]) { await page.setViewportSize({ width: w, height: 700 }); await page.waitForTimeout(700); eq(label + "：好幾頁一起看，" + w + " 寬沒有超出畫面", await overflow(page), []); }
+  ok(label + "：按鈕看得到，不用捲", await page.evaluate(() => { const r = [...document.querySelectorAll(".dialog .acts button")].pop().getBoundingClientRect(); return r.bottom <= innerHeight; }));
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.click('.dialog button:has-text("下一頁")');
+  await shot(page, kind + "-匯入-好幾頁");
+  await page.click('.dialog button:has-text("存成 4 頁")');
+  await until(page, (n) => DaybookStore.items().filter((i) => i.t === "page" && !i.x).length === n, before + 4);
+  const all = Object.fromEntries(await saved());
+  eq(label + "：四頁都對", [all["機台"], all["參數"], all["第一則"], all["第二則"]], ["1. 開機\n2. 等 5 分鐘\n3. 量測", "| 項目 | 值 |\n| 功率 | 50 W |", "# 早安\n\n・量測甲", "1. 甲\n2. 乙"]);
+  await page.click('#toast button:has-text("復原")');
+  await until(page, (n) => DaybookStore.items().filter((i) => i.t === "page" && !i.x).length === n, before);
+  ok(label + "：匯入可以整批復原", true);
+
+  // 太長的一頁：分成幾頁，不能少字
+  await page.click('.head-tools button:has-text("匯入")');
+  await page.evaluate(() => { document.querySelector(".tidy-in").value = Array.from({ length: 2600 }, (_, i) => (i % 40 ? "" : "\n") + (i % 40 + 1) + ". 第" + i + "步要做的事").join("\n"); });
+  await page.click('.dialog button:has-text("下一步")');
+  await page.click('.dialog button:has-text("存成一頁")');
+  await until(page, () => DaybookStore.items().some((i) => i.t === "page" && /第2599步/.test(i.text)));
+  ok(label + "：太長的分成幾頁，每一步都在", await page.evaluate(() => { const t = DaybookStore.items().filter((i) => i.t === "page" && !i.x).map((i) => i.text).join("\n"); return Array.from({ length: 2600 }, (_, i) => t.includes(". 第" + i + "步要")).every(Boolean); }));
+
+  // 長的一頁：收鍵盤時下面多出一大片空白，不會停在空白的地方（iPhone 錄影 2026-12-25）
+  const long = await page.evaluate(() => DaybookStore.items().find((i) => i.t === "page" && /第2599步/.test(i.text)).id);
+  await goto(page, base, "#/book/" + long);
+  await page.evaluate(() => { document.querySelector(".stage").style.paddingBottom = "2500px"; scrollTo(0, 1e7); });
+  await until(page, () => { const r = document.getElementById("main").lastElementChild.getBoundingClientRect(); return r.bottom > innerHeight * .4 && r.bottom <= innerHeight; });
+  ok(label + "：不會停在一片空白", true);
+  await page.waitForTimeout(600);
+  await page.evaluate(() => scrollTo(0, 3000));
+  await page.waitForTimeout(100);
+  const was = await page.evaluate(() => scrollY);
+  await page.waitForTimeout(700);
+  eq(label + "：平常捲動不會被拉走", await page.evaluate(() => scrollY), was);
+  eq(label + "：畫面沒有錯誤、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
 async function newcomerFlow(kind, browser, base) {
   const label = kind + " 第一次用";
   console.log("手機版（網站）：" + label);
@@ -2224,6 +2334,7 @@ else: open(f, "w").write(a[-1])
         if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "tidy") { await tidyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
@@ -2236,6 +2347,7 @@ else: open(f, "w").write(a[-1])
         await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);
         await monthlyFlow(kind, browser, base);
+        await tidyFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
         await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);

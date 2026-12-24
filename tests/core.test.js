@@ -664,3 +664,53 @@ test("備份檔裡的附檔：只收真的有附在哪一筆的，名字照那�
   assert.deepEqual(C.parseImport(make()).files, {});
   assert.equal(C.parseImport(make()).items.length, 1);
 });
+
+// ---------------------------------------------------------------- 自動整理（docs/tidy.js）：樣本全部是編的
+const T = require("../docs/tidy.js");
+const tidy = (s, o) => { const r = T.read(s, o); return [r.title, T.write(r.lines)]; };
+
+test("自動整理：各種編號、補充、材料、參數", () => {
+  assert.deepEqual(tidy("示範製程\n\n材料：\n- 藥水甲\n- 藥水乙 1:3\n\n步驟\n1. 旋塗 4000 rpm 60 s\n2.烤 180 °C 3 min\n   (不要超過)\n3) 曝光\n   a. 載入檔案\n4、顯影 60 s\n\n功率：50 W\n流量：40 sccm\n\n做完登記"),
+    ["示範製程", "# 材料\n\n・藥水甲\n・藥水乙 1:3\n\n# 步驟\n\n1. 旋塗 4000 rpm 60 s\n2. 烤 180 °C 3 min\n   (不要超過)\n3. 曝光\n   ・載入檔案\n4. 顯影 60 s\n\n| 項目 | 數值 |\n| 功率 | 50 W |\n| 流量 | 40 sccm |\n\n做完登記"]);
+  for (const s of ["Step 1: A\nStep 2: B", "步驟一 A\n步驟二 B", "第一步：A\n第二步：B", "① A\n② B", "（1）A\n（2）B", "１．A\n２．B", "一、A\n二、B", "Step 1\nA\nStep 2\nB"]) assert.equal(tidy(s, { keepTitle: true })[1], "1. A\n2. B", s);
+  assert.equal(tidy("清洗 → 塗佈 → 烤")[1], "1. 清洗\n2. 塗佈\n3. 烤");
+  assert.equal(tidy("一、清洗\n1. 甲\n2. 乙\n二、塗佈\n1. 4000 rpm")[1], "# 清洗\n\n1. 甲\n2. 乙\n\n# 塗佈\n\n1. 4000 rpm");
+  assert.equal(tidy("1. a\n1.1 b\n2. c")[1], "1. a\n   ・b\n2. c");
+});
+
+test("自動整理：沒有編號的看字面猜，會標出來；一般的清單、文章不亂動", () => {
+  const r = T.read("示範機台\nVent the chamber\nLoad the sample\nPump down\nCool 10 min");
+  assert.equal(r.title, "示範機台");
+  assert.deepEqual(T.count(r.lines), { s: 4, r: 0, h: 0, guess: 4 });
+  assert.deepEqual(tidy("番茄湯\n材料\n番茄 2 顆\n作法\n番茄切塊\n小火慢慢來")[1], "# 材料\n\n番茄 2 顆\n\n# 作法\n\n1. 番茄切塊\n2. 小火慢慢來");
+  for (const s of ["甲片名\n乙片名\n丙片名\n丁片名", "今天討論了結果，想再量一次。\n另外這週要換冰箱，記得先問。", "3.5 nm 的膜\n12:30 進腔\n2036-01-02 開會"]) assert.deepEqual(tidy(s), ["", s]);
+  assert.equal(tidy("買菜\n- 牛奶\n- 蛋")[1], "・牛奶\n・蛋");
+});
+
+test("自動整理：表格、手動改、再整理一次不會變", () => {
+  assert.equal(tidy("Run\tT\n1\t1.5\n2\t3.0")[1], "| Run | T |\n| 1 | 1.5 |\n| 2 | 3.0 |");
+  const r = T.read("甲\n乙\n丙", { keepTitle: true }), one = T.change(r.lines, [0], "s"), all = T.change(one, T.mates(r.lines, 0), "s");
+  assert.equal(T.write(one), "1. 甲\n\n乙\n丙");
+  assert.equal(T.write(all), "1. 甲\n2. 乙\n3. 丙");
+  assert.equal(T.write(T.change(all, [1], "x")), "1. 甲\n2. 丙");
+  assert.equal(T.write(T.change(all, [1], "c")), "1. 甲\n   乙\n2. 丙");
+  const kv = T.read("功率：50 W\n時間：30 s", { keepTitle: true }).lines;
+  assert.equal(T.write(T.change(kv, [0, 1], "p")), "功率：50 W\n時間：30 s");
+  const text = tidy("流程\n1. 甲\n   乙\n\n功率：50 W\n時間：30 s\n\n其他")[1];
+  assert.equal(tidy(text, { keepTitle: true })[1], text);
+});
+
+test("自動整理：一個字都不能少", () => {
+  const mark = ["1. ", "2) ", "- ", "Step 3: ", "一、", "", "    ", "| ", "a) ", "1.1 ", "# ", "① "], word = ["spin 4000", "烤 3 min", "功率：50 W", "材料", "12:30", "abc | def", "x\ty\tz", "作法：", "甲 → 乙 → 丙", ""];
+  let sd = 7; const rnd = (k) => { sd = (sd * 1103515245 + 12345) & 0x7fffffff; return sd % k; };
+  for (let i = 0; i < 3000; i++) {
+    const s = Array.from({ length: 1 + rnd(8) }, () => mark[rnd(mark.length)] + word[rnd(word.length)]).join("\n"), out = tidy(s).join("\n");
+    for (const w of ["spin", "烤", "功率", "材料", "abc", "def", "作法", "丙"]) assert.equal(out.split(w).length, s.split(w).length, JSON.stringify([s, out, w]));
+  }
+});
+
+test("匯入的檔案：CSV、文字檔、檔名", () => {
+  assert.deepEqual(T.fromFile("量測 0123456789abcdef0123456789abcdef.csv", '\ufeffa,b\n"1,000","x ""y"""\n'), [{ title: "量測", text: '| a | b |\n| 1,000 | x "y" |' }]);
+  assert.deepEqual(T.fromFile("記事.txt", "一行"), [{ title: "記事", text: "一行", own: true }]);
+  assert.deepEqual(T.fromFile("空的.md", "  \n"), []);
+});

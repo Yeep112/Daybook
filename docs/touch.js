@@ -33,6 +33,7 @@
     vv.addEventListener("resize", look);
     vv.addEventListener("scroll", look);
     doc.addEventListener("focusout", function () { root.setTimeout(look, 60); });
+    ["resize", "touchend", "scroll"].forEach(function (n) { root.addEventListener(n, function () { if (html.classList.contains("kb-open")) root.setTimeout(look, 120); }, { passive: true }); });      // 鍵盤收了、但那一格還留著游標：選單要回來
     doc.addEventListener("focusin", function (e) {
       var el = e.target;
       if (!typing(el) || !T.coarse()) return;
@@ -43,6 +44,24 @@
         if (r.height < vv.height * .6 && (r.bottom > bottom - 12 || r.top < vv.offsetTop + 12)) el.scrollIntoView({ block: "center" });
       }, 350);
     });
+  };
+
+  // ------------------------------------------------------------ 不要停在一片空白：iPhone 收鍵盤時，頁面有時會多出一大段可以捲的空白
+  /** 捲動停下來以後，內容整個在畫面上方外面（或只剩最上面一小截）→ 捲回看得到結尾的地方。手指還按著時不動。 */
+  T.noVoid = function (main) {
+    var vv = root.visualViewport, timer = 0, held = false;
+    function check() {
+      var last = main.lastElementChild;
+      if (held || !last || root.scrollY <= 0) return;
+      var top = vv ? vv.offsetTop : 0, tall = vv ? vv.height : root.innerHeight, end = last.getBoundingClientRect().bottom;
+      if (end >= top + tall * .4) return;
+      root.scrollTo({ top: Math.max(0, root.scrollY + end - (top + tall - 110)), behavior: T.still() ? "auto" : "smooth" });
+    }
+    function soon() { root.clearTimeout(timer); timer = root.setTimeout(check, 180); }
+    root.addEventListener("scroll", soon, { passive: true });
+    if (vv) vv.addEventListener("resize", soon);
+    doc.addEventListener("touchstart", function () { held = true; }, { passive: true });
+    ["touchend", "touchcancel"].forEach(function (n) { doc.addEventListener(n, function (e) { held = e.touches.length > 0; soon(); }, { passive: true }); });
   };
 
   // ------------------------------------------------------------ 往下捲時「＋」讓開，往上捲就回來

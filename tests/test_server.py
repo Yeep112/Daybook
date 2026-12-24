@@ -190,6 +190,9 @@ class ApiTest(ServerCase):
         self.assertGreaterEqual(self.state.bye, self.state.last_alive)
         self.api("POST", "/api/bye", {"w": "wb"})
         self.assertEqual(self.state.windows, {})
+        self.api("POST", "/api/alive", {"w": "wb"})                             # 和「要關了」同時送出、晚到的：不算還開著
+        self.assertEqual(self.state.windows, {})
+        self.assertGreaterEqual(self.state.bye, self.state.last_alive)
         self.api("POST", "/api/alive", {})                                      # 沒帶代號的（舊頁面）也算一個
         self.api("POST", "/api/bye", {"w": 5})
         self.assertEqual(self.state.windows, {})

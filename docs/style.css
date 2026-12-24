@@ -330,7 +330,6 @@ html.fab-away .fab { transform: translateY(90px); opacity: 0; pointer-events: no
 
 /* 打字時（手機鍵盤開著）：選單和＋讓開，小視窗站到鍵盤上面 */
 html.kb-open .nav, html.kb-open .fab { display: none; }
-html.kb-open .stage { padding-bottom: calc(var(--kb, 0px) + 24px); }
 html.kb-open .scrim { bottom: var(--kb, 0px); }
 html.kb-open .dialog { max-height: calc(var(--vvh, 92vh) - 12px); padding-bottom: 14px; }
 html.kb-open .toast { bottom: calc(var(--kb, 0px) + 12px); }
@@ -1020,3 +1019,19 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   .cover { height: 140px; }
 }
 @media (min-width: 1160px) { [data-look="gem"] .side { margin-left: -24px; padding-left: 24px; } }
+
+/* 匯入、自動整理：每一行左邊改是什麼，右邊是字 */
+.tidy-in { min-height: 180px; max-height: 40vh; }
+.tidy { max-height: max(150px, calc(100vh - 450px)); max-height: max(150px, calc(100dvh - 450px)); overflow-y: auto; -webkit-overflow-scrolling: touch; margin: 10px 0 12px; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.tidy-row { display: flex; align-items: flex-start; gap: 10px; padding: 4px 0; min-height: 48px; }
+.tidy-row .pick { flex: none; width: 82px; min-height: 40px; }
+.tidy-text { flex: 1 1 auto; min-width: 0; padding: 9px 0; font-size: 15px; line-height: 1.5; overflow-wrap: anywhere; }
+.tidy-row[data-k="c"] .tidy-text { padding-left: 20px; color: var(--ink-2); }
+.tidy-row[data-k="h"] .tidy-text { font-weight: 600; }
+.tidy-row[data-k="x"] .tidy-text { color: var(--ink-2); text-decoration: line-through; }
+.guess { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 8px; font-size: 12px; color: var(--ink-2); }
+.tidy-more { padding: 0 0 8px 92px; }
+.tidy-turn { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 10px; font-size: 14px; }
+.tidy-raw { white-space: pre-wrap; padding: 10px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
+.dialog .tidy + .acts { margin-top: 0; }
+.dialog .box-input + p.say, .tidy-turn + p.say { margin: 8px 0; }

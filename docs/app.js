@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
   var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [] };
@@ -128,8 +128,10 @@
   }
 
   function grow(el) {
+    var y = root.scrollY;
     el.style.height = "auto";
     el.style.height = Math.max(44, el.scrollHeight) + "px";
+    if (y && root.scrollY !== y) root.scrollTo(0, y);            // 長的一頁：量高度的那一瞬間整頁變短，位置會跳掉
   }
 
   function go(hash) {
@@ -1876,7 +1878,7 @@
     var head = h("header", { class: "sheet-head" },
       h("div", { class: "head-main" }, h("h1", { class: "title", text: "記事本" }),
         h("p", { class: "subtitle", text: "不跟著日期走的：步驟、參數、連結、想到的事" })),
-      !any && !state.bq.trim() ? null : h("div", { class: "head-tools" }, h("button", { class: "btn primary", type: "button", text: "新的一頁", onclick: function () { go("#/book/new"); } })));
+      !any && !state.bq.trim() ? null : h("div", { class: "head-tools" }, h("button", { class: "btn", type: "button", text: "匯入", "aria-label": "從別的記事本匯入", onclick: openImport }), h("button", { class: "btn primary", type: "button", text: "新的一頁", onclick: function () { go("#/book/new"); } })));
     var rows = h("div", { class: "rows" });
     var q = h("input", { class: "line-input", type: "search", "data-keep": "book-q", placeholder: tab === "file" ? "找檔名，或那一筆寫的字" : "找標題或內容", "aria-label": "搜尋記事本", value: state.bq });
     var qTimer = 0;
@@ -1904,6 +1906,117 @@
     if (!list.length) add(rows, state.bq.trim() || any ? hint(state.bq.trim() ? "沒有符合的頁面。" : "還沒有筆記。") : blank("book", "還沒有筆記", "放會一直用到的東西：照著做的步驟、參數、影片網址、想到的點子。邊打邊存，不用按儲存。", "寫第一頁", function () { go("#/book/new"); }));
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
+  }
+
+  // ------------------------------------------------------------ 從別的記事本匯入、自動整理（tidy.js 認，這裡給人看、給人改）
+  var KINDS = [["s", "步驟"], ["c", "補充"], ["r", "表格"], ["h", "小標"], ["p", "文字"], ["x", "不要"]];
+  function kindName(k) { return KINDS.filter(function (x) { return x[0] === k; })[0][1]; }
+  function parseDoc(s, type) { return new root.DOMParser().parseFromString(String(s).replace(/\son[a-z]+\s*=/gi, " data-off="), type); }                 // 只拿來讀字：不會跑裡面的程式、不會抓圖
+  /** 剪貼簿 → 字；有清單、表格、標題的網頁內容先照它的格式排好。 */
+  function pasted(e) {
+    var d = e.clipboardData, html = d ? d.getData("text/html") : "", t = d ? d.getData("text/plain") : "", got = "";
+    if (R.hasShape(html)) try { got = R.fromHtml(parseDoc(html, "text/html").body); } catch (x) { got = ""; }
+    return { text: got.replace(/\s/g, "").length >= t.replace(/\s/g, "").length * .8 ? got : t, plain: t };
+  }
+  function said(lines) {
+    var n = R.count(lines), l = [n.s ? n.s + " 個步驟" : "", n.r ? n.r + " 列表格" : "", n.h ? n.h + " 個小標" : ""].filter(Boolean);
+    return l.length ? "認出 " + l.join("、") : "";
+  }
+
+  /** 看認得對不對、每一行可以改。pages：[{ title, text }]；done([{ title, text }]) 收整理好的。 */
+  function openTidy(pages, done, o) {
+    o = o || {};
+    hideToast();
+    var at = 0, P = pages.map(function (p) { var got = R.read(p.text, { keepTitle: !!p.title && !p.own }); return { title: (!p.own && p.title) || got.title || p.title || "", lines: got.lines, first: got.lines, raw: p.text }; });
+    openDialog(o.name || "看一下認得對不對", function (dlg, d) {
+      d.dirty();
+      var top = h("div"), list = h("div", { class: "tidy" }), yes = h("button", { class: "btn primary", type: "button", "data-first": true, onclick: function () {
+        var out = P.map(function (p) { return { title: p.title, text: p.asIs ? p.raw.replace(/\s+$/, "") : R.write(p.lines) }; });
+        closeDialog(); done(out);
+      } });
+      function paint(hot) {
+        var p = P[at], n = R.count(p.lines), num = 0;
+        top.textContent = ""; list.textContent = "";
+        yes.textContent = o.yes || (P.length > 1 ? "存成 " + P.length + " 頁" : "存成一頁");
+        if (P.length > 1) add(top, h("div", { class: "tidy-turn" }, h("button", { class: "btn small", type: "button", text: "上一頁", disabled: at === 0, onclick: function () { at--; paint(); } }), h("span", { text: "第 " + (at + 1) + " 頁，共 " + P.length + " 頁" }),
+          h("button", { class: "btn small", type: "button", text: "下一頁", disabled: at === P.length - 1, onclick: function () { at++; paint(); } })));
+        if (!o.noTitle) { var t = h("input", { class: "box-input", type: "text", maxlength: String(C.MAX.title), "aria-label": "標題", placeholder: "標題（可以不寫）", value: p.title }); t.addEventListener("input", function () { p.title = t.value; }); add(top, t); }
+        add(top, h("p", { class: "say", text: p.asIs ? "照原本的字，不整理。" : (said(p.lines) || "沒有認出步驟或表格") + "。認錯的按左邊改。" + (n.guess ? "標「猜」的沒有編號，是從字面判斷的。" : "") }));
+        function whole(name, on, fn) { return h("button", { class: "chip", type: "button", "aria-pressed": on ? "true" : "false", text: name, onclick: function () { fn(); paint(); } }); }
+        var every = p.lines.length > 1 && p.lines.every(function (l) { return l.k === "s" || l.k === "x"; });
+        add(top, h("div", { class: "chips" }, whole("自動認的", !p.asIs && p.lines === p.first, function () { p.asIs = false; p.lines = p.first; }),
+          whole("每行一步", !p.asIs && every && p.lines !== p.first, function () { p.asIs = false; p.lines = R.change(p.first, p.first.map(function (l, i) { return i; }), "s"); }),
+          whole("照原本的字", !!p.asIs, function () { p.asIs = true; })));
+        if (p.asIs) { add(list, h("div", { class: "tidy-raw", text: p.raw })); return; }
+        p.lines.slice(0, 500).forEach(function (l, i) {
+          if (l.k === "s") num++; else if (l.k !== "c" && l.k !== "x") num = 0;
+          var pickKind = h("select", { class: "pick", "aria-label": "這一行是什麼：" + l.t.slice(0, 20) }, KINDS.map(function (k) { return h("option", { value: k[0], text: k[1] }); }));
+          pickKind.value = l.k;
+          pickKind.addEventListener("change", function () {
+            var was = R.mates(p.lines, i), k = pickKind.value, y = list.scrollTop;
+            p.lines = R.change(p.lines, [i], k);
+            paint({ i: i, k: k, more: was }); list.scrollTop = y;
+          });
+          add(list, h("div", { class: "tidy-row", "data-k": l.k }, pickKind, h("div", { class: "tidy-text" }, l.k === "s" ? h("b", { text: num + ". " }) : null, l.cells ? l.cells.join("　｜　") : l.t, l.k === "s" && !l.sure ? h("span", { class: "guess", text: "猜" }) : null)));
+          if (hot && hot.i === i && hot.more.length) add(list, h("div", { class: "tidy-more" }, h("button", { class: "btn small", type: "button", text: "同一段另外 " + hot.more.length + " 行也改成「" + kindName(hot.k) + "」", onclick: function () { var y = list.scrollTop; p.lines = R.change(p.lines, hot.more, hot.k); paint(); list.scrollTop = y; } })));
+        });
+        if (p.lines.length > 500) add(list, h("p", { class: "say small", text: "後面還有 " + (p.lines.length - 500) + " 行，照自動認的放進去，存好以後可以再改。" }));
+      }
+      add(dlg, [top, list, h("div", { class: "acts" }, yes, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+      paint();
+    });
+  }
+
+  /** 太長的一頁拆開（一頁有字數上限）：在空行的地方拆，不會少字。 */
+  function parts(p) {
+    var out = [], cur = "", max = C.MAX.text - 200;
+    p.text.split("\n\n").forEach(function (b) {
+      while (b.length > max) { if (cur) { out.push(cur); cur = ""; } out.push(b.slice(0, max)); b = b.slice(max); }
+      if (cur && cur.length + b.length + 2 > max) { out.push(cur); cur = b; } else cur = cur ? cur + "\n\n" + b : b;
+    });
+    if (cur.trim()) out.push(cur);
+    return out.map(function (t, i) { return { title: (p.title || "").slice(0, C.MAX.title - 8) + (out.length > 1 ? "（" + (i + 1) + "）" : ""), text: t }; });
+  }
+  function savePages(list) {
+    var made = [];
+    list.forEach(function (p) { parts(p).forEach(function (x) { var it = C.makePage(x, S.ctx()); if (it) made.push(it); }); });
+    if (!made.length) { toast("沒有東西可以存"); return; }
+    save(made);
+    toast(made.length > 1 ? "匯入了 " + made.length + " 頁" : "存好了", "復原", function () { save(made.map(function (it) { return C.remove(S.map[it.id] || it, S.ctx()); })); go("#/book"); });
+    go(made.length === 1 ? "#/book/" + made[0].id : "#/book");
+  }
+
+  function openImport() {
+    openDialog("從別的記事本匯入", function (dlg) {
+      var ta = h("textarea", { class: "box-input tidy-in", "data-first": true, "aria-label": "貼上內容", placeholder: "在別的 App 全選、複製，貼在這裡" });
+      var input = h("input", { type: "file", multiple: true, accept: ".txt,.md,.markdown,.csv,.tsv,.html,.htm,.enex,text/plain,text/markdown,text/csv,text/html", hidden: true });
+      ta.addEventListener("paste", function (e) {
+        var got = pasted(e);
+        if (!got.text || got.text === got.plain) return;
+        e.preventDefault();
+        ta.setRangeText(got.text, ta.selectionStart, ta.selectionEnd, "end");
+      });
+      input.addEventListener("change", function () {
+        var files = [].slice.call(input.files), bad = [];
+        Promise.all(files.map(function (f) {
+          return new Promise(function (ok) {
+            if (f.size > 20 * 1048576) { bad.push(f.name); ok([]); return; }
+            var r = new root.FileReader();
+            r.onload = function () { try { var got = R.fromFile(f.name, r.result, parseDoc); if (!got.length) bad.push(f.name); ok(got); } catch (e) { bad.push(f.name); ok([]); } };
+            r.onerror = function () { bad.push(f.name); ok([]); };
+            r.readAsText(f);
+          });
+        })).then(function (all) {
+          var list = Array.prototype.concat.apply([], all);
+          if (list.length) openTidy(list, savePages);
+          if (bad.length) toast("讀不出內容：" + bad.slice(0, 3).join("、") + (bad.length > 3 ? "…" : ""));
+        });
+      });
+      add(dlg, [h("p", { class: "say", text: "會自動認出步驟、表格和小標，下一步可以改。只在這台裝置上處理，不連網。" }), ta, input,
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "下一步", onclick: function () { if (!ta.value.trim()) { toast("先貼上內容，或選檔案"); ta.focus(); return; } openTidy([{ title: "", text: ta.value }], savePages); } }),
+          h("button", { class: "btn", type: "button", text: "選檔案…", onclick: function () { input.click(); } }), h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })),
+        h("p", { class: "say small", text: "檔案可以選 txt、Markdown、CSV、網頁檔、Evernote 的 .enex，一次可以選好幾個。照片裡的字認不出來。" })]);
+    });
   }
 
   // ------------------------------------------------------------ 影片、連結：哪一頁、哪一筆日誌裡的都在這裡
@@ -2129,9 +2242,9 @@
       var made = C.makePage({ title: editor.title, text: editor.text, tpl: editor.tpl }, S.ctx());
       if (!made) return;
       editor.id = made.id;
-      state.pageId = state.pageEdit = made.id;
       save([made]);
-      try { root.history.replaceState(null, "", "#/book/" + made.id); } catch (e) { /* 網址沒換也沒關係 */ }
+      if (/^#\/book\/new/.test(root.location.hash)) state.pageId = state.pageEdit = made.id;                 // 已經按去別頁了：只存，不把網址拉回來
+      if (state.pageId === made.id) try { root.history.replaceState(null, "", "#/book/" + made.id); } catch (e) { /* 網址沒換也沒關係 */ }
       editor.onCreated();
     }
     editor.say("已儲存");
@@ -2230,9 +2343,27 @@
       var ins = "\n" + m[1] + (+m[2] + 1) + ". ";
       put({ text: s.slice(0, at) + ins + s.slice(at), from: at + ins.length, to: at + ins.length });
     });
-    text.addEventListener("paste", function (e) {              // Excel、網頁的表格貼進來就是表格
+    text.addEventListener("paste", function (e) {              // Excel、網頁的表格貼進來就是表格；好幾行的先自動認步驟、表格、小標
       var t = C.fromTabs(e.clipboardData && e.clipboardData.getData("text/plain"));
-      if (!t) return;
+      if (!t) {
+        var clip = pasted(e), got, tidy, a0 = text.selectionStart, s0 = text.value, whole = !s0.trim(), ttl = title.value;
+        if (clip.text.trim().split("\n").length < 3) return;
+        if (s0.slice(s0.lastIndexOf("\n", a0 - 1) + 1, a0).trim() && s0.slice(text.selectionEnd).split("\n")[0].trim()) return;      // 貼在一行字的中間：照平常的貼
+        got = R.read(clip.text, { keepTitle: !whole || !!ttl.trim() });
+        tidy = R.write(got.lines);
+        if (!said(got.lines) || (tidy === clip.plain.trim() && !got.title)) return;
+        e.preventDefault();
+        if (s0.length + tidy.length > C.MAX.text) { openTidy([{ title: "", text: clip.text }], savePages); return; }       // 一頁放不下：分成幾頁，不能少字
+        var before = s0.slice(0, a0).replace(/\n*$/, ""), after = s0.slice(text.selectionEnd).replace(/^\n+/, "");
+        var place = function (body) { var p2 = (before ? before + "\n\n" : "") + body; return { text: p2 + (after ? "\n\n" + after : ""), from: p2.length, to: p2.length }; };
+        if (got.title) title.value = got.title;
+        put(place(tidy));
+        toast(said(got.lines), "調整", function () {
+          if (editor !== here) return;
+          openTidy([{ title: "", text: clip.text }], function (l) { if (editor !== here) return; if (whole && !ttl.trim() && l[0].title) title.value = l[0].title; put(place(l[0].text)); }, { yes: "套用" });
+        });
+        return;
+      }
       e.preventDefault();
       var a = text.selectionStart, s = text.value, pre = s.slice(0, a).replace(/\n*$/, ""), piece = (pre ? pre + "\n\n" : "") + t + "\n";
       put({ text: piece + "\n" + s.slice(text.selectionEnd).replace(/^\n+/, ""), from: piece.length, to: piece.length });
@@ -2257,6 +2388,9 @@
       toolBtn("book", "小標題", function () {
         var s = text.value, a = s.lastIndexOf("\n", text.selectionStart - 1) + 1, on = /^#{1,3}\s/.test(s.slice(a)), at = text.selectionStart;
         put({ text: s.slice(0, a) + (on ? s.slice(a).replace(/^#{1,3}\s+/, "") : "# " + s.slice(a)), from: on ? Math.max(a, at - 2) : at + 2, to: on ? Math.max(a, at - 2) : at + 2 });
+      }), toolBtn("todos", "自動整理", function () {                                                   // 已經寫好的一頁：認一次，看過再套用
+        if (!text.value.trim()) { toast("先寫幾行，或把別的地方的內容貼進來"); return; }
+        openTidy([{ title: title.value, text: text.value }], function (l) { if (editor !== here) return; if (!title.value.trim() && l[0].title) title.value = l[0].title; put({ text: l[0].text, from: l[0].text.length, to: l[0].text.length }); }, { yes: "套用", noTitle: true });
       }), h("span", { class: "grow" }), h("button", { class: "btn small primary", type: "button", text: "寫好了", onclick: function () {
         flushEditor();
         var cur = editor && editor.id ? S.map[editor.id] : null;
@@ -2269,7 +2403,7 @@
       if (!empty || starts.firstChild) return;
       add(starts, [h("span", { class: "say small", text: "從這裡開始：" }), h("button", { class: "chip", type: "button", text: W.sop.name, onclick: function () { put({ text: W.sop.text, from: W.sop.text.indexOf("1. ") + 3, to: W.sop.text.indexOf("1. ") + 3 }); } }),
         h("button", { class: "chip", type: "button", text: W.par.name, onclick: function () { tools.children[1].click(); } }),
-        h("button", { class: "chip", type: "button", text: "貼上備忘錄的內容", onclick: function () { text.focus(); toast("在下面長按 → 貼上。貼好後，游標點在步驟那一段，按「步驟」就會自動編號"); } })]);
+        h("button", { class: "chip", type: "button", text: "貼上別的記事本", onclick: function () { flushEditor(); openImport(); } })]);
     }
     paintStart();
     title.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); text.focus(); } });
@@ -3177,6 +3311,7 @@
     applySize();
     try { root.history.scrollRestoration = "manual"; } catch (e) { /* 舊的瀏覽器 */ }
     T.keyboard();
+    T.noVoid($main);
     T.scrollAway();
     T.press();
     lens = T.lens(doc.getElementById("nav"));

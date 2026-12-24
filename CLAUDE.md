@@ -94,7 +94,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -169,6 +169,14 @@
     - `daybook/` 不能為了新功能需要連網；鎖住之後 `python-locked` 連不出去，要連的一定要是別的程式、而且使用者按了才開（`/api/open-link`）。
     - 只有 `tools/lock.py` 會加、拿掉規則，而且是使用者自己按 Windows 的「是」。畫面說「擋著」一定要是真的（`lock.status`），不確定就說沒有擋住。
     - `tools/lock_check.py` 在雲端的 Windows 真的加規則、真的試連、真的跳視窗按 Y，每一版都要過。
+
+41. 自動整理、匯入（v0.20.0，`docs/tidy.js`）：
+    - 只用規則認，在裝置上跑；不連網、不接 AI。結果是一般的字（第 35 條），不加新的欄位。
+    - **一個字都不能少**：認不出來就當一般的字；`tests/core.test.js` 用亂數組合檢查。編號、項目符號可以換寫法，其他的字不能動。
+    - 沒有編號、從字面猜的（`sure: false`）一定要標「猜」、給人改；像片單、買菜清單這種不要自己變成步驟。放寬猜的規則時，先加「不該變」的例子。
+    - 別的地方來的 HTML 只用 `DOMParser` 讀字（不會跑程式、不會抓圖），不能放進畫面。
+    - 使用者貼來的真的內容不能拿來當例子，自己編。
+42. 手機鍵盤（v0.20.0）：iPhone、Android 自己會讓出鍵盤的高度，頁面底下不要再加一次（`html.kb-open .stage`），不然會多出一大片空白。`T.noVoid`：捲動停下來時內容整個在外面，就捲回看得到結尾的地方。
 
 ### 測試（交付前全部要過）
 
