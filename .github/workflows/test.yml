@@ -11,21 +11,21 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        v: [newcss, oldcss, nav5, noveil, nojit, gdb]
+        v: [fix-a, fix-b, was-new, fix-new]
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@${{ endsWith(matrix.v, '-new') && 'latest' || '1.49.1' }}
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit > /dev/null
           python3 probe/variant.py ${{ matrix.v }}
           git diff --stat
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=webkit E2E_ONLY=touch
           if [ "${{ matrix.v }}" = nojit ]; then export JSC_useJIT=0; fi
           if [ "${{ matrix.v }}" = gdb ]; then sudo apt-get install -y gdb > /dev/null 2>&1; ulimit -c unlimited; sudo sysctl -w kernel.core_pattern=/tmp/core.%e.%p; fi
-          for r in 1 2 3 4 5 6 7 8; do
-            if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE ${{ matrix.v }} ok"; else echo "PROBE ${{ matrix.v }} BAD $(grep -a '✗\|Error\|closed' /tmp/o.txt | head -2 | tr '\n' ' ' | cut -c1-150)"; fi
+          for r in 1 2 3 4 5 6 7 8 9 10; do
+            if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE ${{ matrix.v }} ok"; else echo "PROBE ${{ matrix.v }} BAD $(grep -a '✗\|Error\|closed' /tmp/o.txt | head -2 | tr '\n' ' ' | cut -c1-260)"; fi
           done
           for c in /tmp/core.*; do [ -f "$c" ] || continue; ls -la $c; X=$(file $c | sed "s/.*execfn: '\([^']*\)'.*/\1/"); gdb -batch -ex bt -ex 'info threads' "$X" $c 2>/dev/null | grep -a '^#\|signal' | head -40 | sed 's/^/STACK /'; break; done

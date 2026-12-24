@@ -31,3 +31,6 @@ if v=='oldcss':
     subprocess.run(['git','checkout',OLD,'--','docs/style.css'],check=True); ed('tests/e2e.js',lambda s:LOOP.sub('',s))
 if v=='nav5': ed('docs/index.html',lambda s:re.sub(r'    <a href="#/samples".*?</a>\n','',s))
 if v=='noveil': ed('docs/app.js',lambda s:re.sub(r'    doc\.documentElement\.style\.setProperty\("--veil".*?\n','',s).replace('else el.style.removeProperty(k);',''))
+
+if v.startswith('fix'): subprocess.run(['cp','probe/app.fix.js','docs/app.js'],check=True)
+subprocess.run(['cp','probe/e2e.fix.js','tests/e2e.js'],check=True)
