@@ -7,25 +7,22 @@ permissions:
 jobs:
   probe:
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        v: [same, nocanvas, nogemloop, oldmore, nocache, nolayer]
     steps:
       - uses: actions/checkout@v5
         with: { fetch-depth: 0 }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
       - run: |
-          git worktree add old 52ab92c725d6c17328cd4247d6ffc8e7153717e4
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit > /dev/null
-          rm -rf nohas nolook noeye
-          for d in nohas nolook noeye; do mkdir $d; cp -r docs tests tools daybook yeep.json release.json $d/; done
-          sed -i '/rows:has(.blank)/d' nohas/docs/style.css
-          sed -i 's/did\[0\] || did\[1\] ? null : h("div", { class: "first-look" }/true ? null : h("div", { class: "first-look" }/' nolook/docs/app.js
-          sed -i 's/    watchDeck();//' noeye/docs/app.js
-          for d in nohas nolook noeye; do diff -rq docs $d/docs || true; done
+          python3 probe/variant.py ${{ matrix.v }}
+          git diff --stat
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=webkit E2E_ONLY=touch
-          for r in 1 2 3 4 5 6; do
-            for d in . nohas nolook noeye; do
-              (cd $d; if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE $r $d ok"; else echo "PROBE $r $d BAD $(grep -a '✗\|Error\|closed' /tmp/o.txt | head -2 | tr '\n' ' ' | cut -c1-110)"; fi)
-            done
+          for r in 1 2 3 4 5 6 7 8; do
+            if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE ${{ matrix.v }} ok"; else echo "PROBE ${{ matrix.v }} BAD $(grep -a '✗\|Error\|closed' /tmp/o.txt | head -2 | tr '\n' ' ' | cut -c1-150)"; fi
           done
