@@ -96,6 +96,18 @@ jobs:
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=chromium,webkit E2E_PYTHON=python node tests/e2e.js shots
 
+      - uses: actions/setup-node@v4
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        with:
+          node-version: "22"
+
+      - name: 隱私檢查（Windows 用真的 Edge、Linux 用 Chrome：錄下整個瀏覽器連過的地方，打的字不能跑出去；沒過就不能發佈）
+        if: runner.os == 'Linux' || (runner.os == 'Windows' && matrix.python == '3.12')
+        shell: bash
+        run: |
+          [ -d "$RUNNER_TEMP/pw/node_modules/playwright" ] || PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.66.1
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_PYTHON=python node tools/net_audit.js
+
       - name: 真的開一次視窗（Windows：Edge 的 App 視窗、工作列身分、截圖；只看結果，不擋發佈）
         if: runner.os == 'Windows' && matrix.python == '3.12'
         continue-on-error: true

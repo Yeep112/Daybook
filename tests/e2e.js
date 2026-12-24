@@ -1841,7 +1841,13 @@ async function pcFlow(browser) {
     ok("電腦版：按原文到附它的那一頁，有附檔的頁先看", true);
     for (const i of fs.readdirSync(box)) fs.utimesSync(path.join(box, i), new Date(Date.now() - 3 * 86400000), new Date(Date.now() - 3 * 86400000));
     // 備份檔連附檔一起：不勾沒有、勾了有；檔不見了匯入放得回來，還在的不動
+    ok("電腦版：打字的地方都關掉雲端拼字、寫作建議", await page.evaluate(() => { const t = document.createElement("textarea"); document.body.appendChild(t); const ok = t.spellcheck === false && (!("writingSuggestions" in t) || t.writingSuggestions === "false"); t.remove(); return ok; }));
     await goto(page, base, "#/settings");
+    await page.click('#who-sees [role="button"]');
+    ok("電腦版：說得出誰看得到資料", await page.isVisible("#who-sees .who"));
+    eq("電腦版：誰看得到那一段沒有超出畫面", await overflow(page), []);
+    await page.evaluate(() => document.getElementById("who-sees").scrollIntoView());
+    await shot(page, "電腦版-誰看得到");
     const pack = async (all) => {
       await page.click('button:has-text("匯出備份檔")');
       await page.waitForSelector(".dialog .check-line");

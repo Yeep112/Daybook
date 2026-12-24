@@ -98,7 +98,7 @@ class State:
 
     def info(self) -> dict:
         folder = self.store.folder
-        return {"version": __version__, "device": self.store.device, "dataDir": folder, "hubTheme": hub.theme(),
+        return {"version": __version__, "device": self.store.device, "dataDir": folder, "place": paths.place(folder), "hubTheme": hub.theme(),
                 "phoneUrl": paths.phone_url(), "apps": hub.friends(),
                 "template": str(self.settings.get("template") or "") if os.path.isfile(template.file_path()) else "",
                 "background": bool(self.settings.get("background")), "stay": self.stay, "canStay": bool(self.auto and self.auto.supported()),

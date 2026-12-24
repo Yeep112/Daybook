@@ -2918,6 +2918,27 @@
     return box;
   }
 
+  var PLACE = {                                                // 資料夾放的地方，別人可能看得到（paths.place）
+    sync: "這個資料夾會同步：看得到這個同步空間的人（一起用的人、管理的人），也打得開你的日誌。",
+    net: "這是網路上的資料夾：有這個資料夾權限的人，也打得開你的日誌。",
+    open: "這個位置不在你的 Windows 帳號資料夾裡：用這台電腦其他帳號的人可能打得開。放回預設位置就只有你的帳號看得到。"
+  };
+
+  /** 誰看得到我的資料：照這台裝置現在的設定寫，不寫做不到的保證。 */
+  function whoSees() {
+    var box = h("div", { class: "set", id: "who-sees" }, h("h2", { text: "誰看得到我的資料" })), info = S.info || {}, pc = S.mode === "pc", body = h("div", { hidden: true }), open = false;
+    function say(b, t) { return h("li", null, h("b", { text: b }), "　" + t); }
+    add(body, h("ul", { class: "who" },
+      say("Daybook 的作者、別的使用者", "看不到。沒有帳號、沒有伺服器，內容不會傳給我們。"),
+      say("Yeep Hub 和它的 AI 連線", pc ? "看不到內容。卡片上只有今天幾項待辦這種數字，AI 連這個數字都拿不到。" : "碰不到這支手機。"),
+      say(pc ? "拿得到這台電腦的人" : "拿得到這支手機的人", pc ? "用你的 Windows 帳號就打得開，內容沒有加密。離開座位按 Windows 鍵＋L 鎖起來。" : "手機解鎖就看得到。手機密碼不要好猜，自動鎖定設短一點。"),
+      say("AI 程式", pc ? "你讓它讀這台電腦的檔案、看你的螢幕，它就可能看得到。不要把上面那個資料夾連給它，用 AI 操作電腦時先關掉 Daybook。" : "你把畫面截圖、匯出的檔案傳給它，它才看得到。"),
+      say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。")));
+    var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body", text: "看是哪些人、怎麼預防" })), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
+    add(box, [fold, body]);
+    return box;
+  }
+
   function viewSettings() {
     var head = h("header", { class: "sheet-head" }, h("div", { class: "head-main" }, h("h1", { class: "title", text: "設定" })));
     var box = h("div");
@@ -2938,6 +2959,7 @@
       add(box, h("div", { class: "set" }, h("h2", { text: "資料放在這台電腦的哪裡" }),
         h("p", { text: "待辦、日誌、記事本都存在下面這個資料夾，不會上傳。把它換到 Synology Drive 這類同步資料夾，家裡和實驗室的電腦就會看到同一份。" }),
         h("p", { class: "path", text: info.dataDir || "" }),
+        PLACE[info.place] ? h("p", { class: "due-say", text: PLACE[info.place] }) : null,
         h("div", { class: "acts" },
           h("button", { class: "btn", type: "button", text: "打開資料夾", onclick: function () { S.pc.openFolder().catch(function () { toast("打不開資料夾"); }); } }),
           h("button", { class: "btn", type: "button", text: "換資料夾…", onclick: function () {
@@ -2983,6 +3005,7 @@
             h("li", { text: "Android：按瀏覽器右上角的選單，選「安裝應用程式」或「加到主畫面」。" })))));
     }
 
+    add(box, whoSees());
     if (S.mode === "pc") add(box, [photoSpace(), fileSpace()]); else if (!S.demo) add(box, phoneSpace());
     var fileInput = h("input", { type: "file", accept: ".json,application/json", hidden: true, "aria-label": "選備份檔" });
     fileInput.addEventListener("change", function () { if (fileInput.files && fileInput.files[0]) importFile(fileInput.files[0]); fileInput.value = ""; });

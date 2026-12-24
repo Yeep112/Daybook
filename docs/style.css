@@ -239,6 +239,9 @@ main { outline: none; }
 .set p { color: var(--ink-2); font-size: 14px; margin-bottom: 10px; }
 .set p.path { font-family: var(--num); color: var(--ink); background: var(--wash); border-radius: 6px; padding: 8px 10px; user-select: all; }
 .set .acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.who { margin: 6px 0 0; padding-left: 20px; color: var(--ink-2); font-size: 14px; line-height: 1.7; }
+.who li { margin-bottom: 6px; }
+.who b { color: var(--ink); }
 .set ol { margin: 0 0 10px; padding-left: 22px; color: var(--ink-2); font-size: 14px; }
 
 /* ------------------------------------------------------------------ 小視窗（手機從下面上來，寬螢幕在中間） */

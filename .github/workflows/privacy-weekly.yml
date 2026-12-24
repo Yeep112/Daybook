@@ -1,0 +1,37 @@
+# 每週用雲端當時最新的瀏覽器再錄一次連線：程式沒改，瀏覽器自己多了新功能（雲端拼字、AI 寫作…）也抓得到。
+# 只用編的資料。這個 repo 是公開的，不算 GitHub Actions 的額度。看法和處理方式：docs/隱私.md「滾動調整」。
+name: 每週隱私檢查
+
+on:
+  schedule:
+    - cron: "17 20 * * 6"        # 台灣星期日 04:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    env:
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: 錄下整個瀏覽器連過的地方
+        shell: bash
+        run: |
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.66.1
+          NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_PYTHON=python node tools/net_audit.js

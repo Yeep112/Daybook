@@ -284,6 +284,16 @@ class PageTest(unittest.TestCase):
 
 
 class PrivacyTest(unittest.TestCase):
+    def test_the_browser_never_gets_to_send_what_is_typed(self):
+        """雲端拼字、寫作建議、翻譯：整頁關掉，任何一格都不能自己打開（真的錄連線在 tools/net_audit.js，雲端的 Windows 用 Edge 跑）。"""
+        tag = re.search(r"<html[^>]*>", read("docs/index.html")).group(0)
+        for want in ('translate="no"', 'spellcheck="false"', 'writingsuggestions="false"'):
+            self.assertIn(want, tag)
+        for name in os.listdir(os.path.join(ROOT, "docs")):
+            if name.endswith((".js", ".html")):
+                self.assertIsNone(re.search(r"""(spellcheck|writingsuggestions)["']?\s*[:=]\s*["']?true""", read("docs/" + name), re.I), name)
+        self.assertIn("tools/net_audit.js", read(".github/workflows/test.yml"))
+
     def test_no_personal_data_can_be_committed(self):
         ignore = read(".gitignore")
         for pattern in ("daybook-*.jsonl", "daybook-backup-*", "/data/", "/backup/", "settings.json", "owner_profile.json", "*.db"):

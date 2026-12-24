@@ -299,6 +299,20 @@ class PhoneApiTest(PhoneCase):
 
 
 class PrivacyTest(unittest.TestCase):
+    def test_says_when_other_people_could_open_the_folder(self):
+        def win(p, env=None):
+            return paths.place(p, "win32", env or {}, "C:\\Users\\me")
+        self.assertEqual(win("C:\\Users\\me\\AppData\\Local\\Daybook\\data"), "")
+        self.assertEqual(win("c:\\users\\ME\\Documents\\日誌"), "")
+        self.assertEqual(win("C:\\Users\\me2\\x"), "open")
+        self.assertEqual(win("D:\\日誌"), "open")
+        self.assertEqual(win("D:\\SynologyDrive\\日誌"), "sync")
+        self.assertEqual(win("C:\\Users\\me\\OneDrive - Lab\\x"), "sync")
+        self.assertEqual(win("E:\\cloud\\x", {"OneDrive": "E:\\Cloud"}), "sync")
+        self.assertEqual(win("\\\\nas\\share\\x"), "net")
+        self.assertEqual(paths.place("/Users/me/Dropbox/x", "darwin", {}, "/Users/me"), "sync")
+        self.assertEqual(paths.place("/Users/me/Library/x", "darwin", {}, "/Users/me"), "")
+
     def test_links_stay_outside_the_data_folder(self):
         self.assertNotIn(os.path.normcase(paths.default_data_dir()), os.path.normcase(os.path.join(paths.home(), "links.json")))
 

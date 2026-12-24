@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import json
+import ntpath
 import os
+import posixpath
 import re
 import secrets
 import socket
@@ -63,6 +65,25 @@ def save_settings(data: dict) -> None:
 
 def default_data_dir() -> str:
     return os.path.join(home(), "data")
+
+
+_SYNCED = re.compile(r"^(onedrive.*|dropbox.*|google ?drive.*|googledrive|my drive|我的雲端硬碟|synologydrive.*|synology drive.*|cloudstation.*|icloud ?drive|iclouddrive|mobile documents|nextcloud|box|box sync|mega|pcloud.*|坚果云|堅果雲)$", re.I)
+
+
+def place(folder, platform=None, env=None, user=None) -> str:
+    """資料夾放在什麼地方（只看路徑，畫面拿來提醒「誰看得到」）：
+    "sync" 會同步的資料夾、"net" 網路上的資料夾、"open" 這台電腦的其他帳號可能打得開（Windows：不在使用者自己的資料夾裡）、"" 只有自己。"""
+    win = (platform or sys.platform).startswith("win")
+    env = os.environ if env is None else env
+    mod = ntpath if win else posixpath
+    here = mod.normcase(mod.normpath(str(folder)))
+    if win and here.startswith("\\\\"):
+        return "net"
+    roots = [env.get(k) for k in ("OneDrive", "OneDriveCommercial", "OneDriveConsumer")]
+    if any(r and (here + mod.sep).startswith(mod.normcase(mod.normpath(r)) + mod.sep) for r in roots) or any(_SYNCED.match(p) for p in re.split(r"[\\/]", str(folder))):
+        return "sync"
+    mine = mod.normcase(mod.normpath(user or os.path.expanduser("~")))
+    return "open" if win and not (here + mod.sep).startswith(mine + mod.sep) else ""
 
 
 def data_dir(settings=None) -> str:
