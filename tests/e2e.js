@@ -63,6 +63,7 @@ function watch(page, label, base, problems) {
     problems.push(label + " console: " + m.text());
   });
   page.on("pageerror", (e) => problems.push(label + " pageerror: " + e.message));
+  page.on("crash", () => console.log("  ✗ " + label + " 分頁當掉：" + page.url()));
   page.on("request", (r) => { const u = r.url(); if (!u.startsWith(base) && !u.startsWith("data:") && !u.startsWith("blob:")) problems.push(label + " 連到別的地方：" + u); });
 }
 
@@ -110,7 +111,8 @@ async function ready(page) {
   try { await page.waitForSelector("html[data-ready]"); } catch (e) {
     const at = await Promise.race([page.evaluate(() => JSON.stringify({ state: document.readyState, stage: self.DaybookStore && DaybookStore.stage, main: (document.getElementById("main") || {}).childElementCount,
       scripts: ["DaybookCore", "DaybookStore", "DaybookSync", "DaybookTouch", "DaybookShare", "DaybookDemo"].filter((k) => !self[k]), sw: !!(navigator.serviceWorker && navigator.serviceWorker.controller), url: location.href })), new Promise((r) => setTimeout(() => r("頁面沒有回應"), 5000))]);
-    throw new Error("畫面沒有出來：" + at);
+    const timer = await Promise.race([page.evaluate(() => new Promise((r) => setTimeout(() => r("會動"), 200))), new Promise((r) => setTimeout(() => r("不會動"), 5000))]).catch(() => "?");      // 計時器都不動＝瀏覽器把整頁暫停了，不是程式卡住
+    throw new Error("畫面沒有出來：" + at + " 計時器：" + timer);
   }
 }
 async function goto(page, base, hash) {
@@ -1727,6 +1729,7 @@ else: open(f, "w").write(a[-1])
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
+        if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }

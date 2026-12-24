@@ -1647,7 +1647,10 @@
     if (tone === "pic" && S.getPref("bg", "") === "1") try { mine = JSON.parse(S.getPref("pic-hue", "")); } catch (e) { /* 還沒算過 */ }
     el.setAttribute("data-tone", mine ? "pic" : pick(TONES, tone));
     var set = mine && isFinite(mine.h) && isFinite(mine.s) ? Z.colors(+mine.h, +mine.s, t === "dark") : {};      // 跟著圖片：整套顏色從圖裡來
-    Object.keys(Z.colors(0, 0, false)).forEach(function (k) { if (set[k]) el.style.setProperty(k, set[k]); else el.style.removeProperty(k); });
+    Object.keys(Z.colors(0, 0, false)).forEach(function (k) {                    // 有變才動：動 <html> 的變數，整頁都要重算
+      if ((set[k] || "") === el.style.getPropertyValue(k)) return;
+      if (set[k]) el.style.setProperty(k, set[k]); else el.style.removeProperty(k);
+    });
     var meta = doc.querySelector('meta[name="theme-color"]');
     if (meta) meta.setAttribute("content", root.getComputedStyle(el).getPropertyValue("--top").trim() || "#ffffff");
   }
@@ -2036,7 +2039,7 @@
     $bg.hidden = !on;
     doc.documentElement.classList.toggle("has-bg", on);
     img.style.opacity = String(Math.max(8, Math.min(60, +S.getPref("bg-see", "24") || 24)) / 100);
-    doc.documentElement.style.setProperty("--veil", String(1 - Math.max(8, Math.min(60, +S.getPref("bg-see", "24") || 24)) / 70));
+    if (on) $bg.style.setProperty("--veil", String(1 - Math.max(8, Math.min(60, +S.getPref("bg-see", "24") || 24)) / 70));
     if (!on || (bgUrl && !reload)) { paintBg(); return; }
     S.background().then(function (blob) {
       if (bgUrl) root.URL.revokeObjectURL(bgUrl);
@@ -2063,7 +2066,7 @@
         .catch(function (e) { toast(e && e.message ? e.message : "這張圖不能用"); });
     });
     var range = h("input", { type: "range", min: "8", max: "60", value: S.getPref("bg-see", "24"), "aria-label": "背景濃淡" });
-    range.addEventListener("input", function () { doc.getElementById("bg-img").style.opacity = String(range.value / 100); doc.documentElement.style.setProperty("--veil", String(1 - range.value / 70)); });
+    range.addEventListener("input", function () { doc.getElementById("bg-img").style.opacity = String(range.value / 100); doc.getElementById("bg").style.setProperty("--veil", String(1 - range.value / 70)); });
     range.addEventListener("change", function () { S.setPref("bg-see", range.value); applyBackground(); });
     return h("div", { class: "pick-row" }, h("span", { class: "lab", text: "自己的圖片（只存在這台裝置；顏色會跟著它換）" }),
       h("div", { class: "row-line" }, h("button", { class: "btn small", type: "button", text: on ? "換一張" : "選一張", onclick: function () { input.click(); } }),

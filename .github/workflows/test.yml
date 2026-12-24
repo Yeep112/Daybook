@@ -34,7 +34,7 @@ jobs:
           - os: macos-latest
             label: Mac
             python: "3.12"
-          - os: ubuntu-24.04          # 固定 24.04：Playwright 1.49 的 WebKit 要的套件 26.04 沒有（2026-12-23 用 ubuntu-latest 裝不起來）
+          - os: ubuntu-24.04          # 固定 24.04＋Playwright 1.66.1：1.49.1 的 Linux WebKit 換頁會自己當掉（2026-12-24 查過，見 worklog）
             label: Linux + 畫面
             python: "3.12"
     runs-on: ${{ matrix.os }}
@@ -92,7 +92,7 @@ jobs:
       - name: 畫面（手機 390 寬、電腦 1280 寬、電腦版；Chromium 和 WebKit）
         if: runner.os == 'Linux'
         run: |
-          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
+          npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.66.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium webkit
           NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=chromium,webkit E2E_PYTHON=python node tests/e2e.js shots
 
