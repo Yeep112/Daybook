@@ -142,7 +142,7 @@ def run_tests(root, log=print):
         return False
     node = shutil.which("node")
     if node:
-        return subprocess.run([node, "--test", "tests/core.test.js"], cwd=root, env=env).returncode == 0
+        return subprocess.run([node, "--test", "tests/core.test.js", "tests/scene.test.js"], cwd=root, env=env).returncode == 0
     log("    （這台電腦沒有 node：畫面邏輯的測試略過，雲端已經跑過）")
     return True
 

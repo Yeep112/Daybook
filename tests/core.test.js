@@ -480,3 +480,11 @@ test("樣品排序：照編號時 A2 在 A10 前面；還沒做的多的在前",
   const f = (how) => C.sortSamples(list, how).map((x) => x.tag);
   assert.deepEqual([f("recent"), f("name"), f("open")], [["A10", "a2", "B1"], ["a2", "A10", "B1"], ["B1", "a2", "A10"]]);
 });
+
+test("這一週七天：逾期的算在今天，做完的算在做完那天", () => {
+  const c = ctx(), mk = (text, date, more) => Object.assign(C.makeTodo({ text, date }, c), more || {}), w = C.weekOf(c.today);
+  const d = C.weekDays([mk("a", c.today), mk("b", C.addDays(c.today, -9)), mk("c", c.today, { done: 1, doneOn: w.from }), C.makeNote({ text: "x", date: w.from }, c), mk("d", "")], c.today, c.today);
+  assert.equal(d.length, 7);
+  const at = (x) => d.find((y) => y.date === x);
+  assert.deepEqual([at(w.from).done, at(w.from).notes, at(c.today).open], [1, 1, 2]);
+});

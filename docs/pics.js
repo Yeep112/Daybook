@@ -54,6 +54,22 @@
       });
     });
   };
+  /** 背景圖 → { hue（最搶眼的顏色）, soft（糊掉的小圖，當整頁的底；先縮到很小再放大，不用瀏覽器每次重算模糊） }。 */
+  P.mood = function (blob) {
+    return load(blob).then(function (img) {
+      function to(src, side, w, h) {
+        var k = side / Math.max(w, h), c = doc.createElement("canvas");
+        c.width = Math.max(1, Math.round(w * k)); c.height = Math.max(1, Math.round(h * k));
+        var g = c.getContext("2d");
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(src, 0, 0, c.width, c.height);
+        return c;
+      }
+      var a = to(img, 160, img.naturalWidth, img.naturalHeight), px = a.getContext("2d").getImageData(0, 0, a.width, a.height).data;
+      var b = to(a, 40, a.width, a.height), c = to(b, 14, b.width, b.height), d = to(c, 60, c.width, c.height), e = to(d, 360, d.width, d.height);
+      return { hue: root.DaybookScene.hue(px), soft: e.toDataURL("image/jpeg", .85) };
+    });
+  };
   P.background = function (file) { return load(file).then(function (img) { return draw(img, P.FULL, .8); }); };
 
   root.DaybookPics = P;

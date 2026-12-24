@@ -56,7 +56,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
+8. 畫面（`docs/`）不用任何套件、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -69,7 +69,7 @@
 15. 視窗標題一定以「Daybook」結尾（`daybook/taskbar.py` 靠它認出自己的視窗，蓋上工作列的身分 `Yeep112.Daybook`；這個 ID 不要改，改了使用者釘選的會失效）。
 
 16. 外觀：`app.js` 的 `LOOKS`（風格）、`TONES`（顏色）對應 `style.css` 的 `data-look`、`data-tone`。逾期、刪除用 `--late`（永遠是紅的），不要用會跟著顏色換的 `--margin`；
-    新顏色淺色、深色都要寫，對比由 `test_every_colour_choice_is_readable` 量。改版面時筆記本、可愛風兩種都要看。不放圖片和字型檔。
+    新顏色淺色、深色都要寫，對比由 `test_every_colour_choice_is_readable` 量。改版面時水晶、筆記本、可愛風三種都要看。不放圖片和字型檔。
 17. 手機版的網址只寫在 `yeep.json`（畫面由 `info.phoneUrl` 拿到）；`docs/` 的檔案裡不放網址。
 
 18. 電腦版的偏好用 `S.getPref`／`S.setPref`（存在 `settings.json`）：每次打開的埠不一樣，`localStorage` 留不住。
@@ -93,12 +93,18 @@
     範本的 XML 只用 ElementTree 讀、要改的用字串改。`slides.py` 的標題一律走 `_head`，內容放在 `template.SRC` 的範圍裡，套範本才不會超出去。
 29. 樣品結案是一頁固定編號的記事（`core.closeId`；`store._WEEK` 也認得它）：不是新的資料格式，舊版看到的是普通的一頁。列記事本用 `core.pages`（已經排除）。
 
+30. 水晶（v0.11.0，預設的風格）：
+    - 最上面的花紋和樣品封面都由 `scene.js` 算（轉角雙層石墨烯的摩爾紋）。**不放有著作權的圖、不畫別人的角色**；想要角色的人自己放圖。
+    - 玻璃不用 `backdrop-filter`（只有手機下面的選單用），底下的光是固定的一層：手機捲動不能卡。改了用 CPU 慢 4 倍量切頁。
+    - 「跟著圖片」：`P.mood` 算顏色和糊掉的底，`Z.colors` 排整套；新的顏色變數要加進 `Z.colors`，對比由 `tests/scene.test.js` 每個色相量。
+    - 內容在 `isGem()` 才放的（`deck`、`cover`、`.hero-art`），筆記本、可愛風不能壞。
+
 ### 測試（交付前全部要過）
 
 ```
 python -m unittest discover -s tests -t .     # 電腦版全部（Windows 上還會真的建捷徑、讀回工作列身分）
 python -m daybook --selftest                  # 在暫存資料夾真的開一次伺服器
-node --test tests/core.test.js                # 畫面的邏輯
+node --test tests/core.test.js tests/scene.test.js                # 畫面的邏輯
 node tests/e2e.js shots                       # 真的用瀏覽器走一遍（要 Playwright）：手機 390 寬＋電腦 1280 寬＋電腦版；截圖放 shots/
 ```
 

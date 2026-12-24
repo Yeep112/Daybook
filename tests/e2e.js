@@ -85,6 +85,7 @@ async function overflow(page) {
     const w = document.documentElement.clientWidth, out = [];
     if (document.documentElement.scrollWidth > w) out.push("頁面寬 " + document.documentElement.scrollWidth + " > " + w);
     document.querySelectorAll("#shell *, #layer *, #toast").forEach((el) => {
+      if (el.classList.contains("moire")) return;              // 「今天」最上面的花紋故意比外框大，由外框切掉（整頁的寬度上面量過了）
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") return;
       if (r.right > w + 1 || r.left < -1) out.push((el.className || el.tagName) + " " + Math.round(r.left) + "–" + Math.round(r.right));
@@ -513,7 +514,18 @@ async function touchFlow(kind, browser, base) {
   // 外觀：每種風格、顏色、深淺、字級都不能有東西超出畫面
   await goto(page, base, "#/settings");
   await page.waitForSelector(".set");
-  await page.click('.chip:text-is("可愛風")');
+  // 水晶（預設）
+  eq(label + "：沒選過就是水晶", await page.getAttribute("html", "data-look"), "gem");
+  for (const tone of ["sakura", "mint", "sky", "lavender", "honey", "red"]) {
+    await page.click('.chip[data-v="' + tone + '"]');
+    await goto(page, base, "#/day");
+    await page.waitForSelector(".hero .moire");
+    eq(label + "：水晶 " + tone + " 沒有超出畫面", await overflow(page), []);
+    if (tone === "sky" || tone === "lavender") await shot(page, kind + "-水晶-" + tone);
+    await goto(page, base, "#/settings");
+    await page.waitForSelector(".set");
+  }
+  await page.click('.look-opt[data-v="cute"]');
   eq(label + "：可愛風", await page.getAttribute("html", "data-look"), "cute");
   for (const tone of ["櫻花", "薄荷", "天空", "薰衣草", "蜂蜜"]) {
     await page.click('.chip:text-is("' + tone + '")');
@@ -562,6 +574,91 @@ async function touchFlow(kind, browser, base) {
     eq(label + "：" + name + " 關掉提醒就不再出現", await p.isVisible("#tip"), false);
     await c.close();
   }
+}
+
+/** v0.11.0「水晶」：今天頁的小工具、自己的圖片整套換色、樣品卡片、空的那一頁、示範也能換圖。 */
+async function gemFlow(kind, browser, base) {
+  const label = kind + " 水晶", ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, serviceWorkers: "block", locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage(), problems = [];
+  const picture = async (p, color, name) => ({ name, mimeType: "image/png", buffer: Buffer.from(await p.evaluate((c) => { const x = document.createElement("canvas"); x.width = 300; x.height = 500; const g = x.getContext("2d"); g.fillStyle = c; g.fillRect(0, 0, 300, 500); g.fillStyle = "#fff"; g.fillRect(120, 80, 60, 60); return x.toDataURL("image/png").split(",")[1]; }, color), "base64") });
+  await page.clock.setFixedTime(NOW);
+  watch(page, label, base, problems);
+  console.log("手機版（網站）：" + label);
+  await page.goto(base);
+  await ready(page);
+  eq(label + "：第一次打開可以選三種樣子", await texts(page, ".starter .look-opt"), ["水晶", "筆記本", "可愛風"]);
+  await until(page, () => getComputedStyle(document.getElementById("fab")).pointerEvents === "none");
+  ok(label + "：第一次用的三步在畫面上時，「＋」不擋著", true);
+  await page.click('.starter .look-opt[data-v="book"]');
+  eq(label + "：點了馬上換", [await page.getAttribute("html", "data-look"), await page.locator(".hero").count()], ["book", 0]);
+  await page.click('.starter .look-opt[data-v="gem"]');
+  await page.waitForSelector(".hero .moire");
+  await shot(page, kind + "-水晶-第一次");
+  await goto(page, base, "#/samples");
+  await page.click('.blank button:has-text("寫第一筆")');
+  eq(label + "：空的樣品頁帶著 # 開始寫", await page.inputValue(".dialog textarea"), "#");
+  await page.keyboard.type("A012 量到超導");
+  await page.click('.dialog button:has-text("記下來")');
+  await page.waitForSelector(".row.sample .cover .moire");
+  ok(label + "：沒有照片的樣品有自己的花紋", true);
+
+  await goto(page, base, "#/day");
+  await addTodo(page, "甲");
+  await addTodo(page, "乙");
+  await page.click('.starter button:has-text("不用了")');
+  await page.waitForSelector(".deck");
+  eq(label + "：圓環", await page.textContent(".ring b"), "0/2");
+  await page.click('.row.todo:has-text("甲") .check');
+  await until(page, () => document.querySelector(".ring b").textContent === "1/2");
+  eq(label + "：這一週七根，今天那根一半", await page.evaluate(() => [document.querySelectorAll(".bar").length, document.querySelector(".bar.now .fill").style.height, document.querySelectorAll(".bar .fill").length]), [7, "50%", 7]);
+  await page.click(".gem >> nth=0");
+  await page.waitForSelector(".dialog");
+  ok(label + "：「加待辦」打開待辦", await page.evaluate(() => /待辦/.test(document.querySelector('.dialog .seg button[aria-pressed="true"]').textContent)));
+  await page.keyboard.press("Escape");
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click('.gem:has-text("拍照")')]);
+  ok(label + "：「拍照」直接開相機或相簿", !!chooser);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".dialog", { state: "detached" });
+  eq(label + "：今天沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-水晶-今天");
+  await page.click(".bar >> nth=0");
+  await until(page, () => /#\/day\/2036-03-10/.test(location.hash));
+  await page.waitForSelector(".bar.on");
+  eq(label + "：點星期一就到那一天，圓鈕只有今天有", [await page.locator(".gems").count(), (await page.textContent(".date-num"))], [0, "3/10"]);
+
+  // 自己的圖片：整套顏色跟著它
+  const colour = () => page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ["--margin", "--h1", "--g1"].map((k) => s.getPropertyValue(k).trim()); });
+  const before = await colour();
+  await goto(page, base, "#/settings");
+  await page.setInputFiles('input[aria-label="選背景圖片"]', [await picture(page, "#1f7a4d", "森林.png")]);
+  await page.waitForSelector('.chip[data-v="pic"][aria-pressed="true"]');
+  await until(page, () => document.documentElement.dataset.tone === "pic");
+  const after = await colour();
+  ok(label + "：綠的圖，整套變綠", after.every((c, i) => c !== before[i] && parseInt(c.slice(3, 5), 16) > parseInt(c.slice(1, 3), 16)), after);
+  await until(page, () => /^data:image\/jpeg/.test(document.getElementById("bg-img").getAttribute("src") || ""));
+  await goto(page, base, "#/day");
+  await shown(page, ".hero-pic");
+  eq(label + "：有圖片時沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-水晶-圖片");
+  await page.reload();
+  await ready(page);
+  eq(label + "：下次打開還是那套顏色", await colour(), after);
+  await goto(page, base, "#/settings");
+  await page.click('button:has-text("拿掉")');
+  await until(page, () => document.documentElement.dataset.tone === "red");
+  eq(label + "：拿掉就回到原本的顏色", await colour(), before);
+
+  // 示範裡也能換圖，關掉就沒有
+  await page.goto(base + "?demo#/settings");
+  await ready(page);
+  await page.setInputFiles('input[aria-label="選背景圖片"]', [await picture(page, "#204a9c", "海.png")]);
+  await until(page, () => document.documentElement.dataset.tone === "pic");
+  await page.goto(base + "#/day");
+  await page.reload();
+  await ready(page);
+  eq(label + "：示範換的圖沒有動到自己的", await page.getAttribute("html", "data-tone"), "red");
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
 }
 
 /** v0.3.0：照片、範本、多選、背景、備份提醒。 */
@@ -927,7 +1024,7 @@ async function sampleFlow(kind, browser, base) {
   eq(label + "：記完馬上關掉也不會漏存", lost, []);
   // 樣品總覽（v0.9.0）
   await goto(page, base, "#/journal");
-  await page.click('button:has-text("樣品總覽")');
+  await page.click('#nav a[data-nav="samples"]');
   await page.waitForSelector(".row.sample");
   eq(label + "：樣品總覽", (await texts(page, ".row.sample .title-line")).slice(0, 2).sort(), ["#A012", "#B034"]);
   ok(label + "：總覽寫幾項還沒做、最近寫的一句", /項還沒做/.test(await page.textContent('.row.sample:has-text("#A012")')) && (await page.textContent('.row.sample:has-text("#A012")')).includes("看起來乾淨"));
@@ -1009,7 +1106,7 @@ async function pickFlow(kind, browser, base) {
   await shot(page, kind + "-照片說明");
   await page.click('.viewer button:has-text("關閉")');
   await until(page, () => { const e = document.querySelector(".row.note .caps"); return e && e.textContent === "左邊的接點；右邊的接點"; });
-  await page.click(".row.note .body");
+  await page.click(".row.note .body", { position: { x: 260, y: 14 } });          // 照片右邊空的地方
   await page.fill(".dialog textarea", "接點看起來乾淨");
   await page.click('.dialog button:text-is("儲存")');
   await page.waitForSelector(".dialog", { state: "detached" });
@@ -1086,7 +1183,7 @@ async function newcomerFlow(kind, browser, base) {
   await shown(page, ".row.note .thumb img");
   eq(label + "：示範沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-示範");
-  await page.click('#tip .chip:has-text("一個樣品的全部紀錄")');
+  await page.click('#tip .chip:has-text("一個樣品的紀錄")');
   await until(page, () => document.querySelectorAll(".row.magic").length === 3);
   await shown(page, ".thumbs.flat img");
   await shot(page, kind + "-示範-樣品頁");
@@ -1196,7 +1293,7 @@ async function keysFlow(kind, browser, base) {
   eq(label + "：新功能視窗沒有超出畫面", await overflow(page), []);
   await page.keyboard.press("Escape");
   await goto(page, base, "#/settings");
-  await page.click('.chip:text-is("可愛風")');
+  await page.click('.look-opt[data-v="cute"]');
   await page.click('.chip:text-is("薰衣草")');
   await goto(page, base, "#/day");
   await shot(page, kind + "-可愛風-電腦");
@@ -1294,7 +1391,7 @@ async function pcFlow(browser) {
     await page.waitForSelector('input[aria-label="背景濃淡"]');
     ok("電腦版：背景存在程式自己的資料夾", fs.existsSync(path.join(tmp, "home", "background.jpg")));
     await page.click('button:has-text("拿掉")');
-    await page.click('.chip:text-is("可愛風")');
+    await page.click('.look-opt[data-v="cute"]');
     await until(page, () => document.documentElement.dataset.look === "cute");
     await page.waitForTimeout(200);
     await page.evaluate(() => localStorage.clear());
@@ -1303,7 +1400,7 @@ async function pcFlow(browser) {
     eq("電腦版：外觀由程式記住，不靠瀏覽器", await page.getAttribute("html", "data-look"), "cute");
     eq("電腦版：「已更新」不會每次都跳", await page.isVisible("#toast"), false);
     await goto(page, base, "#/settings");
-    await page.click('.chip:text-is("筆記本")');
+    await page.click('.look-opt[data-v="book"]');
 
     // 做成簡報（真的下載 .pptx）、列印
     await goto(page, base, "#/journal");
@@ -1630,6 +1727,7 @@ else: open(f, "w").write(a[-1])
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
+        if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
@@ -1639,6 +1737,7 @@ else: open(f, "w").write(a[-1])
         await keysFlow(kind, browser, base);
         await photoFlow(kind, browser, base);
         await drawFlow(kind, browser, base);
+        await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
         await newcomerFlow(kind, browser, base);

@@ -12,4 +12,4 @@
 - 每個功能都要離線能用（手機、電腦都一樣）；文字框點進去游標放在最後；展開／收起點整列都可以。
 - 測試只能寫在暫存資料夾，用完刪掉（`tests/test_zz_cleanup.py` 會檢查）；測試不跟今天幾號綁死。
 - 要花錢的東西先問使用者。
-- 測試：`python -m unittest discover -s tests -t .`、`node --test tests/core.test.js`、`python -m daybook --selftest`、畫面：`node tests/e2e.js`（要 Playwright）。
+- 測試：`python -m unittest discover -s tests -t .`、`node --test tests/core.test.js tests/scene.test.js`、`python -m daybook --selftest`、畫面：`node tests/e2e.js`（要 Playwright）。

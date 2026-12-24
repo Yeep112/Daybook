@@ -284,11 +284,14 @@
   }
 
   // ------------------------------------------------------------ 背景圖片：只在這台裝置，不進備份檔
+  var demoBg = null;
   S.background = function () {
+    if (S.demo) return Promise.resolve(demoBg);                 // 示範：只放在記憶體，關掉就沒有
     if (S.mode === "pc") return blobFrom("/api/background");
     return S._db ? idbMeta("background").then(function (b) { return b ? new root.Blob([b], { type: "image/jpeg" }) : null; }) : Promise.resolve(null);
   };
   S.setBackground = function (blob) {
+    if (S.demo) { demoBg = blob; return Promise.resolve(); }
     if (S.mode === "pc") return (blob ? P.base64(blob) : Promise.resolve("")).then(function (b) { return api("/api/background", { full: b }); });
     if (!S._db) return Promise.reject(new Error("沒有儲存空間（無痕模式？）"));
     return (blob ? P.buffer(blob) : Promise.resolve(null)).then(function (b) { return idbMeta("background", b); });

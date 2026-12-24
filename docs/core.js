@@ -697,6 +697,20 @@
     return { from: from, to: addDays(from, 6) };
   }
 
+  /** 那一週七天各做了多少（「今天」頁的七根小柱子）：[{ date, done, open, notes }]。逾期的算在今天。 */
+  function weekDays(items, day, today) {
+    var from = weekOf(day).from, out = [], at = {};
+    for (var i = 0; i < 7; i++) { out.push({ date: addDays(from, i), done: 0, open: 0, notes: 0 }); at[out[i].date] = out[i]; }
+    items.forEach(function (it) {
+      if (it.t === "note") { if (at[it.date]) at[it.date].notes++; return; }
+      if (it.t !== "todo") return;
+      if (it.done) { if (at[it.doneOn]) at[it.doneOn].done++; return; }
+      var d = it.date && it.date < today ? today : it.date;
+      if (at[d]) at[d].open++;
+    });
+    return out;
+  }
+
   // 每週回顧自己寫的那兩段：存成記事本裡的一頁，id 用日期算（兩台裝置同一週是同一頁）
   var PLAN_A = "這週重點", PLAN_B = "下週計畫";
   function planId(from) { return "week" + from.replace(/-/g, ""); }
@@ -851,7 +865,7 @@
 
   return {
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, sortSamples: sortSamples, samples: samples, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
+    closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,

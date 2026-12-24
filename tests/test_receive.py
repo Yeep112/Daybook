@@ -243,7 +243,7 @@ class ReceiveTest(GitCase):
         calls.clear()
         with mock.patch.object(self.r.subprocess, "run", side_effect=run), mock.patch.object(self.r.shutil, "which", return_value="node"):
             self.assertTrue(self.r.run_tests(ROOT))
-        self.assertEqual(calls[2], ["node", "--test", "tests/core.test.js"])
+        self.assertEqual(calls[2], ["node", "--test", "tests/core.test.js", "tests/scene.test.js"])
         with mock.patch.object(self.r.subprocess, "run", return_value=mock.Mock(returncode=1)):
             self.assertFalse(self.r.run_tests(ROOT))
 
