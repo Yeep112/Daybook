@@ -1,0 +1,15 @@
+{
+ "說明": "收更新時，舊版照這一份檢查新版（daybook/yeep_core/updategate.py）。watch：改到一定會停下來問使用者；keep：這幾行字少了要問；look：只提一行。可以加嚴，放寬要先問使用者。",
+ "watch": [
+  "tools/gate.json", "tools/receive.py", "tools/lock.py", "tools/net_audit.js", "tests/fixtures/exits.json",
+  "Daybook.pyw", "收更新.bat", "收更新.command", "設定防火牆.bat", "daybook/lock.py", "daybook/yeep_core/updategate.py", "daybook/yeep_core/netlock.py"
+ ],
+ "keep": [
+  ["daybook/window.py", "\"--proxy-server=http://127.0.0.1:9\""],
+  ["docs/index.html", "connect-src 'self'"],
+  [".github/workflows/test.yml", "node tools/net_audit.js"],
+  [".github/workflows/test.yml", "python tools/lock_check.py"],
+  ["daybook/server.py", "X-Daybook-Key"]
+ ],
+ "look": ["daybook/server.py", "daybook/phone.py", "daybook/tailnet.py", "daybook/hub.py", "daybook/window.py", "daybook/files.py", "docs/index.html", "docs/sync.js", ".github/workflows/*"]
+}

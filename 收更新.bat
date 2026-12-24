@@ -6,7 +6,7 @@ REM  2. checks the cloud tests (Windows Py3.9 + Windows + Mac + Linux) passed
 REM  3. applies it and runs all tests on this computer
 REM  4. publishes to main -> the phone site and everyone's download see it
 REM  If any step fails, nothing is published and the folder is restored.
-REM  Asks no questions. Never reads or uploads your journal or to-dos.
+REM  Asks only if risky Never reads or uploads your journal or to-dos.
 REM ============================================================
 chcp 65001 >nul
 set PYTHONUTF8=1

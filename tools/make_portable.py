@@ -29,13 +29,14 @@ PYTHON = "3.12.10"
 SHA256 = "4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3"
 URL = f"https://www.python.org/ftp/python/{PYTHON}/python-{PYTHON}-embed-amd64.zip"
 NAME = "Daybook-Windows.zip"
-KEEP = ("daybook", "docs", "assets", "Daybook.pyw", "release.json", "yeep.json", "README.md", "LICENSE", "安裝捷徑.bat")
+KEEP = ("daybook", "docs", "assets", "Daybook.pyw", "release.json", "yeep.json", "README.md", "LICENSE", "安裝捷徑.bat", "設定防火牆.bat", "tools/lock.py")
 SKIP = ("docs/worklog.md",)
 FIRST = """Daybook v{version}（Windows 免安裝版）
 
 1. 把整個 Daybook 資料夾放到你想放的地方（例如 D:\\Daybook）。不要直接在壓縮檔裡面打開。
 2. 雙擊 Daybook.bat。Windows 第一次可能會問要不要執行：按「其他資訊」→「仍要執行」。
 3. 想要桌面圖示：雙擊「安裝捷徑.bat」。
+4. 想讓 Windows 擋住 Daybook 往外的連線：雙擊「設定防火牆.bat」（只要一次，會問你是否允許）。
 
 你寫的東西存在 %LOCALAPPDATA%\\Daybook，不在這個資料夾裡，所以更新時整個資料夾換掉也不會不見。
 不用了：刪掉這個資料夾就好；連寫過的內容也要刪，再刪 %LOCALAPPDATA%\\Daybook。

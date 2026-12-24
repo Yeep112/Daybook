@@ -2919,6 +2919,11 @@
     return box;
   }
 
+  var LOCK = {                                                 // 防火牆鎖（daybook/lock.py）；不是 Windows → 沒有這一行
+    on: "Windows 防火牆擋著，連不出去。之後的更新想連也連不到。",
+    off: "本來就不會連。想讓 Windows 直接擋住，到 Daybook 的資料夾雙擊「設定防火牆.bat」，只要做一次。",
+    broken: "設定過防火牆，但現在沒有擋住。先關掉 Daybook 再重新打開；還是這樣的話，到 Daybook 的資料夾再雙擊一次「設定防火牆.bat」。"
+  };
   var PLACE = {                                                // 資料夾放的地方，別人可能看得到（paths.place）
     sync: "這個資料夾會同步：看得到這個同步空間的人（一起用的人、管理的人），也打得開你的日誌。",
     net: "這是網路上的資料夾：有這個資料夾權限的人，也打得開你的日誌。",
@@ -2933,6 +2938,7 @@
       say("Daybook 的作者、別的使用者", "看不到。沒有帳號、沒有伺服器，內容不會傳給我們。"),
       say("Yeep Hub 和它的 AI 連線", pc ? "看不到內容。卡片上只有今天幾項待辦這種數字，AI 連這個數字都拿不到。" : "碰不到這支手機。"),
       say(pc ? "拿得到這台電腦的人" : "拿得到這支手機的人", pc ? "用你的 Windows 帳號就打得開，內容沒有加密。離開座位按 Windows 鍵＋L 鎖起來。" : "手機解鎖就看得到。手機密碼不要好猜，自動鎖定設短一點。"),
+      LOCK[info.lock] ? h("li", { id: "lock-say" }, h("b", { text: "Daybook 自己往外連" }), "　" + LOCK[info.lock]) : null,
       say("AI 程式", pc ? "你讓它讀這台電腦的檔案、看你的螢幕，它就可能看得到。不要把上面那個資料夾連給它，用 AI 操作電腦時先關掉 Daybook。" : "你把畫面截圖、匯出的檔案傳給它，它才看得到。"),
       say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。")));
     var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body", text: "看是哪些人、怎麼預防" })), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
@@ -3247,6 +3253,7 @@
       render(false);
       renderTip();
       if (!S.demo) newsToast();
+      if (S.mode === "pc" && S.info && S.info.lock === "broken") toast("防火牆現在沒有擋住 Daybook，看設定 → 誰看得到我的資料");
       Y.start(function (what) {
         if (what === "photo") { if (!composingNow && !$layer.firstChild && doc.querySelector(".thumb.gone")) render(true); return; }
         if (what === "file") { if (!composingNow && !$layer.firstChild && !editor && doc.querySelector("#main .file, #main .file-row")) render(true); return; }

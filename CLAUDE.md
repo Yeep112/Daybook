@@ -16,7 +16,7 @@
 - 每個文字輸入框點進去時游標放在文字最後（`docs/app.js` 的 `focusin`；例外：記事本有好幾段的那一頁，點哪一段就留在哪一段，v0.14.0）；「展開／收起」點整列都可以（`foldRow`、`tap`）。
 - **收更新兩種收法都要能用**（使用者 2026-12-14）：在開發資料夾 `D:\Daybook` 雙擊 `收更新.bat`，或從 Yeep Hub 收
   （Yeep Hub 跑同一個 bat，加環境變數 `YEEP_RECEIVE_BY=yeephub`）。bat 不能變成要 Yeep Hub 才跑得了；兩邊用 `receivemark` 互相提醒
-  （`.git/yeep-receive.json`）。`tools/receive.py` **不問任何問題**（Yeep Hub 可以在背景收）；以後要加確認，照 Yeep Hub `docs/integration.md` 的 `YEEP_RECEIVE_CONFIRMED`。
+  （`.git/yeep-receive.json`）。`tools/receive.py` 只在一種時候會問：舊版檢查新版發現多了出口（見「更新不能自己放寬保護」）；背景收時跳視窗問。其他一律不問（Yeep Hub 可以在背景收）。
 - **推 pending 之前跑 `python tools/prepush.py`**（使用者 2026-12-14）：版本號要比 main 新、要接在最新的 pending 和 main 後面；✗ 就不要推。
   叫使用者收之前用 Yeep Hub 的 `tools/check_receive.py daybook` 確認收得了（Daybook 加進 Yeep Hub 的清單之後）。
 - 測試用的暫存資料用完就刪：Python 測試用 `tests.helpers.tmpdir(self)`，`tests/test_zz_cleanup.py` 最後檢查；`tests/e2e.js` 自己刪。
@@ -40,6 +40,18 @@
   - 新的 AI 工具、卡片、跨軟體的功能，先當作「別的對話一定會去叫它」來設計：叫了也拿不到私人內容才行。
 - **修改、優化時用自己做的測試檔**（使用者 2026-12-24）：自己建一個測試檔（編的資料，格式和真的一樣），實際把改到的功能測過一遍；不要拿使用者真的檔案、帳本、量測資料來測。用完就刪，不留在使用者的電腦或 repo（`tests/` 裡固定會跑的自動測試照留）。
 
+## 更新不能自己放寬保護：舊版檢查新版、防火牆鎖（使用者 2026-12-25，所有 Yeep 的軟體都一樣，以後新加的也是）
+
+軟體和它的檢查程式都是 AI 寫的，同一次更新可以兩個一起改。所以檢查由使用者電腦上**已經在用的舊版**來做（yeep-core `updategate`）：
+- 收更新程式在雲端測試通過之後、套用新版和執行新版的任何東西（包括測試）之前，叫 `updategate.approve(...)`；不是 True 就停、不發佈、什麼都沒改。
+- 新版多了連網、叫別的程式、執行文字裡的程式碼、沒連過的網站、看不到內容的程式檔，或動到收更新／檢查本身 → 停下來用白話列給使用者看，按 Y 才繼續。
+  在資料夾收就在那個視窗問；從 Yeep Hub 在背景收就直接跳出視窗，回答完背景接著收完。
+- **不能加任何跳過的方法**（參數、環境變數、設定、「這次先不檢查」），`YEEP_RECEIVE_CONFIRMED` 不算看過這個；AI 不能替使用者按 Y。檢查做不了也要問。
+- 每個軟體的 `tools/gate.json`：`watch`（改到一定要問的保護檔）、`keep`（一定要留著的那幾行字）、`look`（只提一下的）。新的保護要加進去；加嚴可以，放寬要先問使用者。
+- **不要讓它常常問**：沒必要就不要多開一個連線或多叫一個程式。這版會被問到的，交付時先告訴使用者「收的時候會問哪幾項、為什麼」。
+- 完全不用連網的軟體另外加防火牆鎖（yeep-core `netlock`；規則放在 Windows，由使用者自己按同意，Claude 不動電腦的安全設定）。要連網的不能整個擋，靠上面的「多了網站就問」。
+- 說明時老實講擋不住的：刻意繞的寫法可能漏掉、叫別的程式代傳、DNS、會操作螢幕的 AI 也按得到 Y。
+
 ## 好幾個對話同時更新（2026-12-12 起，所有 Yeep 軟體都一樣）
 
 - **先佔版本號**：開工前從最新的 `main`（`pending` 上有還沒收的版本就從 `pending`）推一個 `claim/<版本>` 分支（例如 `claim/v0.2.0`，內容不用改），
@@ -48,7 +60,7 @@
 - **`docs/worklog.md` 最上面的「進行中」**：開工時寫一行（哪個對話、佔了哪個版本、改哪些檔、開始時間），推上 `pending` 就移掉。
 - **共用的程式只在 `Yeep112/yeep-core` 改**：`daybook/yeep_core/` 是複製來的固定版本（`_yeep_core.json` 有指紋，`tests/test_repo.py` 會擋直接改的）。
   要改先到 yeep-core 改、發新版本，再在 yeep-core 跑：
-  `python tools/vendor.py ../Daybook/daybook/yeep_core --modules hubstatus,yeepmsg,receivemark,prepush,testguard,vendor,ghauth,pptx`
+  `python tools/vendor.py ../Daybook/daybook/yeep_core --modules hubstatus,yeepmsg,receivemark,prepush,testguard,vendor,ghauth,pptx,updategate,netlock`
 - **收更新一次收一個軟體**：提醒使用者一次雙擊一個收更新。
 
 ## 這個 repo 的規則（`tests/` 會檢查）
@@ -151,6 +163,12 @@
     - 按下去：`--press`、`--spring`（和 Tallomi 同一組數字）。新的按鈕用 `.btn`／`.chip`／`.icon-btn` 就會有。
     - 按鈕質感 `data-gloss`（`GLOSS`）：只疊 `background-image` 和陰影，字色、底色不動（對比才不會掉）；不用模糊。底色是漸層的元件（例如水晶的 ＋）要另外給 `background-color`。
     - 「減少動態效果」時全部不彈。
+
+40. 防火牆鎖（v0.19.0，`daybook/lock.py`、`tools/lock.py`、`設定防火牆.bat`）：
+    - 專用的 Python 放在 `paths.home()/python-locked`，只留 `pythonw.exe`；打開 Daybook 的每一條路都要走 `Daybook.pyw`（`lock.handover`），新的捷徑、啟動方式不要繞過它。
+    - `daybook/` 不能為了新功能需要連網；鎖住之後 `python-locked` 連不出去，要連的一定要是別的程式、而且使用者按了才開（`/api/open-link`）。
+    - 只有 `tools/lock.py` 會加、拿掉規則，而且是使用者自己按 Windows 的「是」。畫面說「擋著」一定要是真的（`lock.status`），不確定就說沒有擋住。
+    - `tools/lock_check.py` 在雲端的 Windows 真的加規則、真的試連、真的跳視窗按 Y，每一版都要過。
 
 ### 測試（交付前全部要過）
 

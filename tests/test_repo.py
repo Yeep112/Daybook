@@ -61,7 +61,7 @@ class PythonTest(unittest.TestCase):
 
     @unittest.skipUnless(STDLIB, "這個 Python 沒有 sys.stdlib_module_names（3.9）：雲端的 3.12 會檢查")
     def test_only_the_standard_library(self):
-        own = {"daybook", "tests", "receivemark", "prepush"}
+        own = {"daybook", "tests", "receivemark", "prepush", "make_portable", "lock"}
         for path in python_files():
             r = rel(path)
             tree = ast.parse(read(r))
@@ -122,7 +122,7 @@ class TextTest(unittest.TestCase):
     def test_bat_files_are_ascii_with_crlf(self):
         """bat 裡有中文、或換行不是 CRLF，在中文 Windows 的 cmd 會讀錯。"""
         bats = files({".bat"})
-        self.assertEqual(sorted(os.path.basename(b) for b in bats), sorted(["安裝捷徑.bat", "收更新.bat", "開啟 Daybook.bat"]))
+        self.assertEqual(sorted(os.path.basename(b) for b in bats), sorted(["安裝捷徑.bat", "收更新.bat", "設定防火牆.bat", "開啟 Daybook.bat"]))
         for path in bats:
             with open(path, "rb") as f:
                 raw = f.read()

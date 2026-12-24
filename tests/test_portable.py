@@ -36,7 +36,8 @@ class PortableTest(unittest.TestCase):
             for want in ("Daybook/Daybook.bat", "Daybook/Daybook.pyw", "Daybook/python/pythonw.exe", "Daybook/daybook/app.py", "Daybook/daybook/yeep_core/pptx.py", "Daybook/docs/index.html",
                          "Daybook/docs/demo.js", "Daybook/assets/daybook.ico", "Daybook/release.json", "Daybook/yeep.json", "Daybook/LICENSE", "Daybook/請先看這裡.txt"):
                 self.assertIn(want, names)
-            for bad in ("tests", "tools", ".git", "收更新", "worklog", "CLAUDE", "__pycache__", ".jsonl"):
+            self.assertEqual([n for n in names if "/tools/" in n], ["Daybook/tools/lock.py"])      # 只有設定防火牆要用的
+            for bad in ("tests", ".git", "收更新", "worklog", "CLAUDE", "__pycache__", ".jsonl"):
                 self.assertFalse([n for n in names if bad in n], bad)
             self.assertEqual(z.read("Daybook/python/python312._pth").split(), [b"python312.zip", b".", b"#import", b"site", b".."])
             self.assertEqual(z.read("Daybook/Daybook.bat"), open(os.path.join(ROOT, "開啟 Daybook.bat"), "rb").read())
@@ -51,7 +52,7 @@ class PortableTest(unittest.TestCase):
         self.assertEqual(mp.checked(b"x", hashlib.sha256(b"x").hexdigest()), b"x")
 
     def test_bats_use_the_python_that_comes_along_first(self):
-        for name in ("開啟 Daybook.bat", "安裝捷徑.bat"):
+        for name in ("開啟 Daybook.bat", "安裝捷徑.bat", "設定防火牆.bat"):
             with open(os.path.join(ROOT, name), "rb") as f:
                 text = f.read().decode("ascii")
             self.assertLess(text.index(r"%~dp0python\python"), text.index("where py"))

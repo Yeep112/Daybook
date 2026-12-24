@@ -5,7 +5,9 @@
 2. 確認雲端測試（GitHub Actions：Windows Python 3.9、Windows、Mac、Linux＋畫面）全部通過；還在跑就每 30 秒查一次，最多等 15 分鐘
 3. 套用到你的資料夾，在你的電腦上再跑一次全部測試和自我檢查
 4. 都通過 → 推到 main（發佈）。手機版（GitHub Pages 的網站）和大家下載的 Daybook 都看 main
-任何一步沒過：不發佈，資料夾恢復原狀。不會問你任何問題（Yeep Hub 可以在背景收）。
+任何一步沒過：不發佈，資料夾恢復原狀。
+第 2 步之後，用你電腦上現在這一版檢查新版：多了會連網、叫別的程式的地方，或動到檢查本身，才會停下來問你（v0.19.0）。
+在 Yeep Hub 背景收時直接跳出視窗問；其他時候不問任何問題。
 只連 GitHub（抓 pending、查雲端測試結果、推 main）；不讀、不傳你的日誌和待辦（那些不在這個資料夾裡）。
 """
 import glob
@@ -155,6 +157,19 @@ def version_at(git, ref):
         return None
 
 
+def approve(git, version, log):
+    """用這台電腦上現在這一版檢查新版（yeep-core updategate；使用者 2026-12-25）。一定要在執行新版的任何東西之前。檢查不了也不能當作沒事。"""
+    try:
+        if str(ROOT) not in sys.path:
+            sys.path.insert(0, str(ROOT))
+        from daybook.yeep_core import updategate
+        ok, _text = updategate.approve(str(git.root), "origin/main", "origin/pending", "Daybook", version, log=log, git=git.exe)
+        return ok
+    except Exception as e:  # noqa: BLE001
+        log(f"✗ 檢查新版的程式跑不起來（{type(e).__name__}: {e}），先不收。把這段貼給 Claude。")
+        return False
+
+
 def _rm():
     """yeep-core 的 receivemark（資料夾和 Yeep Hub 兩邊收更新互相提醒）；import 不到就不記（收更新照樣跑）。"""
     try:
@@ -166,7 +181,7 @@ def _rm():
         return None
 
 
-def receive(log=print, wait=True, root=None, ci=None, tests=None):
+def receive(log=print, wait=True, root=None, ci=None, tests=None, gate=None):
     """收更新。可以在資料夾雙擊收更新.bat，也可以從 Yeep Hub 收（同一個 bat，多一個環境變數 YEEP_RECEIVE_BY=yeephub）；
     兩邊用 .git/yeep-receive.json 互相提醒：另一邊正在收就不開始，收完記下誰收了哪一版。"""
     root = Path(root or ROOT)
@@ -189,7 +204,7 @@ def receive(log=print, wait=True, root=None, ci=None, tests=None):
         del seen[:-200]
         return log(*parts)
     try:
-        code = _receive(tee, wait, root, ci, tests, out)
+        code = _receive(tee, wait, root, ci, tests, out, gate or approve)
         return code
     finally:
         if rm:
@@ -202,7 +217,7 @@ def receive(log=print, wait=True, root=None, ci=None, tests=None):
                 rm.cancel(str(root), prev)       # 沒有東西可收：不蓋掉上一次的紀錄
 
 
-def _receive(log, wait, root, ci, tests, out):
+def _receive(log, wait, root, ci, tests, out, gate):
     exe = find_git()
     if not exe:
         log("✗ 找不到 git。請先安裝 GitHub Desktop（https://desktop.github.com）。")
@@ -269,6 +284,10 @@ def _receive(log, wait, root, ci, tests, out):
             return 1
         log("✗ 雲端測試沒有全部通過，這一版不發佈。")
         out["note"] = "雲端測試沒有全部通過"
+        return 1
+
+    if has_main and old_ver and not gate(git, new_ver, log):
+        out["note"] = "你還沒同意這一版多出來的地方"
         return 1
 
     log("3/4 套用到你的資料夾並在你的電腦上測試…")

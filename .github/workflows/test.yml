@@ -80,6 +80,10 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tools/make_portable.py --check dist/Daybook-Windows.zip
 
+      - name: 防火牆鎖：真的加規則、確認連不出去；收更新要問的視窗真的跳出來（沒過就不能發佈）
+        if: runner.os == 'Windows' && matrix.python == '3.12'
+        run: python tools/lock_check.py
+
       - uses: actions/setup-node@v4
         if: runner.os == 'Linux'
         with:

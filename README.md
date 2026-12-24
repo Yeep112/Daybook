@@ -71,6 +71,7 @@ Windows 第一次可能會問要不要執行：按「其他資訊」→「仍要
 2. 打開：Windows 雙擊 **`開啟 Daybook.bat`**；Mac 雙擊 **`Daybook.command`**。
 3. 釘在工作列（Windows）：Daybook 開著的時候，在工作列它的圖示上按右鍵 → **釘選到工作列**。之後按那個圖示就是開 Daybook。
    想要桌面和開始功能表的捷徑：雙擊 `安裝捷徑.bat`（Daybook 不會自己在桌面放東西）。Mac：把 `Daybook.command` 拖到 Dock。
+   想讓 Windows 擋住 Daybook 往外的連線：雙擊 `設定防火牆.bat`（只要一次；別的軟體、手機同步不受影響）。
 
 視窗是用電腦裡本來就有的 Edge（或 Chrome）開的「App 視窗」，有自己獨立的設定，和你平常上網的瀏覽器分開。關掉視窗，Daybook 就整個結束，不會留在背景。
 
