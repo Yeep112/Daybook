@@ -22,7 +22,7 @@ jobs:
           sed -i '/rows:has(.blank)/d' nohas/docs/style.css
           sed -i 's/did\[0\] || did\[1\] ? null : h("div", { class: "first-look" }/true ? null : h("div", { class: "first-look" }/' nolook/docs/app.js
           sed -i 's/    watchDeck();//' noeye/docs/app.js
-          diff -rq docs nohas/docs; diff -rq docs nolook/docs; diff -rq docs noeye/docs
+          for d in nohas nolook noeye; do diff -rq docs $d/docs || true; done
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=webkit E2E_ONLY=touch
           for r in 1 2 3 4 5 6; do
             for d in . nohas nolook noeye; do
