@@ -625,7 +625,7 @@ async function gemFlow(kind, browser, base) {
   await shot(page, kind + "-水晶-今天");
   await page.click(".bar >> nth=0");
   await until(page, () => /#\/day\/2036-03-10/.test(location.hash));
-  await page.waitForSelector(".bar.on");
+  await until(page, () => (document.querySelector(".date-num") || {}).textContent === "3/10");      // 等畫面換了，不只是網址
   eq(label + "：點星期一就到那一天，圓鈕只有今天有", [await page.locator(".gems").count(), (await page.textContent(".date-num"))], [0, "3/10"]);
 
   // 自己的圖片：整套顏色跟著它
