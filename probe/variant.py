@@ -22,3 +22,12 @@ if v=='oldmore':
 ''',s)
         return s.replace('.look-opt[data-v="cute"]','.chip[data-v="cute"]')
     ed('tests/e2e.js',f)
+
+OLD='52ab92c725d6c17328cd4247d6ffc8e7153717e4'
+if v=='newcss':
+    subprocess.run(['cp','docs/style.css','/tmp/new.css'],check=True); subprocess.run(['git','checkout',OLD,'--','docs'],check=True); subprocess.run(['cp','/tmp/new.css','docs/style.css'],check=True)
+    ed('tests/e2e.js',lambda s:LOOP.sub('',s).replace('.look-opt[data-v="cute"]','.chip[data-v="cute"]'))
+if v=='oldcss':
+    subprocess.run(['git','checkout',OLD,'--','docs/style.css'],check=True); ed('tests/e2e.js',lambda s:LOOP.sub('',s))
+if v=='nav5': ed('docs/index.html',lambda s:re.sub(r'    <a href="#/samples".*?</a>\n','',s))
+if v=='noveil': ed('docs/app.js',lambda s:re.sub(r'    doc\.documentElement\.style\.setProperty\("--veil".*?\n','',s).replace('else el.style.removeProperty(k);',''))
