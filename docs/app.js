@@ -653,6 +653,34 @@
     }));
   }
 
+  /** 附檔的一列：檔名、大小、在哪一筆；右邊「原文」到那一筆。 */
+  function fileRow(x) {
+    var it = x.it, from = it.t === "page" ? it.title || "沒有標題" : C.fmtRel(it.date, S.today()) + "的日誌", open = function () { openFile(x.f); };
+    return h("div", { class: "row file-row", "data-file": x.f.id }, h("div", { class: "gut" }, icon("clip")),
+      tap(h("div", { class: "body", "aria-label": "檔案：" + x.f.n }, h("div", { class: "title-line", text: x.f.n }),
+        h("div", { class: "meta" }, [sizeText(x.f.s), fileState(x.f), from + (x.n > 1 ? "，和另外 " + (x.n - 1) + " 筆" : "")].filter(Boolean).map(function (t) { return h("span", { text: t }); }))), open),
+      h("button", { class: "btn small side-btn", type: "button", text: "原文", "aria-label": "到附它的地方：" + from, onclick: function () { if (it.t === "page") go("#/book/" + it.id); else openNote(it.id); } }));
+  }
+
+  /** 手機：這一頁還沒在手機上的檔案、照片原圖，一次存進來（進無塵室、出門前）。都在了、沒有配對 → 不出現。 */
+  var taking = false;
+  function takeAll(files, pics) {
+    if (S.mode === "pc" || S.demo || !Y.on || !Y.paired) return null;
+    var need = [], sum = 0, docs = 0, seen = {};
+    (files || []).forEach(function (f) { if (seen[f.id] || f.s > F.MAX || !F.remote.ver(f.id) || (F.here(f.id) && !F.isNew(f.id))) return; seen[f.id] = 1; sum += f.s; docs++; need.push(function () { return F.get(f).then(function () { if (!F.here(f.id)) throw new Error("手機的空間不夠了。"); }); }); });
+    (pics || []).forEach(function (p) { var r = F.held[p]; if (seen[p] || !r || !r.gone) return; seen[p] = 1; need.push(function () { return S.pic(p); }); });
+    if (!need.length) return null;
+    var shots = need.length - docs, name = "全部存進手機（" + [docs ? docs + " 個檔案" + (sum ? " " + mb(sum) : "") : "", shots ? shots + " 張照片" : ""].filter(Boolean).join("、") + "）", btn = h("button", { class: "btn small", type: "button", disabled: taking, text: name, onclick: function () {
+      if (taking) return;
+      var k = 0;
+      taking = true; btn.disabled = true;
+      F.each(need, function (fn) { btn.textContent = "正在下載 " + (++k) + "／" + need.length + "…"; return fn(); }).then(function () {
+        toast("都在手機裡了，沒有網路也看得到。" + F.DAYS + " 天沒打開會自動拿掉");
+      }, function (e) { toast("下載到第 " + k + " 個停下來了：" + (e && e.message ? e.message : "再試一次")); }).then(function () { taking = false; if (!$layer.firstChild) render(true); });
+    } });
+    return h("div", { class: "row-line take-all" }, btn);
+  }
+
   function askOpen(f, how) {
     S.pc.fileOpen(f.id, how).then(function (r) { if (r.say) toast(r.say); }).catch(function () { toast("沒有打開，再試一次"); });
   }
@@ -1269,7 +1297,7 @@
       h("div", { class: "gut" }, p.pin ? icon("pin") : null),
       h("div", { class: "body" }, h("div", { class: "title-line", text: first }),
         rest ? h("div", { class: "excerpt", text: C.plain(rest).slice(0, 200) }) : null,
-        h("div", { class: "meta" }, has.sop ? h("span", { text: has.sop + " 步" }) : null, has.par ? h("span", { text: W.par.name + " " + has.par + " 列" }) : null, p.tpl ? h("span", { class: "kind", text: "日誌範本" }) : null, p.pics ? h("span", { text: p.pics.length + " 張照片" }) : null, h("span", { text: C.fmtRel(C.ymd(new Date(p.u)), S.today()) + "改的" })), twinBtn(p)));
+        h("div", { class: "meta" }, has.sop ? h("span", { text: has.sop + " 步" }) : null, has.par ? h("span", { text: W.par.name + " " + has.par + " 列" }) : null, p.tpl ? h("span", { class: "kind", text: "日誌範本" }) : null, p.pics ? h("span", { text: p.pics.length + " 張照片" }) : null, p.files ? h("span", { text: p.files.length + " 個檔案" }) : null, h("span", { text: C.fmtRel(C.ymd(new Date(p.u)), S.today()) + "改的" })), twinBtn(p)));
     return tap(row, function () { go("#/book/" + p.id); });
   }
 
@@ -1456,6 +1484,7 @@
     if (L.notes) bits.push(L.notes + " 筆日誌");
     if (L.todos) bits.push(L.todos + " 項待辦" + (L.open ? "（" + L.open + " 項還沒做）" : ""));
     if (L.pics.length) bits.push(L.pics.length + " 張照片");
+    if (L.files.length) bits.push(L.files.length + " 個檔案");
     if (made.length) bits.push("Magic Tool " + made.length + " 步");
     if (n) bits.push(C.fmtShort(L.days[n - 1].date) + (n > 1 ? " – " + C.fmtShort(L.days[0].date) : ""));
     var head = h("header", { class: "sheet-head" },
@@ -1495,6 +1524,14 @@
       })))));
       if (L.pics.length > 8) add(rows, foldRow("tagPics", open, open ? "只看最近 8 張" : "看全部 " + L.pics.length + " 張"));
     }
+    if (L.files.length) {
+      var fo = !!state.fold.tagFiles;
+      add(rows, label("檔案", L.files.length + " 個"));
+      (fo ? L.files : L.files.slice(0, 5)).forEach(function (x) { add(rows, fileRow(x)); });
+      if (L.files.length > 5) add(rows, foldRow("tagFiles", fo, fo ? "只看最近 5 個" : "看全部 " + L.files.length + " 個"));
+    }
+    var pull = takeAll(L.files.map(function (x) { return x.f; }), L.pics.map(function (p) { return p.id; }));
+    if (pull) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, pull)));
     function one(it) { return it.t === "magic" ? magicRow(it) : it.t === "note" ? noteRow(it) : it.t === "page" ? pageRow(it) : todoRow(it, {}); }
     if (L.someday.length) { add(rows, label("沒排日期的待辦", L.someday.length + " 項")); L.someday.forEach(function (it) { add(rows, one(it)); }); }
     if (L.pages.length) { add(rows, label("記事本", L.pages.length + " 頁")); L.pages.forEach(function (it) { add(rows, one(it)); }); }
@@ -1831,16 +1868,16 @@
   // ------------------------------------------------------------ 記事本
   function viewBook() {
     if (state.pageId) return viewPage();
-    var all = C.pages(S.items(), ""), list = C.pages(S.items(), state.bq), kinds = {}, n = { sop: 0, par: 0 }, links = C.links(S.items());
+    var all = C.pages(S.items(), ""), list = C.pages(S.items(), state.bq), kinds = {}, n = { sop: 0, par: 0 }, links = C.links(S.items()), docs = C.fileList(S.items());
     all.forEach(function (p) { var k = kinds[p.id] = C.pageKinds(p); if (k.sop) n.sop++; if (k.par) n.par++; });
-    var tab = state.btab === "link" ? "link" : n[state.btab] ? state.btab : "", any = all.length || links.length;
+    var tab = state.btab === "link" || (state.btab === "file" && docs.length) ? state.btab : n[state.btab] ? state.btab : "", any = all.length || links.length || docs.length;
     if (tab === "sop" || tab === "par") list = list.filter(function (p) { return kinds[p.id][tab]; });
     var head = h("header", { class: "sheet-head" },
       h("div", { class: "head-main" }, h("h1", { class: "title", text: "記事本" }),
         h("p", { class: "subtitle", text: "不跟著日期走的：步驟、參數、連結、想到的事" })),
       !any && !state.bq.trim() ? null : h("div", { class: "head-tools" }, h("button", { class: "btn primary", type: "button", text: "新的一頁", onclick: function () { go("#/book/new"); } })));
     var rows = h("div", { class: "rows" });
-    var q = h("input", { class: "line-input", type: "search", "data-keep": "book-q", placeholder: "找標題或內容", "aria-label": "搜尋記事本", value: state.bq });
+    var q = h("input", { class: "line-input", type: "search", "data-keep": "book-q", placeholder: tab === "file" ? "找檔名，或那一筆寫的字" : "找標題或內容", "aria-label": "搜尋記事本", value: state.bq });
     var qTimer = 0;
     q.addEventListener("input", function () {
       state.bq = q.value;
@@ -1849,12 +1886,19 @@
     });
     if (any || state.bq.trim()) add(rows, h("div", { class: "row add" }, h("div", { class: "gut" }, icon("search")), h("div", { class: "body" }, q)));
     if (any) {
-      var tabs = [["", "全部"], n.sop ? ["sop", W.sop.name + " " + n.sop] : null, n.par ? ["par", W.par.name + " " + n.par] : null, ["link", "影片、連結" + (links.length ? " " + links.length : "")]].filter(Boolean);
+      var tabs = [["", "全部"], n.sop ? ["sop", W.sop.name + " " + n.sop] : null, n.par ? ["par", W.par.name + " " + n.par] : null, ["link", "影片、連結" + (links.length ? " " + links.length : "")], docs.length ? ["file", "檔案 " + docs.length] : null].filter(Boolean);
       add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "chips" }, tabs.map(function (t) {
         return h("button", { class: "chip", type: "button", "data-tab": t[0], "aria-pressed": tab === t[0] ? "true" : "false", text: t[1], onclick: function () { state.btab = t[0]; render(true); } });
       })))));
     }
     if (tab === "link") { linkRows(rows, links); add(rows, endRow()); return h("section", { class: "sheet" }, head, rows); }
+    if (tab === "file") {
+      docs = C.fileList(S.items(), state.bq);
+      docs.slice(0, 200).forEach(function (x) { add(rows, fileRow(x)); });
+      if (!docs.length) add(rows, hint("沒有符合的檔案。"));
+      add(rows, endRow());
+      return h("section", { class: "sheet" }, head, rows);
+    }
     list.forEach(function (p) { add(rows, pageRow(p)); });
     if (!list.length) add(rows, state.bq.trim() || any ? hint(state.bq.trim() ? "沒有符合的頁面。" : "還沒有筆記。") : blank("book", "還沒有筆記", "放會一直用到的東西：照著做的步驟、參數、影片網址、想到的點子。邊打邊存，不用按儲存。", "寫第一頁", function () { go("#/book/new"); }));
     add(rows, endRow());
@@ -1887,8 +1931,8 @@
   }
 
   // ------------------------------------------------------------ 看一頁記事：標題、步驟（可以打勾）、表格（點一列）
-  /** 有步驟、表格、小標、連結的頁，打開先「看」；一般的記事照舊打開就能寫。 */
-  function structured(p) { return !p.tpl && ((p.text.match(C.URL_RE) || []).length > 0 || C.blocks(p.text).some(function (b) { return b.k !== "p"; })); }
+  /** 有步驟、表格、小標、連結、附檔的頁，打開先「看」；一般的記事照舊打開就能寫。 */
+  function structured(p) { return !p.tpl && (!!p.files || (p.text.match(C.URL_RE) || []).length > 0 || C.blocks(p.text).some(function (b) { return b.k !== "p"; })); }
 
   // 做到哪一步：只記在這台裝置（最近三頁），隔天自動從頭
   function readRun(id, n) {
@@ -1935,7 +1979,7 @@
     }
     add(body, h("h1", { class: "read-title", text: p.title || "沒有標題" }));
     if (p.pics) add(body, h("div", { class: "thumbs" }, p.pics.map(function (id, i) { return thumb(id, "照片 " + (i + 1), function () { openPhotos(p.pics, i, p.id); }); })));
-    add(body, fileRows(p.files));
+    add(body, [fileRows(p.files), takeAll(p.files, p.pics)]);
     add(body, bar);
     var tables = 0;
     bl.forEach(function (b) {
@@ -3144,7 +3188,7 @@
       if (!S.demo) newsToast();
       Y.start(function (what) {
         if (what === "photo") { if (!composingNow && !$layer.firstChild && doc.querySelector(".thumb.gone")) render(true); return; }
-        if (what === "file") { if (!composingNow && !$layer.firstChild && !editor && doc.querySelector("#main .file")) render(true); return; }
+        if (what === "file") { if (!composingNow && !$layer.firstChild && !editor && doc.querySelector("#main .file, #main .file-row")) render(true); return; }
         paintSync();
         renderNav();
         renderTip();

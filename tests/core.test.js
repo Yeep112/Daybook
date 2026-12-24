@@ -642,3 +642,17 @@ test("參數表：看的時候排序、篩選，原本第幾列記得住", () =>
   assert.deepStrictEqual(C.orderRows(rows, { by: 0, down: true, q: "2036" }), [4, 1, 0]);
   assert.strictEqual(C.orderRows([["5 × 10^3"], ["40"]], { by: 0 })[0], 1);
 });
+
+test("全部的附檔：一個檔一列、最近的在前、檔名和那一筆的字都找得到；樣品頁有自己的", () => {
+  const f = (id, n) => ({ id: "ffffffff000" + id, n: n, s: 10 }), at = (now) => ({ now: now, dev: "a", today: "2036-03-12" });
+  const a = C.makeNote({ text: "#A012 對位", files: [f(1, "舊名字.pdf"), f(2, "曲線.csv")], date: "2036-03-01" }, at(1000));
+  const b = C.makePage({ title: "手冊", text: "", files: [f(1, "新名字.pdf")] }, at(3000)), c = C.makeNote({ text: "#B034", files: [f(3, "b.png")], date: "2036-03-02" }, at(2000));
+  const names = (l) => l.map((x) => x.f.n);
+  const all = C.fileList([a, b, c]);
+  assert.deepStrictEqual(names(all), ["新名字.pdf", "b.png", "曲線.csv"]);
+  assert.deepStrictEqual([all[0].n, all[0].it.id], [2, b.id]);
+  assert.deepStrictEqual(names(C.fileList([a, b, c], "A012 曲線")), ["曲線.csv"]);
+  assert.deepStrictEqual(names(C.fileList([a, b, c], "舊名字")), ["新名字.pdf"], "附過的舊名字也找得到");
+  assert.deepStrictEqual(names(C.tagLine([a, b, c], "a012").files), ["曲線.csv", "舊名字.pdf"]);
+  assert.deepStrictEqual(C.fileList([]), []);
+});

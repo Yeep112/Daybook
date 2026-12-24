@@ -817,6 +817,20 @@
     for (var k in map) if (!map[k].x && map[k].files) map[k].files.forEach(function (f) { out[f.id] = f; });
     return out;
   }
+  /** 全部的附檔，一個檔一列（最近動過的在前）：[{ f, it 最近附它的那一筆, n 一共附在幾筆 }]。q：檔名、那一筆的字。 */
+  function fileList(items, q) {
+    var by = {}, out = [], words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
+    items.forEach(function (it) {
+      (it.files || []).forEach(function (f) {
+        var x = by[f.id];
+        if (!x) { x = by[f.id] = { f: f, it: it, n: 0, hay: "" }; out.push(x); }
+        x.n++; x.hay += (" " + f.n + " " + (it.title || "") + " " + it.text).toLowerCase();
+        if (newer(it, x.it)) { x.f = f; x.it = it; }
+      });
+    });
+    return out.filter(function (x) { return words.every(function (w) { return x.hay.indexOf(w) >= 0; }); })
+      .sort(function (a, b) { return b.it.u - a.it.u || (a.f.n < b.f.n ? -1 : 1); });
+  }
   /** 印出來、傳給別人時：檔案不放進去，只寫有附哪些。 */
   function withFiles(it) { return it.text + (it.files ? (it.text ? "\n" : "") + "附檔：" + it.files.map(function (f) { return f.n; }).join("、") : ""); }
 
@@ -881,7 +895,7 @@
   /** more：Magic Tool 的步驟（{ t: "magic", date, time… }），排進同一條時間軸；沒有日期的放 undated。
    *  有這個標籤的全部東西：days（新的在前，一天裡照時間）、someday（沒排日期的待辦）、pages、pics（新的在前：{ id, from }）。 */
   function tagLine(items, tag, more) {
-    var out = { name: tag, days: [], someday: [], pages: [], weeks: [], pics: [], undated: [], notes: 0, todos: 0, open: 0, closed: null }, slots = {}, key = String(tag).toLowerCase(), forms = {}, mine = closeId(tag);
+    var out = { name: tag, days: [], someday: [], pages: [], weeks: [], pics: [], files: [], undated: [], notes: 0, todos: 0, open: 0, closed: null }, slots = {}, key = String(tag).toLowerCase(), forms = {}, mine = closeId(tag);
     function put(date, it) { (slots[date] = slots[date] || []).push(it); }
     items.forEach(function (it) {
       if (it.id === mine) { out.closed = closeRead(it); return; }
@@ -899,6 +913,7 @@
     out.days.forEach(function (d) { d.items.forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); }); });
     out.weeks.sort(function (a, b) { return a.id < b.id ? 1 : -1; });
     out.pages.concat(out.weeks).forEach(function (it) { (it.pics || []).forEach(function (p) { out.pics.push({ id: p, from: it.id }); }); });
+    out.files = fileList(items.filter(function (it) { return it.files && it.id !== mine && hasTag(it, tag); }));
     return out;
   }
 
@@ -1233,7 +1248,7 @@
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
-    openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
+    openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,

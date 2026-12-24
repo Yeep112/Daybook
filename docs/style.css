@@ -381,7 +381,9 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .file .t { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file .s { flex: none; color: var(--ink-2); font-size: 13px; font-variant-numeric: tabular-nums; }
 .file.kept { opacity: .45; outline: 2px solid var(--ok); }
-.file-how { margin-top: 8px; }
+.file-how, .take-all { margin-top: 8px; }
+.row > .body > .take-all { margin-top: 0; }
+.file-row .title-line { overflow-wrap: anywhere; }
 .filer h2 { overflow-wrap: anywhere; }
 .file-view pre { max-height: 46vh; overflow: auto; margin: 0 0 10px; padding: 10px; border-radius: 8px; background: var(--wash); font: 13px/1.5 ui-monospace, Consolas, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
 .file-view .photo { max-height: 50vh; }
