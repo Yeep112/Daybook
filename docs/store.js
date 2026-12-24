@@ -380,8 +380,9 @@
       });
     },
     magic: function (tag) { return api("/api/magic?tag=" + encodeURIComponent(tag)).then(function (r) { return r.steps || []; }); },
-    file: function (blob, name) {                            // 放一個檔進來：直接送內容，不轉成文字（大檔才不會卡）
-      return root.fetch("/api/file", { method: "POST", headers: { "X-Daybook-Key": S._key, "X-Daybook-Name": encodeURIComponent(name), "Content-Type": "application/octet-stream" }, body: blob })
+    fileGet: function (id) { return blobFrom("/api/file?id=" + id); },
+    file: function (blob, name, id) {                            // 放一個檔進來：直接送內容，不轉成文字（大檔才不會卡）
+      return root.fetch("/api/file", { method: "POST", headers: { "X-Daybook-Key": S._key, "X-Daybook-Name": encodeURIComponent(name), "X-Daybook-Id": id || "", "Content-Type": "application/octet-stream" }, body: blob })
         .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.say || "存不進資料夾"); return d; }); });
     },
     fileLink: function () { return api("/api/file-link", {}); },
@@ -404,7 +405,8 @@
 
   // ------------------------------------------------------------ 匯出、匯入
   /** 備份檔（照片一起）。一張一張接上去，照片多的時候才不會一次佔掉太多記憶體。 */
-  S.exportBlob = function () {
+  /** files：要一起放進去的附檔代號（使用者勾了才有；files.js 的 packable）。 */
+  S.exportBlob = function (files) {
     var now = new Date();
     var text = JSON.stringify(C.exportData(S.map, { when: C.ymd(now) + "T" + C.hm(now) + ":00", device: S.device }));
     var parts = [text.slice(0, -1), ',"pics":{'], first = true;
@@ -418,6 +420,16 @@
         });
       });
     }, Promise.resolve()).then(function () {
+      if (!files || !files.length) return null;
+      parts.push('},"files":{');
+      first = true;
+      return files.reduce(function (before, id) {
+        return before.then(function () { return root.DaybookFiles.body(id); }).then(function (b) {
+          if (!b) throw new Error("有一個附檔讀不出來，再試一次");
+          return P.base64(b);
+        }).then(function (t) { parts.push(new root.Blob([(first ? "" : ",") + JSON.stringify(id) + ':"' + t + '"'])); first = false; });
+      }, Promise.resolve());
+    }).then(function () {
       parts.push("}}");
       return new root.Blob(parts, { type: "application/json" });
     });
@@ -433,7 +445,13 @@
         var p = got.pics[id];
         return putPic({ id: id, full: P.fromBase64(p.full), thumb: P.fromBase64(p.thumb) });
       });
-    }, Promise.resolve()).then(function () { return S.save(got.items).then(function (applied) { return { added: applied.length, skipped: got.skipped, total: got.items.length }; }); });
+    }, Promise.resolve()).then(function () {
+      var bad = [], n = 0;                                    // 附檔放不進來（空間不夠、內容壞了）：日誌照樣匯入，最後說是哪幾個
+      return Object.keys(got.files).reduce(function (before, id) {
+        var f = got.files[id];
+        return before.then(function () { return root.DaybookFiles.restore(id, f.n, f.data); }).then(function () { n++; delete got.files[id]; }, function () { bad.push(f.n); });
+      }, Promise.resolve()).then(function () { return S.save(got.items); }).then(function (applied) { return { added: applied.length, skipped: got.skipped, total: got.items.length, files: n, bad: bad }; });
+    });
   };
 
   // ------------------------------------------------------------ 開始

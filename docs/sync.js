@@ -121,22 +121,29 @@
     if (!ids.length) return null;
     return call("sync/files", { ids: ids }).then(json).then(function (r) {
       var was = JSON.stringify(mem.files || {}), have = mem.files = r.have || {}, send = ids.filter(function (id) { return !have[id] && F.here(id); });
-      ids.forEach(function (id) { if (have[id] && F.here(id) && !F.held[id].safe) F.sent(id, have[id]).catch(function () {}); });
-      return F.each(send, function (id) {
+      var ask = ids.filter(function (id) { return have[id] && F.here(id) && !F.held[id].safe && F.held[id].apart !== have[id]; });      // 兩邊都有、還沒對過（從備份檔放回來的）：內容一樣才算電腦收到了
+      return F.each(ask, function (id) {
+        return F.local(id).then(function (b) { return b ? F.sum(b) : ""; }).then(function (h) {
+          var one = {};
+          if (!h) return null;
+          one[id] = h;
+          return call("sync/same", { files: one }, 90000).then(json).then(function (r) { if ((r.same || []).indexOf(id) >= 0) return F.sent(id, have[id]); F.held[id].apart = have[id]; });
+        });
+      }).then(function () { return F.each(send, function (id) {
         Y.sending = used[id].n; tell();
         return F.local(id).then(function (b) {
           if (!b) return null;
-          return big("sync/file", b, { "X-Daybook-Id": id, "X-Daybook-Name": encodeURIComponent(used[id].n) }).then(function (got) {
+          return F.sum(b).then(function (h) { return big("sync/file", b, { "X-Daybook-Id": id, "X-Daybook-Sum": h, "X-Daybook-Name": encodeURIComponent(used[id].n) }); }).then(function (got) {
             return got.r.json().catch(function () { return {}; }).then(function (d) {
               got.end();
-              if (got.r.ok) { have[id] = d.ver; return F.sent(id, d.ver); }
+              if (got.r.ok) { have[id] = d.ver; if (d.same) return F.sent(id, d.ver); F.held[id].apart = d.ver; return null; }
               if (d.skip) return null;
               if (got.r.status === 403) throw fail("pair", "這支手機已經不在電腦的清單上了，要重新配對。");
               bad = "「" + used[id].n + "」還沒送到電腦：" + (d.say || "稍後會再試。");      // 一個檔送不過去，不要擋住其他的
             });
           });
         });
-      }).then(function () { if (JSON.stringify(have) !== was) tell("file"); });      // 「在電腦上」「手機有」跟著換
+      }); }).then(function () { if (JSON.stringify(have) !== was) tell("file"); });      // 「在電腦上」「手機有」跟著換
     }).then(function () { Y.sending = ""; return keep(); }, function (e) { Y.sending = ""; throw e; });
   }
 

@@ -11,7 +11,8 @@
 API（都回 JSON）：
   POST /api/prefs              外觀這類偏好（settings.json 的 ui）
   GET／POST /api/pic           日誌的照片（JPEG；存在資料夾的 photos/）
-  POST /api/file               放一個檔進來（內容直接是檔案，檔名在 X-Daybook-Name；files.py）
+  POST /api/file               放一個檔進來（內容直接是檔案，檔名在 X-Daybook-Name；匯入備份檔時代號在 X-Daybook-Id；files.py）
+  GET  /api/file?id=           一個附檔的內容（匯出備份檔、使用者勾了「連附檔一起」才會拿；只記位置的不給）
   POST /api/file-link          只記位置、不複製：跳出選檔案的視窗
   POST /api/file-open {id, how}  用這台電腦的程式打開（how = "folder" → 打開它所在的資料夾）
   GET／POST /api/files         附檔佔多少；刪掉沒有人用的
@@ -381,6 +382,13 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(st.store.photos())
         if path == "/api/files":
             return self._json(files.space(st.store.folder, st.store.files_used()))
+        if path == "/api/file":
+            fid = (query.get("id") or [""])[0]
+            full = files.find(st.store.folder, fid) if fid in st.store.files_used() and not files.is_link(st.store.folder, fid) else ""
+            try:
+                return self._pour(open(full, "rb"), full) if full else self._json({"error": "none"}, 404)
+            except OSError:
+                return self._json({"error": "none"}, 404)
         if path == "/api/magic":                               # Magic Tool 裡這個樣品的步驟（只讀這台電腦上的檔）
             return self._json({"steps": magic.steps((query.get("tag") or [""])[0])})
         if path == "/api/phone":
@@ -398,6 +406,26 @@ class Handler(BaseHTTPRequestHandler):
 
     def _pic(self, pid, small):
         return self._file(self.st.store.pic_path(pid, small))
+
+    def _pour(self, f, full):
+        """一個附檔的內容。邊讀邊送，不會整個放進記憶體。"""
+        with f:
+            size = os.fstat(f.fileno()).st_size
+            if size > files.MAX_BYTES:
+                return self._json({"error": "too large", "say": "這個檔超過 200 MB，只能在電腦上看。"}, 413)
+            mark = files.ver(full)
+            self.send_response(200)
+            for k, v in (("Content-Type", "application/octet-stream"), ("Content-Length", str(size)), ("Cache-Control", "no-store"), ("X-Content-Type-Options", "nosniff"),
+                         ("Content-Disposition", "attachment"), ("Cross-Origin-Resource-Policy", "same-origin"), ("X-Daybook-Ver", mark)):
+                self.send_header(k, v)
+            self.end_headers()
+            while size > 0 and self.command != "HEAD":
+                part = f.read(min(files.CHUNK, size))
+                if not part:
+                    self.close_connection = True                # 送到一半檔變短了：斷掉，收的人會當作沒拿完
+                    break
+                self.wfile.write(part)
+                size -= len(part)
 
     def _raw(self, save, fid=""):
         """請求的內容就是一個檔（不是 JSON）：邊收邊存，不會整個放進記憶體。"""
@@ -441,7 +469,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "key"}, 403)
         path = urlsplit(self.path).path
         if path == "/api/file":
-            return self._raw(lambda *a: files.save(self.st.store.folder, *a))
+            return self._raw(lambda *a: files.save(self.st.store.folder, *a, total=""), self.headers.get("X-Daybook-Id", ""))
         body = self._body(MAX_TEMPLATE if path == "/api/template" else MAX_BODY)
         if body is None:
             return None

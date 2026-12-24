@@ -804,6 +804,10 @@ async function photoFlow(kind, browser, base) {
   eq(label + "：有背景時沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-背景");
 
+  await page.setInputFiles('.composer input[data-files]', [{ name: "手冊.txt", mimeType: "text/plain", buffer: Buffer.from("自己編的手冊") }]);
+  await addNote(page, "附了手冊");
+  await page.waitForSelector('.row.note .file:has-text("手冊.txt")');
+
   // 備份提醒；備份檔帶著照片搬到另一台
   eq(label + "：剛開始用不提醒", await page.locator("#nav a.due").count(), 0);
   await page.clock.setFixedTime(new Date(NOW.getTime() + 20 * 86400000));
@@ -814,8 +818,19 @@ async function photoFlow(kind, browser, base) {
   await page.waitForSelector(".due-say");
   await page.evaluate(() => document.getElementById("backup").scrollIntoView());
   await shot(page, kind + "-備份提醒");
-  const text = await page.evaluate(() => DaybookStore.exportBlob().then((b) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsText(b); })));
+  const backupText = (all) => page.evaluate((all) => DaybookFiles.packable().then((p) => DaybookStore.exportBlob(all ? p.ids : [])).then((b) => new Promise((r) => { const f = new FileReader(); f.onload = () => r(f.result); f.readAsText(b); })), all);
+  ok(label + "：平常的備份沒有附檔的內容", !("files" in JSON.parse(await backupText(false))));
+  await page.click('button:has-text("匯出備份檔")');
+  await page.waitForSelector('.dialog .check-line');
+  ok(label + "：預設不勾，寫得出多大", !(await page.isChecked('.dialog .check-line input')) && /1 個，1 KB/.test(await page.textContent('.dialog .check-line')));
+  await page.click('.dialog .check-line');
+  ok(label + "：勾了會說沒有加密", await page.isVisible('.dialog .due-say'));
+  eq(label + "：匯出的小視窗沒有超出畫面", await overflow(page), []);
+  await shot(page, kind + "-備份附檔");
+  await page.click('.dialog button:has-text("取消")');
+  const text = await backupText(true);
   const data = JSON.parse(text);
+  eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
   eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [7, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
@@ -830,6 +845,10 @@ async function photoFlow(kind, browser, base) {
   await goto(p2, base, "#/day");
   await shown(p2, ".row.note .thumb img");
   eq(label + "：匯入後照片都在", await p2.locator(".row.note .thumb").count(), 3);
+  await p2.click('.row.note .file:has-text("手冊.txt")');
+  await p2.waitForSelector(".file-view pre");
+  eq(label + "：匯入後附檔打得開", await p2.textContent(".file-view pre"), "自己編的手冊");
+  await p2.click('.dialog button:has-text("關閉")');
   await shot(p2, kind + "-照片-電腦");
   await goto(p2, base, "#/settings");
   await p2.setInputFiles('input[aria-label="選備份檔"]', { name: "x.json", mimeType: "application/json", buffer: Buffer.from("{}") });
@@ -1768,6 +1787,30 @@ async function pcFlow(browser) {
     await until(page, () => /^#\/book\/./.test(location.hash) && document.querySelector(".read .file"));
     ok("電腦版：按原文到附它的那一頁，有附檔的頁先看", true);
     for (const i of fs.readdirSync(box)) fs.utimesSync(path.join(box, i), new Date(Date.now() - 3 * 86400000), new Date(Date.now() - 3 * 86400000));
+    // 備份檔連附檔一起：不勾沒有、勾了有；檔不見了匯入放得回來，還在的不動
+    await goto(page, base, "#/settings");
+    const pack = async (all) => {
+      await page.click('button:has-text("匯出備份檔")');
+      await page.waitForSelector(".dialog .check-line");
+      if (all) await page.click(".dialog .check-line");
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click('.dialog button:text-is("匯出")')]);
+      return fs.readFileSync(await dl.path(), "utf8");
+    };
+    ok("電腦版：不勾就沒有附檔", !("files" in JSON.parse(await pack(false))));
+    await page.click('button:has-text("匯出備份檔")');
+    await page.click(".dialog .check-line");
+    ok("電腦版：放不進去的說得出是哪個", (await page.textContent(".left-out")).includes("very_long_file_name"));
+    eq("電腦版：匯出的小視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, "電腦版-備份附檔");
+    await page.click('.dialog button:has-text("取消")');
+    const full = await pack(true);
+    eq("電腦版：勾了，附檔在備份檔裡", Object.values(JSON.parse(full).files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["%PDF-1.4 自己編的"]);
+    const mine = fs.readdirSync(box).find((i) => fs.existsSync(path.join(box, i, "拖進來的.pdf")));
+    fs.renameSync(path.join(box, mine), path.join(tmp, "moved"));
+    await page.setInputFiles('input[aria-label="選備份檔"]', { name: "b.json", mimeType: "application/json", buffer: Buffer.from(full, "utf8") });
+    await until(page, () => /匯入完成：附檔 1 個/.test(document.getElementById("toast").textContent));
+    eq("電腦版：匯入把附檔放回來", fs.readFileSync(path.join(box, mine, fs.readdirSync(path.join(box, mine))[0]), "utf8"), "%PDF-1.4 自己編的");
+    fs.rmSync(path.join(box, mine), { recursive: true }); fs.renameSync(path.join(tmp, "moved"), path.join(box, mine));
     await goto(page, base, "#/settings");
     await page.click('#file-space [role="button"]');
     await page.waitForSelector('#file-space .file:has-text("手冊.pdf")');
@@ -2101,6 +2144,7 @@ else: open(f, "w").write(a[-1])
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
         if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }

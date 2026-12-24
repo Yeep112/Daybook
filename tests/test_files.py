@@ -169,6 +169,25 @@ class WindowApiTest(ServerCase):
         self.assertEqual(self.api("GET", "/api/files")[1]["loose"], [])
         self.assertEqual(self.api("POST", "/api/files", {"ids": [one["id"]]})[1]["dropped"], 0)
 
+    def test_backup_reads_and_puts_back(self):
+        folder = self.state.store.folder
+        one = self.send()[1]
+        src = os.path.join(self.home, "大檔.pdf")
+        with open(src, "wb") as f:
+            f.write(b"linked")
+        far = files.link(folder, src)
+        self.assertEqual(self.api("GET", "/api/file?id=" + one["id"])[0], 404, "沒有附在任何一筆的不給")
+        self.state.store.put([note(1, "附檔", files=[one, far])])
+        self.assertEqual(self.api("GET", "/api/files")[1]["here"], {one["id"]: len(PDF)})
+        self.assertEqual(self.req("GET", "/api/file?id=" + one["id"])[1], PDF.decode())
+        self.assertEqual(self.req("GET", "/api/file?id=" + one["id"], key=False)[0], 403)
+        self.assertEqual(self.req("GET", "/api/file?id=" + far["id"])[0], 404, "只記位置的不放進備份")
+        # 換一台：代號照舊；後來改過的（內容和代號對不起來）也放得回去；已經有的不蓋掉
+        put = lambda data: json.loads(self.req("POST", "/api/file", raw=data, headers={"X-Daybook-Name": "a.csv", "X-Daybook-Id": "e" * 32})[1])
+        self.assertEqual((put(b"edited later")["id"], put(b"older")["same"]), ("e" * 32, False))
+        with open(files.find(folder, "e" * 32), "rb") as f:
+            self.assertEqual(f.read(), b"edited later")
+
     def test_needs_the_key_and_a_reasonable_file(self):
         self.assertEqual(self.send(key=False)[0], 403)
         self.assertEqual(self.send(data=b"")[0], 400)
@@ -236,6 +255,26 @@ class PhoneApiTest(PhoneCase):
         self.use(one)
         self.assertEqual(self.raw(one, PDF + b"x")[0], 400)
         self.assertEqual(files.have(self.state.store.folder, [one]), {})
+
+    def test_restored_from_a_backup_then_synced(self):
+        """手機匯入備份檔：後來改過的檔，代號還是舊的，用真的雜湊核對；電腦上是另一版 → 說不一樣，兩邊都留。"""
+        import http.client
+        one, data = "d" * 32, b"edited later"
+        self.use(one)
+        def send(data, total):
+            conn = http.client.HTTPConnection("127.0.0.1", self.p.port(), timeout=10)
+            try:
+                conn.request("POST", "/sync/file", body=data, headers={"Host": "127.0.0.1", "X-Daybook-Phone": self.token, "X-Daybook-Id": one, "X-Daybook-Sum": total, "X-Daybook-Name": "a.csv"})
+                r = conn.getresponse()
+                return r.status, json.loads(r.read())
+            finally:
+                conn.close()
+        total = hashlib.sha256(data).hexdigest()
+        self.assertEqual(send(b"broken", total)[0], 400)
+        self.assertTrue(send(data, total)[1]["same"])
+        self.assertFalse(send(b"another", hashlib.sha256(b"another").hexdigest())[1]["same"])
+        ask = lambda h: self.api("/sync/same", {"files": {one: h, "ffffffff0009": h}}, self.token)[1]["same"]
+        self.assertEqual((ask(total), ask("0" * 64)), ([one], []))
 
     def test_the_place_on_this_computer_is_never_sent(self):
         src = os.path.join(self.home, "私人路徑", "大檔.pdf")

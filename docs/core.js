@@ -847,7 +847,10 @@
       var p = data.pics[id];
       if (okId(id) && p && isJpeg(p.full) && isJpeg(p.thumb)) pics[id] = { full: p.full, thumb: p.thumb };
     }
-    return { items: items, pics: pics, skipped: data.items.length - items.length, device: str(data.device, MAX.by) };
+    var used = {}, files = {};                                          // 附檔：只收真的有附在哪一筆的；內容是 base64，放回去時才解開
+    items.forEach(function (it) { (it.files || []).forEach(function (f) { used[f.id] = f; }); });
+    for (var fid in data.files || {}) if (Object.prototype.hasOwnProperty.call(used, fid) && typeof data.files[fid] === "string" && data.files[fid]) files[fid] = { n: used[fid].n, data: data.files[fid] };
+    return { items: items, pics: pics, files: files, skipped: data.items.length - items.length, device: str(data.device, MAX.by) };
   }
 
   /** 匯出成 Markdown：一天一段（待辦、日誌），最後是記事本。f = { from, to }（可以不給）。 */

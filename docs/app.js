@@ -637,7 +637,7 @@
     if (S.mode === "pc" || S.demo) return "";
     var r = F.held[f.id];
     if (F.held_(f.id)) return "";
-    if (r && r.kind === "file") return F.isNew(f.id) ? "電腦上改過了" : r.pin ? "留在手機" : !Y.paired ? "" : r.safe ? "手機有" : "還沒送到電腦";
+    if (r && r.kind === "file") return F.isNew(f.id) ? "電腦上改過了" : r.pin ? "留在手機" : !Y.paired ? "" : r.safe ? "手機有" : r.apart ? "和電腦上的不一樣" : "還沒送到電腦";
     return F.remote && F.remote.ver(f.id) ? "在電腦上" : "在另一台裝置";
   }
   /** 一排檔案：電腦按了直接打開；手機跳出小視窗（下載、分享、留在手機）。 */
@@ -703,7 +703,7 @@
         }
         add(acts, [h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "關閉", onclick: closeDialog })]);
         say.textContent = !here ? (blob ? "手機空間不夠，這次看得到，但沒有留下來。" : sizeText(f.s) + (paired ? "　在電腦上，點「下載來看」才會放進手機。" : "　在另一台裝置上。")) :
-          sizeText(r.bytes) + (!paired ? "　只在這支手機上。" : !r.safe ? "　還沒送到電腦，送到之前會一直留在手機。" : r.pin ? "　會一直留在這支手機。" : "　" + F.DAYS + " 天沒打開會自動從手機拿掉，電腦上的不會動。");
+          sizeText(r.bytes) + (!paired ? "　只在這支手機上。" : !r.safe ? (r.apart ? "　和電腦上的那一份內容不一樣，兩邊的都會留著。" : "　還沒送到電腦，送到之前會一直留在手機。") : r.pin ? "　會一直留在這支手機。" : "　" + F.DAYS + " 天沒打開會自動從手機拿掉，電腦上的不會動。");
       }
       function show(b) {
         blob = b; paint();
@@ -2641,9 +2641,27 @@
   }
 
   function exportBackup() {
+    if (!Object.keys(C.filesUsed(S.map)).length) { makeBackup([]); return; }
+    F.packable().then(askBackup, function () { askBackup({ ids: [], bytes: 0, out: [] }); });
+  }
+
+  /** 有附檔：問要不要一起放（每次都預設不要；放進去的打得開，備份檔沒有加密）。 */
+  function askBackup(p) {
+    openDialog("匯出備份檔", function (dlg) {
+      var tick = h("input", { type: "checkbox" }), warn = h("p", { class: "due-say", hidden: true, text: "備份檔沒有加密：拿到這個檔的人，裡面的附檔也打得開。" });
+      var out = p.out.length ? h("div", { class: "left-out", hidden: true }, h("p", { class: "say", text: "這 " + p.out.length + " 個不會放進去：" }), h("ul", null, p.out.slice(0, 100).map(function (x) { return h("li", null, h("b", { text: x.f.n }), "　" + x.why); }))) : null;
+      tick.addEventListener("change", function () { warn.hidden = !tick.checked; if (out) out.hidden = !tick.checked; });
+      add(dlg, [h("p", { class: "say", text: "待辦、日誌、記事本和照片都會放進去。附檔平常只放檔名。" }),
+        p.ids.length ? h("label", { class: "check-line" }, tick, h("span", { text: "連附檔一起放進去（" + p.ids.length + " 個，" + mb(p.bytes) + "）" })) : h("p", { class: "say", text: "這台裝置上沒有可以一起放的附檔。" }), warn, out,
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", "data-first": true, text: "匯出", onclick: function () { var ids = tick.checked ? p.ids : []; closeDialog(); makeBackup(ids); } }),
+          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+    });
+  }
+
+  function makeBackup(ids) {
     var day = S.today();
-    toast("正在準備備份檔…");
-    S.exportBlob().then(function (blob) {
+    toast("正在準備備份檔…", "", null, 120000);
+    S.exportBlob(ids).then(function (blob) {
       hideToast();
       if (S.left) toast(S.left + " 張舊照片的原圖在電腦上，沒有放進這份備份");
       giveFile("daybook-backup-" + day + ".json", blob, "application/json", function () { S.setPref("exported", day); render(true); });
@@ -2802,7 +2820,11 @@
     var reader = new root.FileReader();
     reader.onload = function () {
       S.importText(String(reader.result || "")).then(function (r) {
-        toast(r.added ? "匯入完成：新增或更新 " + r.added + " 項" + (r.skipped ? "，" + r.skipped + " 項看不懂略過" : "") : "匯入完成：這個檔裡的內容這台裝置都已經有了");
+        toast(r.added ? "匯入完成：新增或更新 " + r.added + " 項" + (r.skipped ? "，" + r.skipped + " 項看不懂略過" : "") + (r.files ? "，附檔 " + r.files + " 個" : "") : r.files ? "匯入完成：附檔 " + r.files + " 個都在，其他的這台裝置已經有了" : "匯入完成：這個檔裡的內容這台裝置都已經有了");
+        if (r.bad.length) openDialog("有 " + r.bad.length + " 個附檔沒有放進來", function (dlg) {
+          add(dlg, [h("p", { class: "say", text: "日誌和記事都匯入了，這幾個檔放不進來，可能是空間不夠。清出空間後再匯入一次就好。" }), h("div", { class: "left-out" }, h("ul", null, r.bad.map(function (n) { return h("li", null, h("b", { text: n })); }))),
+            h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "知道了", onclick: closeDialog }))]);
+        });
       }).catch(function (e) {
         openDialog("沒有匯入", function (dlg) {
           add(dlg, h("p", { class: "say", text: e && e.message ? e.message : "這個檔讀不出來。" }));
@@ -2883,7 +2905,7 @@
   function phoneSpace() {                                      // 手機：留了多少、現在就清
     var box = h("div", { class: "set", id: "phone-space" }, h("h2", { text: "檔案和照片佔的空間" })), s = F.space(), btn = h("button", { class: "btn", type: "button", text: "現在就清" });
     add(box, h("p", { text: s.files ? "這支手機放了 " + s.files + " 個檔案，佔 " + mb(s.bytes) + (s.pins ? "，其中 " + s.pins + " 個你選了留在手機" : "") + "。" : "這支手機沒有放檔案。" }));
-    if (!Y.paired) { add(box, h("p", { text: "沒有和電腦配對：檔案和照片只在這支手機，一個都不會自動刪。備份檔裡有照片、沒有檔案。" })); return box; }
+    if (!Y.paired) { add(box, h("p", { text: "沒有和電腦配對：檔案和照片只在這支手機，一個都不會自動刪。備份檔裡有照片；檔案要在匯出時勾「連附檔一起」。" })); return box; }
     add(box, h("p", { text: F.DAYS + " 天沒打開的檔案和照片原圖會自動拿掉，照片留縮圖。拿掉以前會先確認電腦有同一份，電腦的不會動。" }));
     btn.addEventListener("click", function () {
       confirmBox("把看過的都從手機拿掉？", "電腦有原檔的檔案和照片原圖都會從手機拿掉，選了「留在手機」的不動。沒連上電腦的時候，照片只看得到縮圖。", "拿掉", function () {
@@ -2966,7 +2988,7 @@
     add(box, h("div", { class: "set", id: "backup" }, h("h2", { text: "備份，和搬到另一台裝置" }),
       due ? h("p", { class: "due-say", text: (last ? "已經 " : "開始用以來 ") + due + " 天沒有匯出備份了。資料只在這支手機裡，匯出一份比較安心。" })
         : last && S.mode === "pwa" ? h("p", { text: "上次匯出：" + C.fmtRel(last, day) }) : null,
-      h("p", { text: "匯出的備份檔有全部的內容，照片也在裡面；附的檔案只有檔名，檔案本身在電腦的資料夾。在另一台裝置按「匯入備份檔」會合併進去：兩邊都有的留比較新的那一版，不會蓋掉另一邊多出來的。" }),
+      h("p", { text: "匯出的備份檔有全部的內容，照片也在裡面；附的檔案平常只有檔名，匯出時可以勾「連附檔一起」。在另一台裝置按「匯入備份檔」會合併進去：兩邊都有的留比較新的那一版，不會蓋掉另一邊多出來的。" }),
       h("div", { class: "acts" },
         h("button", { class: "btn primary", type: "button", text: "匯出備份檔", onclick: exportBackup }),
         h("button", { class: "btn", type: "button", text: "匯入備份檔", onclick: function () { fileInput.click(); } }),

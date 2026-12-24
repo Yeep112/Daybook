@@ -656,3 +656,11 @@ test("全部的附檔：一個檔一列、最近的在前、檔名和那一筆�
   assert.deepStrictEqual(names(C.tagLine([a, b, c], "a012").files), ["曲線.csv", "舊名字.pdf"]);
   assert.deepStrictEqual(C.fileList([]), []);
 });
+
+test("備份檔裡的附檔：只收真的有附在哪一筆的，名字照那一筆的；沒有也照樣匯入", () => {
+  const n = C.makeNote({ text: "有附檔", files: [{ id: "ffffffff0001", n: "a.pdf", s: 3 }, { id: "ffffffff0002", n: "b.csv", s: 3 }], date: "2036-03-12" }, { now: 5000, dev: "a", today: "2036-03-12" });
+  const make = (files) => JSON.stringify(Object.assign(C.exportData({ [n.id]: n }, {}), files === undefined ? {} : { files }));
+  assert.deepEqual(C.parseImport(make({ ffffffff0001: "QUJD", ffffffff0002: 5, ffffffff0009: "QUJD", constructor: "QUJD", "../x": "QUJD" })).files, { ffffffff0001: { n: "a.pdf", data: "QUJD" } });
+  assert.deepEqual(C.parseImport(make()).files, {});
+  assert.equal(C.parseImport(make()).items.length, 1);
+});

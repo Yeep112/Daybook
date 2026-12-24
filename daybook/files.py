@@ -100,9 +100,10 @@ def digest(path) -> str:
     return h.hexdigest()
 
 
-def save(folder, name, stream, size, want="") -> dict:
+def save(folder, name, stream, size, want="", total=None) -> dict:
     """從 stream 讀 size 個位元組存起來。回傳 {id, n, s, ver}。
-    want：手機已經取好的代號（內容的雜湊前 32 碼，或短一點的亂數）；內容和代號對不起來 → Bad。"""
+    want：已經取好的代號（手機放的、備份檔裡的）。電腦上這個代號已經有不一樣的內容 → 留電腦的（same = False）。
+    total：內容該有的 SHA-256，對不起來 → Bad；None → 32 碼的代號就是雜湊的前 32 碼，拿它比；"" → 不比（備份檔：後來改過的檔，代號還是舊的）。"""
     from .store import file_name
     if want and not _ID.match(want):
         raise Bad("檔案的代號不對")
@@ -120,7 +121,7 @@ def save(folder, name, stream, size, want="") -> dict:
                 f.write(part)
                 left -= len(part)
         full = h.hexdigest()
-        if len(want) == 32 and full[:32] != want:
+        if (total and full != total) or (total is None and len(want) == 32 and full[:32] != want):
             raise Bad("檔案沒有收完整，再試一次")
         fid = want or full[:32]
         with _lock:
@@ -182,7 +183,7 @@ def open_with(folder, fid, start, reveal=False) -> dict:
 def space(folder, used, now=None) -> dict:
     """佔多少、哪些沒有人用（放進來一天內的不算：可能還沒按「記下來」、或日誌還在同步的路上）。"""
     now = time.time() if now is None else now
-    out = {"count": 0, "bytes": 0, "loose": []}
+    out = {"count": 0, "bytes": 0, "loose": [], "here": {}}       # here：還在用、存在資料夾裡的（備份時放得進去的）
     try:
         dirs = [e for e in os.scandir(os.path.join(str(folder), FOLDER)) if e.is_dir() and _ID.match(e.name)]
     except OSError:
@@ -199,6 +200,8 @@ def space(folder, used, now=None) -> dict:
             continue
         out["count"] += 1
         out["bytes"] += size
+        if d.name in used:
+            out["here"][d.name] = os.path.getsize(find(folder, d.name) or d.path)
         if d.name not in used and now - d.stat().st_mtime > 86400:
             out["loose"].append({"id": d.name, "n": name, "bytes": size, "day": time.strftime("%Y-%m-%d", time.localtime(last))})
     out["loose"].sort(key=lambda x: (x["day"], x["id"]), reverse=True)

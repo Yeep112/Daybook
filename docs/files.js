@@ -126,6 +126,35 @@
   /** 從手機拿掉一個（使用者按的，或十天到了）。一定是電腦有的才會叫。 */
   F.off = function (id) { return drop(id); };
 
+  // ------------------------------------------------------------ 備份檔裡的附檔（使用者每次自己勾才放，2026-12-24 兩次確認過範圍）
+  F.PACK = 100 * 1048576;                                                          // 一個備份檔最多放這麼多：再大手機匯入時會當掉
+  /** 這台裝置上放得進備份檔的：{ ids: [代號], bytes, out: [放不進去的 { f, why }] }。不會為了備份去電腦下載。 */
+  F.packable = function () {
+    var used = C.filesUsed(S.map), all = Object.keys(used), out = { ids: [], bytes: 0, out: [] };
+    return (S.mode === "pc" ? S.pc.files().then(function (d) { return d.here || {}; }) : Promise.resolve().then(function () {
+      var m = {}; all.forEach(function (id) { if (F.here(id)) m[id] = F.held[id].bytes || 0; }); return m;
+    })).then(function (here) {
+      all.sort(function (a, b) { return (here[a] || 0) - (here[b] || 0); }).forEach(function (id) {
+        if (!(id in here)) out.out.push({ f: used[id], why: S.mode === "pc" ? "只記位置，或在別台裝置上" : "只在電腦上" });
+        else if (out.bytes + here[id] > F.PACK) out.out.push({ f: used[id], why: "放不下了，備份檔最多放 100 MB" });
+        else { out.ids.push(id); out.bytes += here[id]; }
+      });
+      return out;
+    });
+  };
+  F.body = function (id) { return S.mode === "pc" ? S.pc.fileGet(id) : local(id); };
+  /** 匯入：放回一個。這台已經有這個代號的 → 不動（可能後來改過）。 */
+  F.restore = function (id, name, b64) {
+    var s = root.atob(b64), a = new Uint8Array(s.length), i, now = Date.now(), rec;
+    for (i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+    if (!a.length) return Promise.reject(new Error("空的"));
+    if (S.mode === "pc") return S.pc.file(new root.Blob([a]), name, id);
+    if (F.here(id)) return Promise.resolve();
+    rec = { id: id, kind: "file", bytes: a.length, name: name, at: now, seen: now, pin: 0, safe: 0, ver: "" };
+    return run(["data", "held"], "readwrite", function (tx) { tx.objectStore("data").put(a.buffer, id); tx.objectStore("held").put(rec); }).then(function () { F.held[id] = rec; });
+  };
+  F.sum = function (blob) { return P.buffer(blob).then(hash); };
+
   // ------------------------------------------------------------ 十天沒打開的
   function last(r, at) { return Math.max((r && r.seen) || 0, (r && r.at) || 0, at || 0); }
 
