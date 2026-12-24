@@ -17,13 +17,15 @@ jobs:
           git worktree add old 52ab92c725d6c17328cd4247d6ffc8e7153717e4
           npm install --no-save --prefix "$RUNNER_TEMP/pw" playwright@1.49.1
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps webkit > /dev/null
-          cp tests/e2e.js old/tests/e2e.js
-          sed -i 's/.look-opt\[data-v="cute"\]/.chip:text-is("可愛風")/' old/tests/e2e.js
-          sed -i '/水晶（預設）/,/await page.click(.\.chip:text-is("可愛風")/{/await page.click(.\.chip:text-is("可愛風")/!d}' old/tests/e2e.js
+          rm -rf nohas nolook noeye
+          for d in nohas nolook noeye; do mkdir $d; cp -r docs tests tools daybook yeep.json release.json $d/; done
+          sed -i '/rows:has(.blank)/d' nohas/docs/style.css
+          sed -i 's/did\[0\] || did\[1\] ? null : h("div", { class: "first-look" }/true ? null : h("div", { class: "first-look" }/' nolook/docs/app.js
+          sed -i 's/    watchDeck();//' noeye/docs/app.js
+          diff -rq docs nohas/docs; diff -rq docs nolook/docs; diff -rq docs noeye/docs
           export NODE_PATH="$RUNNER_TEMP/pw/node_modules" E2E_BROWSERS=webkit E2E_ONLY=touch
-          for r in 1 2 3 4 5 6 7 8 9 10 11 12; do
-            for d in . old; do
-              (cd $d; if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE $r $d ok"; else echo "PROBE $r $d BAD $(grep -a '✗\|Error\|closed\|e2e.js:' /tmp/o.txt | head -4 | tr '\n' ' ')"; fi)
+          for r in 1 2 3 4 5 6; do
+            for d in . nohas nolook noeye; do
+              (cd $d; if timeout 150 node tests/e2e.js > /tmp/o.txt 2>&1; then echo "PROBE $r $d ok"; else echo "PROBE $r $d BAD $(grep -a '✗\|Error\|closed' /tmp/o.txt | head -2 | tr '\n' ' ' | cut -c1-110)"; fi)
             done
           done
-          free -m; nproc
