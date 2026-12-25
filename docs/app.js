@@ -3881,6 +3881,7 @@
     var cur = S.map[p.id] || p, d = C.litRead(cur);
     var links = C.litLinks(d).map(function (l) { return l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title); });
     var fresh = C.litSlides(d, W.lit.plain || {}, links), saved = C.litDeckRead(d), fileName = (d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
+    var refit = null;
     var opened = openDialog("三頁整理", function (dlg, api) {
       dlg.classList.add("card-dlg");
       var withLook = h("input", { type: "checkbox" }), state0 = h("p", { class: "say small", role: "status", "data-deck-say": "1" });
@@ -3918,8 +3919,8 @@
       }
       function fit(el) { if (!el.scrollHeight) return; el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; }
       function fitAll() { [].forEach.call(dlg.querySelectorAll("textarea.deck-line"), fit); }
+      refit = fitAll;
       function paint(focus) {
-        root.requestAnimationFrame(fitAll);
         model.forEach(function (m, i) {
           var body = bodies[i];
           body.textContent = "";
@@ -3946,6 +3947,7 @@
             bt("del", "刪掉", "刪掉點到的那一行"), bt("add", "加一行", "在點到的那一行下面加一行（沒有點就加在最後）")));
         });
         mark();
+        fitAll();                                              // 當場量（不等下一個畫面：測試把時鐘停住時不會有下一個畫面）；視窗還沒放上去時量不到，打開以後再量一次
         if (focus && rowsMode && sel) { var el = dlg.querySelector('[data-deck-line="' + sel.i + "-" + sel.k + '"]'); if (el) el.focus(); }
       }
       /** 把現在的三頁記進那一篇（和筆記排的一樣就不記）；太長放不進去 → false（這次照樣可以存檔）。 */
@@ -3992,6 +3994,7 @@
           h("button", { class: "btn", type: "button", "data-deck-keep": "1", text: "記下來", "aria-label": "把改過的三格記在這一" + W.lit.unit + "裡，不存檔", onclick: function () { var ok = keep(); closeDialog(); render(true); toast(ok ? "記下來了" : "這一" + W.lit.unit + "的字太多了，改過的三格記不進去"); } }))]);
       say();
     });
+    if (refit) refit();
     opened.scrollTop = 0;                                      // 一打開不要停在文字框上（手機會跳出鍵盤）：先放在存檔的按鈕，畫面留在最上面
   }
   /** 三頁要放的截圖：[[blob 或 null]]（每一頁一組）。只拿這一篇自己附的。 */

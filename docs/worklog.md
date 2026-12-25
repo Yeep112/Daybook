@@ -27,6 +27,7 @@
   找到主文時也多一顆「不是這一篇，自己選」。放 PDF 時認出是補充資料但找不到主文，會在提示裡說可以自己選。
 - **黏字**（`paper.js` `joinRow`、`show` 的 `sp`）：字母一個一個放的排法裡，「下一塊剛好接在上一塊尾巴、沒有往回疊」是空格。使用者給的那一篇從 1 句黏字變 0 句；另外四篇每一句都沒有變。
   **第 2 項「三欄再多對幾篇」這次沒有新的論文可以對**（使用者沒有再傳），只修了這一篇剩下的；之後有檔再對。
+- **雲端第一次沒過、補了一個 commit**：每一行的高度原本等下一個畫面（`requestAnimationFrame`）才量，雲端的 Playwright 1.66.1 把時鐘停住時不會有下一個畫面（這裡的 1.49.1 會），「長的句子整句看得到」沒過。改成畫完當場量、視窗放上去以後再量一次。**之後新的畫面不要靠 `requestAnimationFrame` 才把東西排好**。
 - **測試**：`tests/pdfmake.js` 的 `spread` 每三個空格用一次「不拉回來」的寫法（`science()` 要一字不差）；`tests/paper.test.js` 多 1 個；`tests/e2e.js` `litFlow` 多一行一列的每一種動作、長句子整句看得到、自己選主文，`pcFlow` 改成兩種改法都走。
 - **改的檔**：`docs/app.js`、`core.js`、`paper.js`、`style.css`、`tests/pdfmake.js`、`tests/paper.test.js`、`tests/e2e.js`、`release.json`、`docs/version.js`、`docs/sw.js`、`CLAUDE.md`、`docs/worklog.md`。
 - **隱私**：沒有新的連線、沒有新的位址。使用者的論文只在暫存裡跑，沒有進 repo。
