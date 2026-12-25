@@ -1423,9 +1423,10 @@ async function litFlow(kind, browser, base) {
     // 選單：待辦和日誌同一格，頁面最上面切換；回來時是上次看的那一邊
     eq(label + "：選單有六格、有文獻", await page.locator("#nav a .nav-txt").allTextContents(), ["今天", "待辦・日誌", "文獻", "樣品", "記事本", "設定"]);
     await goto(page, base, "#/todos");
+    await page.waitForSelector('.pair-tab[data-pair="todos"][aria-current="page"]');
     eq(label + "：待辦頁上面可以切到日誌", await page.locator(".pair-tab").allTextContents(), ["待辦", "日誌"]);
     await tapOn('.pair-tab[data-pair="journal"]');
-    await until(page, () => location.hash === "#/journal");
+    await page.waitForSelector('.pair-tab[data-pair="journal"][aria-current="page"]');          // 等日誌那一頁真的畫出來（網址先變，畫面晚一點）
     eq(label + "：在日誌時，選單亮的是同一格", await page.locator('#nav a[aria-current="page"]').getAttribute("data-nav"), "todos");
     await goto(page, base, "#/day");
     await until(page, () => document.querySelector('#nav a[aria-current="page"]').getAttribute("data-nav") === "day");
@@ -1437,6 +1438,7 @@ async function litFlow(kind, browser, base) {
 
     // 空的 → 貼 BibTeX 加入
     await goto(page, base, "#/lit");
+    await page.waitForSelector(".blank");
     ok(label + "：空的時候教人怎麼開始", await page.locator(".blank").count() === 1);
     await page.click(".blank .btn.primary");
     await page.fill("[data-lit-cite]", "@article{k1, title={Gate-tunable supercurrent in made-up bilayer junctions (test document)}, author={Tester, Ann and Sample, Bo}, journal={Made-up J. Phys.}, volume=12, pages={345}, year=2036, doi={10.5555/madeup.2036.001}}");
@@ -1491,6 +1493,7 @@ async function litFlow(kind, browser, base) {
 
     // 清單：狀態、找得到、樣品頁看得到；記事本不列
     await goto(page, base, "#/lit");
+    await page.waitForSelector(".row.lit");
     eq(label + "：清單上有狀態和標籤", [await page.locator(".row.lit .kind").textContent(), await page.locator(".row.lit .tag").allTextContents()], ["掃過", ["#A012"]]);
     await page.fill('[data-keep="lit-q"]', "找不到的字");
     await until(page, () => !document.querySelector(".row.lit"));
@@ -1500,8 +1503,10 @@ async function litFlow(kind, browser, base) {
     eq(label + "：清單沒有超出畫面", await overflow(page), []);
     await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻");
     await goto(page, base, "#/book");
+    await until(page, () => (document.querySelector("#main h1.title") || {}).textContent === "記事本");
     ok(label + "：記事本裡不列文獻", await page.locator(".row.page").count() === 0);
     await goto(page, base, "#/tag/A012");
+    await until(page, () => /A012/.test((document.querySelector("#main h1.title") || {}).textContent || ""));
     ok(label + "：樣品頁看得到這一篇", await page.locator(".row.page", { hasText: "Gate-tunable supercurrent" }).count() === 1);
     await page.locator(".row.page", { hasText: "Gate-tunable supercurrent" }).click();
     await page.waitForSelector(".passes");
