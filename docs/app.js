@@ -3235,6 +3235,8 @@
   // ------------------------------------------------------------ 文獻（v0.22.0）：一篇一頁、分三遍讀；PDF 的字在這台裝置上讀（paper.js），挑句子給人勾
   var FACETS = C.LIT_FACETS;                                                     // 挑句子的種類（core.js：同一句只出現一次，排前面的先拿）
   var litPass = {}, litEdit = null, cardNext = null;                             // 每一篇現在看第幾遍（只在這次打開）；litEdit：正在打字的那一篇（存檔時不重畫，游標才不會跑掉）
+  /** 作者很多時畫面上只寫前三位（完整的在「改資料」、BibTeX、存出去的檔裡）。 */
+  function whoShort(a) { var l = String(a || "").split(/\s*,\s*/).filter(Boolean); return l.length > 4 ? l.slice(0, 3).join(", ") + " 等 " + l.length + " 位" : l.join(", "); }
   function litName(f) { return (W.lit.fields && W.lit.fields[f.id]) || f.head; }
   function cut(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
 
@@ -3492,7 +3494,7 @@
       try { held = F.hold(file); } catch (e) { toast(e.message); }
       var cur = p ? S.map[p.id] : null, work;
       if (!cur) {
-        var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), authors: (c && c.authors) || "", year: (c && c.year) || "", doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };      // 作者、年份是照字面從 PDF 讀的
+        var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), authors: (c && c.authors) || "", journal: (c && c.journal) || "", year: (c && c.year) || "", doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };      // 作者、年份是照字面從 PDF 讀的
         var same = S.map[C.litId(f)];
         if (same && !same.x) { cur = same; dup = true; }
         else work = litAddMany([f], held ? [held] : undefined).then(function (res) { return res.made[0] || res.dup[0]; });
@@ -3516,7 +3518,7 @@
     return out;
   }
   function litAutoSay(did) {
-    return "自動整理好了" + (did.n ? "：" + did.n + " 句" : "") + (did.cats.length ? "；類別放在「" + did.cats.join("、") + "」（標題裡有這個詞）" : "") + "。標「自動」的是照字面挑的，都可以改。" + (did.who ? "作者、年份也是照字面讀的，不對按「改資料」。" : "");
+    return "自動整理好了" + (did.n ? "：" + did.n + " 句" : "") + (did.cats.length ? "；類別放在「" + did.cats.join("、") + "」（標題裡有這個詞）" : "") + "。標「自動」的是照字面挑的，都可以改。" + (did.who ? "作者、期刊、年份也是照字面讀的，不對按「改資料」。" : "");
   }
 
   /** 選了一個 PDF：讀字 → 放進那一篇 → 自動整理，或打開架構卡讓人自己勾。 */
@@ -3529,7 +3531,7 @@
       if (!it) return;
       litPass[it.id] = litPass[it.id] || 1;
       var did = c && opt && opt.auto ? litAutoFill(it.id, c) : null;
-      if (did && !r.dup && (c.authors || c.year)) did.who = true;
+      if (did && !r.dup && (c.authors || c.year || c.journal)) did.who = true;
       function then() {
         if (!c) toast(r.why + (r.held ? "；檔案已經放進來了。" : "。"));
         else if (did) toast(litAutoSay(did), did.pairs.length ? "復原" : "", function () { litUndo(did.pairs); }, 9000);
@@ -3926,7 +3928,7 @@
       h("div", { class: "head-main" },
         h("button", { class: "btn small back", type: "button", text: "‹ " + W.lit.name, onclick: function () { litFlush(); go("#/lit"); } }),
         h("h1", { class: "title paper", text: d.title || "（沒有標題）" }),
-        h("p", { class: "subtitle", text: [d.authors, d.journal, d.year].filter(Boolean).join("・") || "還沒有作者、期刊：按「改資料」補上" }),
+        h("p", { class: "subtitle", "data-by": "1", text: [whoShort(d.authors), d.journal, d.year].filter(Boolean).join("・") || "還沒有作者、期刊：按「改資料」補上" }),
         d.doi || d.arxiv ? h("p", { class: "subtitle small ids", text: [d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("　") }) : null),
       h("div", { class: "head-tools" }, saved,
         h("button", { class: "btn small" + (litMode[p.id] === "read" ? "" : " primary"), type: "button", "data-read-mode": litMode[p.id] === "read" ? "edit" : "read", text: litMode[p.id] === "read" ? "回去編輯" : "重點整理", "aria-label": litMode[p.id] === "read" ? "回去編輯" : "看整理好的重點（圖文、每句有出處）",

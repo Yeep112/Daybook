@@ -386,3 +386,16 @@ test("作者從標題下面那一行讀（上標的數字、符號拿掉）；�
   assert.ok(!/<script|https?:|javascript:|not base64/i.test(html) && !html.includes("<h2>空的</h2>") && (html.match(/<img /g) || []).length === 1);
   assert.ok(html.includes("default-src 'none'; img-src data:; style-src 'unsafe-inline'"));
 });
+
+// ---- v0.28.0：像 Nature 系列的版面 ----
+test("Nature 式的版面：期刊和年份從頁首讀、作者接得起來、摘要不夾日期、期刊的大字和日期不當小標、內文的「Fig. 14 shows」不當圖說", () => {
+  const N = M.nature(), c = read(M.pdf(M.paper(N.doc), { deflate: true }), true).card, all = c.sents.map((x) => norm(x.text));
+  assert.deepEqual([c.journal, c.year, c.authors], ["Made-up Materials 23, 612", "2036", "Ann Tester, Bo Sample, Cy Fake"]);
+  M.ABSTRACT.forEach((x) => assert.ok(norm(c.abstract).includes(norm(x)), "摘要少了：" + x));
+  assert.ok(!/Received|Accepted|Published|Check for updates/.test(c.abstract), c.abstract.slice(0, 120));
+  assert.ok(!c.outline.some((h) => /made-up materials|received|accepted|tester/i.test(h.name)), JSON.stringify(c.outline));
+  assert.deepEqual(c.figs.map((f) => f.num), ["1", "2", "3"]);
+  N.sentences.forEach((x) => assert.ok(all.includes(norm(x)), "這一句壞了：" + x));
+  // 別的版面不能變
+  assert.deepEqual([read(M.pdf(M.paper(M.letter().doc), { deflate: true })).card.journal, read(M.pdf(M.paper(M.sample(true).doc), { deflate: true })).card.outline.length], ["", 4]);
+});

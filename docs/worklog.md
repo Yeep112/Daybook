@@ -18,6 +18,20 @@
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
 
+## v0.28.0（2026-12-25）— 拿四篇不同期刊的論文對版面：Nature 式的讀得準、期刊從頁首讀、補充資料的標題、作者太多只寫前三位｜狀態：已推 pending
+
+使用者 12-25 21:24 傳了四篇公開論文（Nature Materials、Nature Physics、Science、Adv. Mater. 的補充資料），把 v0.27.0 的建議 1～4 貼回來。四篇只放在暫存裡跑，沒有進 repo；測試用照版面另外編的 `tests/pdfmake.js` `nature()`。接在 pending 的 v0.27.0 後面。
+- **v0.27.0 跑四篇看到的（`docs/paper.js`）**：
+  - Nature 兩篇：摘要是空的（期刊的大字被當成第一個小標，摘要的字比內文大被當成別種）→ 沒有標籤時字比內文大、在講「we／here」的那一段優先；作者少第一位和最後兩位（ORCID 小圖示、分成三段、夾著旁邊那欄的日期）→ 符號和日期清掉、標題後面幾段像人名的都接起來（人名要有小寫、不能有全大寫的詞）；
+    小標混進「nature materials」「Accepted: …」、圖上的「ECT CAR」→ 濾掉；「Fig. 14 shows…」「Figs. 1–6 and…」被當成圖說（`INTEXT2`）；Extended Data Fig. 2 蓋掉 Fig. 2 → 編號加 E；「Check for updates」和日期夾在摘要裡 → 清掉。
+  - 期刊：`layout` 留下頁首頁尾的字（`edges`），`card.journal` 認「期刊 | Volume 23 | May 2024 | 612–618」「某某 et al., 期刊 368, 534–537 (2020)」「期刊 104, 075405 (2021)」；年份優先用這一行的，再來是 Published、©、arXiv、Accepted／Received。
+  - 補充資料：標題是「Supporting Information」時改用後面論文的名字；「Supplementary Figure 1」和「Figure S1」算同一張。
+  - **Science（一頁三欄）沒有修**：只讀得出期刊、年份、摘要，句子左右混、標題和作者是空的。要把 `pageLines` 改成認好幾個欄間，這版沒有做。
+- `app.js`：加入時帶期刊；`whoShort`（超過四位只寫前三位加「等 N 位」）。
+- **這次沒有做**：一篇文獻變三頁簡報（第 4 項）。
+- **改的檔**：`docs/paper.js`、`docs/app.js`、`tests/pdfmake.js`、`tests/paper.test.js`（1 個新測試）、`release.json`、`docs/version.js`、`docs/sw.js`、`CLAUDE.md`、`docs/worklog.md`。
+- **隱私**：沒有新的連線。
+
 ## v0.27.0（2026-12-25）— 作者和年份從 PDF 讀、重點整理存成網頁檔、一次放好幾張截圖｜狀態：已推 pending
 
 使用者 12-25 20:58 把 v0.26.0 的建議 1～4 貼回來（第 5 項「交給 AI 變成白話中文」沒有貼回來：會涉及隱私，沒有做）。v0.22.0～v0.25.0 使用者已經收了（main 是 v0.25.0）；這版接在 pending 的 v0.26.0 後面。

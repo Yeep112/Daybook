@@ -62,13 +62,19 @@ function wrap(text, n) {
 function paper(doc) {
   const pages = [[]];
   let page = pages[0], y = H - 70, col = 0, top;
+  const headLine = (n) => doc.head ? { x: LEFT, y: H - 30, size: 8, text: doc.head + " " + (611 + n) } : null;      // 每一頁最上面的期刊那一行
+  if (doc.head) page.push(headLine(1));
+  if (doc.logo) { page.push({ x: LEFT, y, size: 14, text: doc.logo, bold: true }); y -= 26; }
   wrap(doc.title, 52).forEach((t) => { page.push({ x: LEFT + (W - LEFT * 2 - t.length * 8) / 2, y, size: 16, text: t, bold: true }); y -= 20; });
   y -= 4;
   page.push({ x: LEFT + (W - LEFT * 2 - doc.authors.length * 5) / 2, y, size: 10, text: doc.authors }); y -= doc.affil ? 13 : 22;
   (doc.affil || []).forEach((t) => { page.push({ x: LEFT + (W - LEFT * 2 - t.length * 4.5) / 2, y, size: 9, text: t }); y -= 11; });
   if (doc.dated) { page.push({ x: LEFT + (W - LEFT * 2 - doc.dated.length * 4.5) / 2, y, size: 9, text: doc.dated }); y -= 16; }
   if (doc.label) { page.push({ x: LEFT + 30, y, size: 9, text: doc.label, bold: true }); y -= 12; }
-  wrap(doc.abstract, 98).forEach((t) => { page.push({ x: LEFT + 30, y, size: 9, text: t }); y -= 11; });
+  if (doc.dates) {                                                               // 左邊一小欄收稿日期，摘要在右邊、字比內文大
+    doc.dates.forEach((t, i) => page.push({ x: LEFT, y: y - i * 13, size: 8, text: t, bold: true }));
+    wrap(doc.abstract, 62).forEach((t) => { page.push({ x: LEFT + 150, y, size: 11.5, text: t }); y -= 14; });
+  } else wrap(doc.abstract, 98).forEach((t) => { page.push({ x: LEFT + 30, y, size: 9, text: t }); y -= 11; });
   if (doc.doi) { y -= 4; page.push({ x: LEFT + 30, y, size: 8, text: "DOI: " + doc.doi }); y -= 10; }
   y -= 16; top = y;
   const x0 = () => LEFT + col * (COLW + GAP);
@@ -78,7 +84,7 @@ function paper(doc) {
     if (y - h >= floor()) return;
     if (col === 0) { col = 1; y = top - (doc.skew || 0); return; }                // skew：右欄的基線和左欄差一點（真的論文常常這樣）
     page = []; pages.push(page); col = 0; top = H - 70; y = top;
-    page.push({ x: LEFT, y: H - 40, size: 8, text: "A. Tester et al., made-up test document" });
+    page.push(headLine(pages.length) || { x: LEFT, y: H - 40, size: 8, text: "A. Tester et al., made-up test document" });
     page.push({ x: W / 2, y: 30, size: 8, text: String(pages.length) });
   }
   doc.body.concat(doc.refs ? (doc.noRefHead ? [] : [{ head: "REFERENCES" }]).concat(doc.refs.map((r, i) => ({ ref: "[" + (i + 1) + "] " + r }))) : []).concat(doc.after || []).forEach((b) => {
@@ -86,7 +92,7 @@ function paper(doc) {
     if (b.lines) { b.lines.forEach((t, i) => { need(12); page.push({ x: x0() + (i === 0 ? 10 : 0), y, size: 10, text: t }); y -= 12; }); return; }                                  // 自己指定怎麼折行的一段
     if (b.head) { need(40); y -= 6; page.push({ x: x0(), y, size: 10, text: b.head, bold: true }); y -= 16; return; }
     if (b.fig) {
-      const cap = wrap("FIG. " + b.fig + ". " + b.cap, 54);
+      const cap = wrap((doc.capStyle === "bar" ? "Fig. " + b.fig + " | " : "FIG. " + b.fig + ". ") + b.cap, 54);
       need(cap.length * 10 + 30); y -= 10;
       cap.forEach((t) => { page.push({ x: x0(), y, size: 9, text: t }); y -= 10; });
       y -= 12; return;
@@ -187,4 +193,15 @@ function letter() {
     dated: "(Dated: March 12, 2036)", label: "", abstract: LETTER.abstract.concat(filler(6, 3)).join(" "), doi: "", foot: ["* These two authors contributed equally.", "tester@made-up.example"], body, refs, after }, sentences };
 }
 
-module.exports = { pdf, paper, sample, sop, letter, LETTER, wrap, KEY, ABSTRACT, CAPS };
+/** 像 Nature 系列的版面（v0.28.0，照公開論文的版面編的，內容是編的）：頁首「期刊 | Volume | 月 年 | 頁」、期刊的大字、作者有上標數字和 &、左邊一欄日期、摘要沒有標籤而且字比內文大、圖說「Fig. 1 | …」、內文行首的「Fig. 14 shows…」。 */
+function nature() {
+  const s = sample(false), d = s.doc;
+  d.head = "Made-up Materials | Volume 23 | May 2036 | 612-618"; d.logo = "made-up materials"; d.capStyle = "bar";
+  d.authors = "Ann Tester 1, Bo Sample 1,2 & Cy Fake 2";
+  d.dates = ["Received: 5 April 2035", "Accepted: 8 January 2036", "Published online: 6 February 2036", "Check for updates"];
+  d.abstract = ABSTRACT.concat(filler(5, 9)).join(" ");
+  d.body.push({ lines: wrap(filler(2, 21).join(" "), 48).concat(["Fig. 14 shows the made-up temperature dependence of the curves and", "the made-up offset of the coil."]) });
+  return s;
+}
+
+module.exports = { pdf, paper, sample, sop, letter, nature, LETTER, wrap, KEY, ABSTRACT, CAPS };

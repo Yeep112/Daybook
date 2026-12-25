@@ -601,11 +601,12 @@
     // 每頁都一樣的頁首、頁尾、頁碼
     var seen = {};
     lines.forEach(function (l) { l.edge = l.y > l.h * 0.925 || l.y < l.h * 0.075; if (l.edge) { var k = l.text.replace(/\d+/g, "#"); seen[k] = (seen[k] || 0) + 1; } });
-    var np = doc.pages.length;
+    var np = doc.pages.length, edges = [];
+    lines.forEach(function (l) { if (l.edge && l.p <= 2 && edges.indexOf(l.text) < 0 && edges.length < 12) edges.push(l.text); });
     // 頁面下方的註腳（∗ † 開頭、單獨一行的信箱）和「(Dated: …)」不是內文：不要接進句子裡
     lines = lines.filter(function (l) { return !((l.y < l.h * 0.33 && l.text.length < 140 && (/^[\u2217*\u2020\u2021\u00a7\u00b6]\s?\S?/.test(l.text) || /^\S+@\S+\.[A-Za-z]{2,}$/.test(l.text))) || /^\(Dated:.{3,40}\)$/.test(l.text)); });
     lines = lines.filter(function (l) { return !(l.edge && (/^[\d\s\-\u2013|]+$/.test(l.text) || /^(page\s+)?\d+(\s*(of|\/)\s*\d+)?$/i.test(l.text) || seen[l.text.replace(/\d+/g, "#")] >= Math.max(2, np * 0.4))); });
-    return { lines: lines, side: side, twoCol: cols >= Math.max(1, np * 0.4), pages: np };
+    return { lines: lines, side: side, twoCol: cols >= Math.max(1, np * 0.4), pages: np, edges: edges };
   }
 
   // ------------------------------------------------------------------ 架構卡
@@ -613,7 +614,8 @@
   var NUMBERED = /^(\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,4}|[A-Z])[.)]?\s+\S/;
   var CAPTION = /^(?:fig(?:ure)?s?\.?|extended data fig(?:ure)?\.?|supplementary fig(?:ure)?\.?|scheme)\s*(S?\d{1,3}|[IVX]{1,4})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
   var INTEXT = /^(?:fig(?:ure)?s?\.?)\s*S?\d{1,3}\s?\([a-z]\)(?:\s*[.,;]|\s*-\s*\(|\s+(?:and|or|of|in|we|shows?|is|are|reveals?)\b)/i;      // 「Fig. 1(e). The…」「Fig. 3(c), reveals」：折行後剛好在行首的內文
-  function isCap(t) { return CAPTION.test(t) && !INTEXT.test(t); }
+  var INTEXT2 = /^(?:[Ff]ig(?:ure)?s?\.?|FIGS?\.?)\s*S?\d{1,3}[a-z]?(?:\s?[,\u2013-]\s?[a-z\d]+)*\s+[a-z]/;      // 「Fig. 14 shows…」「Figs. 1–6 and…」：編號後面直接接小寫的字
+  function isCap(t) { return CAPTION.test(t) && !INTEXT.test(t) && !INTEXT2.test(t); }
   var TABLE = /^table\s+(S?\d{1,3}|[IVX]{1,5})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
   var ABBR = /(?:\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Sec|Secs|Tab|No|Nos|vs|cf|ca|approx|Dr|Prof|Mr|Ms|St|et al|i\.e|e\.g|resp|viz|Phys|Rev|Lett|Nat|Sci|Appl|Chem|Soc|Proc|Natl|Acad|Mater|Commun|Vol|pp|al)|\b[A-Z])\.$/;
 
@@ -684,17 +686,19 @@
       cur.lines++; cur.x1 = Math.max(cur.x1, l.x1); cur.endP = l.p;
     });
     close();
+    blocks.forEach(function (b) { if (b.p === 1 && /Check for updates|(?:Received|Accepted|Published(?: online)?|Revised):/.test(b.text)) b.text = b.text.replace(/\s*(?:Check for updates|(?:Received|Accepted|Published(?: online)?|Revised):\s*\d{1,2}\s+[A-Z][a-z]+\s+(?:19|20)\d{2})\s*/g, " ").trim(); });      // 出版社放在第一頁的小按鈕，會夾在摘要中間
     // 每一段是什麼
     var title = null, refsAt = -1, firstHeading = -1;
     blocks.forEach(function (b, k) {
       var t = b.text, m;
       b.kind = "body";
-      if (isCap(t) && (m = CAPTION.exec(t))) { b.kind = "fig"; b.num = m[1]; return; }
+      if (isCap(t) && (m = CAPTION.exec(t))) { b.kind = "fig"; b.num = (/^extended data/i.test(t) ? "E" : /^supplementary/i.test(t) && !/^S/i.test(m[1]) ? "S" : "") + m[1]; return; }      // Extended Data Fig. 2 和 Fig. 2 是兩張
       if ((m = TABLE.exec(t))) { b.kind = "table"; b.num = m[1]; return; }
       var caps = t.length >= 4 && t === t.toUpperCase() && /[A-Z]{3}/.test(t);
       var short = t.length <= 110 && b.lines <= 3;
       if (short && SECTION.test(t)) { b.kind = "head"; return; }
       var words3 = (t.match(/[A-Za-z\u00C0-\u024F]{3,}/g) || []).length, solid = t.replace(/\s/g, ""), letters = (solid.match(/[A-Za-z\u00C0-\u024F]/g) || []).length;
+      if (/^(?:received|accepted|published|revised|check for updates)\b/i.test(t) || (!SECTION.test(t) && /^(?:[A-Z0-9.\u2032']{1,4}\s*){1,6}$/.test(t))) { b.kind = "small"; return; }
       if (short && words3 >= 2 && letters >= solid.length * 0.6 && !/[.,;]$/.test(t) && /[A-Za-z]{3}/.test(t) && (b.size >= body + 0.9 || b.bold || caps) && (NUMBERED.test(t) || b.size >= body + 0.9 || (b.bold && t.length <= 70) || (caps && t.length <= 60)) && !/^(?:\(|\[|\d+$)/.test(t) && !/@|https?:|\buniversity\b|\binstitute\b|\bdepartment\b/i.test(t) && !/(?:\b[A-Z]\.\s*){1,3}[A-Z][a-z]+\S*\s*(?:,|&|\band\b)/.test(t)) { b.kind = "head"; return; }
       if (b.size < body - 0.7) b.kind = "small";
       else if (b.size > body + 0.9) b.kind = "big";
@@ -709,11 +713,18 @@
     // 作者：標題下面那一段，看起來像一串人名的（照字面猜的：上標的數字、符號拿掉）
     var authors = "", ti = -1;
     blocks.forEach(function (b, bi) { if (ti < 0 && b.kind === "title") ti = bi; });
-    for (var ai = ti + 1; ti >= 0 && ai < blocks.length && ai <= ti + 4 && !authors && blocks[ai].p === 1; ai++) {
-      var rawA = blocks[ai].text.replace(/[\d\u2217*\u2020\u2021\u00a7\u00b6]+/g, " ").replace(/\s+,/g, ",");
+    var gotA = [];
+    for (var ai = ti + 1; ti >= 0 && ai < blocks.length && ai <= ti + 5 && blocks[ai].p === 1; ai++) {
+      var rawA = blocks[ai].text.replace(/[^\sA-Za-z\u00C0-\u024F.,;&'\u2019-]/g, " ").replace(/\b(?:Received|Accepted|Published|Revised|online|Check for updates|January|February|March|April|May|June|July|August|September|October|November|December)\b/g, " ").replace(/\s+/g, " ").replace(/\s+,/g, ",");      // 上標的數字、∗ †、ORCID 的小圖示、旁邊那一欄的收稿日期都拿掉
       var partsA = rawA.split(/\s*(?:,|;|&|\band\b)\s*/).map(function (x) { return x.trim(); }).filter(Boolean);
-      var namesA = partsA.filter(function (x) { return /^[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F.'\u2019-]*(?:\s+[A-Za-z\u00C0-\u024F.'\u2019-]+){1,3}$/.test(x) && !/universit|institut|department|laborator|cent(?:er|re)\b|school|college|abstract/i.test(x); });
-      if (namesA.length && namesA.length >= partsA.length * 0.6 && rawA.length < 800) authors = namesA.join(", ");
+      var namesA = partsA.filter(function (x) { return /^[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F.'\u2019-]*(?:\s+[A-Za-z\u00C0-\u024F.'\u2019-]+){1,3}$/.test(x) && /[a-z\u00DF-\u024F]{2}/.test(x) && !/\b[A-Z]{3,}\b/.test(x) && !/universit|institut|department|laborator|cent(?:er|re)\b|school|college|abstract|information/i.test(x); });      // 人名要有小寫；全大寫的詞（I. INTRODUCTION）不是
+      if (namesA.length && namesA.length >= partsA.length * 0.6 && rawA.length < 900) { gotA = gotA.concat(namesA); blocks[ai].who = true; }
+      // 作者常分成兩三段（換行、最後一位前面有 &、中間夾著別的小字）：標題後面這幾段裡像人名的都接起來
+    }
+    authors = gotA.join(", ");
+    // 補充資料的檔：最大的字是「Supporting Information」，真的標題是後面那一行
+    if (title && /^(?:supporting|supplementa(?:ry|l)) (?:information|materials?)\b/i.test(title)) {
+      for (var si = 0; si < blocks.length && blocks[si].p <= 2; si++) { var sb = blocks[si]; if (sb.kind !== "title" && !sb.who && sb.text.split(/\s+/).length >= 4 && sb.text.length < 300 && !/^for\b|DOI|^(?:supporting|supplementa)/i.test(sb.text)) { title = sb.text + " (Supporting Information)"; break; } }
     }
     blocks.forEach(function (b) { if (b.kind === "head" && /^(research( article)?|article|letter|review|open access|original (article|research|paper)|research open access|short communication)$/i.test(b.text.replace(/\s+/g, " ").trim())) b.kind = "small"; });
     // 小標題的層級
@@ -728,6 +739,7 @@
     for (k = 0; k < blocks.length && blocks[k].p <= 3; k++) {
       var bt = blocks[k].text, inner = /(?:^|[\s.])Abstract\s*[.:\u2014\u2013-]\s*(?=[A-Z])/.exec(bt);
       if (inner && inner.index > 0 && bt.length - inner.index > 300) { abstract = bt.slice(inner.index + inner[0].length); blocks[k].abs = true; absFrom = k; break; }
+      if (blocks[k].who) continue;
       if (blocks[k].kind === "head" && /^abstract/i.test(blocks[k].name || "")) {
         var parts = [];
         for (i = k + 1; i < blocks.length && blocks[i].kind !== "head" && parts.join(" ").length < 3500; i++) if (blocks[i].kind === "body" || blocks[i].kind === "small") { if (blocks[i].text.length > 80) parts.push(blocks[i].text); blocks[i].abs = true; }
@@ -738,10 +750,11 @@
     if (!abstract) {                                                         // 沒有寫「Abstract」：第一頁、正文開始前最長的一段
       var firstBodyHead = -1;
       for (k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && !/^abstract/i.test(blocks[k].name)) { firstBodyHead = k; break; }
-      var cand = blocks.filter(function (b, idx) { return b.p === 1 && (firstBodyHead < 0 || idx < firstBodyHead) && (b.kind === "body" || b.kind === "small") && b.text.length >= (b.col === "F" && lay.twoCol ? 150 : 300) && !/@/.test(b.text.slice(0, 200)) && (b.text.match(/universit|institut|department|laborator|forschungszentrum|research cent(?:er|re)|\b\d{5}\b|\b\d{3}-\d{4}\b/gi) || []).length < 2; });
+      var cand = blocks.filter(function (b, idx) { return b.p === 1 && !b.who && (b.kind === "big" ? b.text.length >= 300 : firstBodyHead < 0 || idx < firstBodyHead || blocks[firstBodyHead].p > 1 || true) && (b.kind === "body" || b.kind === "small" || b.kind === "big") && b.text.length >= (b.col === "F" && lay.twoCol ? 150 : 300) && !/@/.test(b.text.slice(0, 200)) && (b.text.match(/universit|institut|department|laborator|forschungszentrum|research cent(?:er|re)|\b\d{5}\b|\b\d{3}-\d{4}\b/gi) || []).length < 2; });
       var says = function (b) { return /\b(we|here|this (work|paper|letter|study|article))\b/i.test(b.text); };
       var wide = cand.filter(function (b) { return b.col === "F"; });
-      var pick = wide.filter(says)[0] || wide[0] || cand.filter(function (b) { return b.bold; })[0] || cand.filter(says)[0] || cand[0];
+      var bigA = cand.filter(function (b) { return b.kind === "big" && says(b); })[0];                 // 字比內文大的那一段（Nature 這一類）最像摘要
+      var pick = bigA || wide.filter(says)[0] || wide[0] || cand.filter(function (b) { return b.bold; })[0] || cand.filter(says)[0] || cand[0];
       if (pick) { abstract = pick.text; pick.abs = true; pick.guess = true; }
     }
     // 參考文獻從哪裡開始
@@ -799,13 +812,20 @@
       pool.forEach(function (s) { if (out.length < n && !used[s.para]) { out.push(s); used[s.para] = 1; } });
       return out.sort(function (a, b) { return a.pos - b.pos; });
     }
-    var outline = heads.filter(function (h) { return !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability)/i.test(h.name); }).map(function (h) { return { level: h.level, name: h.name, p: h.p }; });
+    var jname = ((/^(.{3,60}?)\s*\|\s*Volume/m.exec((lay.edges || []).join("\n")) || [])[1] || "").trim().toLowerCase();      // 期刊的名字（第一頁的大字、頁首）不是小標
+    var outline = heads.filter(function (h) { return !h.who && !(jname && h.name.toLowerCase() === jname) && !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability|online content|additional information|reporting summary|peer review)/i.test(h.name); }).map(function (h) { return { level: h.level, name: h.name, p: h.p }; });
     var topics = [];
     var mainHeads = blocks.filter(function (b, idx) { return b.kind === "head" && (refsAt < 0 || idx < refsAt) && !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability)/i.test(b.name || ""); }).length;
     if (outline.length < 3 || mainHeads < 2) { var seenP = {}; sents.forEach(function (s) { if (s.first && s.ok && !s.abs && s.plen >= 250 && !seenP[s.para]) { seenP[s.para] = 1; topics.push({ text: s.text, p: s.p }); } }); }
     var page1 = lines.filter(function (l) { return l.p === 1; }).map(function (l) { return l.text; }).join("\n"), doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(page1), arx = /arXiv:\s?(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(lay.side + "\n" + page1);
     if (doi && /^10\.(?:5281\/zenodo|6084\/m9\.figshare|5061\/dryad|17605\/osf)/i.test(doi[1])) doi = null;      // 放資料的地方的編號，不是這一篇的
-    var yr = arx ? "20" + arx[1].slice(0, 2) : (/(?:\u00a9|\(c\)|published|received|accepted|dated)[^\n]{0,40}\b((?:19|20)\d{2})\b/i.exec(page1) || ["", ""])[1];      // 年份：arXiv 編號的前兩碼，或第一頁寫的出版、收稿那一行
+    var journal = "", jm, edgeText = (lay.edges || []).join("\n");
+    if ((jm = /^(.{3,60}?)\s*\|\s*Volume\s+(\d+)\s*\|[^|\n]*?((?:19|20)\d{2})\s*\|\s*(\d+)\s*[\u2013-]/m.exec(edgeText))) journal = jm[1].trim() + " " + jm[2] + ", " + jm[4];                       // 「期刊 | Volume 23 | May 2024 | 612–618」
+    else if ((jm = /\bet al\.,\s*(.{3,60}?)\s+(\d+),\s*([A-Za-z]?\d+)\s*(?:[\u2013-]\s*\d+)?\s*\(((?:19|20)\d{2})\)/.exec(edgeText))) journal = jm[1].trim() + " " + jm[2] + ", " + jm[3];              // 「某某 et al., 期刊 368, 534–537 (2020)」
+    else if ((jm = /^([A-Z][A-Za-z .&:]{3,50}?)\s+(\d+),\s*([A-Za-z]?\d+)\s*\(((?:19|20)\d{2})\)\s*$/m.exec(edgeText + "\n" + page1))) journal = jm[1].trim() + " " + jm[2] + ", " + jm[3];              // 「期刊 104, 075405 (2021)」
+    var yr = jm ? jm[jm.length - 1].length === 4 && /^(?:19|20)/.test(jm[jm.length - 1]) ? jm[jm.length - 1] : jm[3] : "";
+    function yearOf(re) { var m9 = re.exec(page1); return m9 ? m9[1] : ""; }
+    yr = yr || yearOf(/published(?: online)?[^\n]{0,40}\b((?:19|20)\d{2})\b/i) || yearOf(/(?:\u00a9|\(c\))[^\n]{0,60}\b((?:19|20)\d{2})\b/i) || (arx ? "20" + arx[1].slice(0, 2) : "") || yearOf(/(?:accepted|received|dated)[^\n]{0,40}\b((?:19|20)\d{2})\b/i);      // 年份：arXiv 編號的前兩碼，或第一頁寫的出版、收稿那一行
     // 同一個編號只留一個圖說（字多的那個）；內文哪幾句在講這張圖
     var figBy = {};
     figs = figs.filter(function (f) { var was = figBy[f.num]; if (!was) { figBy[f.num] = f; return true; } if (f.text.length > was.text.length) { was.text = f.text; was.first = f.first; was.p = f.p; } return false; });
@@ -829,7 +849,7 @@
       }
     });
     return {
-      title: title, authors: authors, year: yr, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables, terms: terms, bg: top("bg", 3),
+      title: title, authors: authors, year: yr, journal: journal, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables, terms: terms, bg: top("bg", 3),
       paras: blocks.filter(function (b) { return b.kind === "body" || b.kind === "fig" || b.abs; }).map(function (b) { return { p: b.p, text: b.text }; }),
       goal: top("goal", 3, function (s) { return s.pos < 0.35 || s.abs; }), method: top("method", 5, function (s) { return s.facets.indexOf("open") < 0; }),
       result: top("result", 6, function (s) { return !s.guide && s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),
