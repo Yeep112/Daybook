@@ -3536,10 +3536,10 @@
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
     if (state.view === "todos" || state.view === "journal") {                 // 選單上「待辦・日誌」那一格：回到上次看的那一邊
-      if (S.getPref("pair", "todos") !== state.view) S.setPref("pair", state.view);
+      if (state.pair !== state.view) { state.pair = state.view; if (S.getPref("pair", "todos") !== state.view) S.setPref("pair", state.view); }      // 偏好存好要一下子：這次打開先記在 state
     }
     var pair = doc.querySelector('#nav a[data-nav="todos"]'), litTxt = doc.getElementById("nav-lit");
-    if (pair) pair.setAttribute("href", "#/" + (S.getPref("pair", "todos") === "journal" ? "journal" : "todos"));
+    if (pair) pair.setAttribute("href", "#/" + ((state.pair || S.getPref("pair", "todos")) === "journal" ? "journal" : "todos"));
     if (litTxt && litTxt.textContent !== W.lit.name) litTxt.textContent = W.lit.name;
     if (lens) lens.sync();
     var gear = doc.querySelector('#nav a[data-nav="settings"]'), due = backupDue();

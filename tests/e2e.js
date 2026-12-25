@@ -1428,7 +1428,11 @@ async function litFlow(kind, browser, base) {
     await until(page, () => location.hash === "#/journal");
     eq(label + "：在日誌時，選單亮的是同一格", await page.locator('#nav a[aria-current="page"]').getAttribute("data-nav"), "todos");
     await goto(page, base, "#/day");
+    await until(page, () => document.querySelector('#nav a[aria-current="page"]').getAttribute("data-nav") === "day");
     eq(label + "：選單那一格回到上次看的日誌", await page.locator('#nav a[data-nav="todos"]').getAttribute("href"), "#/journal");
+    await page.reload();
+    await ready(page);
+    await until(page, () => document.querySelector('#nav a[data-nav="todos"]').getAttribute("href") === "#/journal");          // 重新打開也記得
     await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-選單");
 
     // 空的 → 貼 BibTeX 加入
