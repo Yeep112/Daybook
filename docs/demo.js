@@ -146,8 +146,12 @@
         note("組會：老師建議先量小電流，確認沒有加熱再往上加。", day(-1), "15:00", "meet", file("量測順序.csv", "順序,電流 (nA),溫度 (K)\n1,10,1.5\n2,50,1.5\n3,100,1.5\n"));
         note("#A012 降到 1.5 K，3 K 附近電阻掉到零！", today, "10:40", "exp", { pics: [pics[1].id], caps: cap1 });
         note("想試試看把 #B034 的接點做寬一點，比較接觸電阻。", today, "13:15", "idea");
-        list.push(C.makeLit({ title: "Gate-tunable supercurrent in made-up bilayer junctions（示範，內容是編的）", authors: "A. Tester, B. Sample", journal: "Made-up J. Phys. 12, 345", year: "2036", doi: "10.5555/madeup.2036.001", status: 1,
+        list.push(C.makeLit({ title: "Gate-tunable supercurrent in made-up bilayer junctions（示範，內容是編的）", authors: "A. Tester, B. Sample", journal: "Made-up J. Phys. 12, 345", year: "2036", doi: "10.5555/madeup.2036.001", status: 1, cat: "超導、實驗",
           fields: { gist: "編的例子：雙層接面在 1.8 K 以下有超導電流 #A012", read: "要：做法和我們的很像", outline: "- INTRODUCTION 〔p.1〕\n- METHODS 〔p.1〕\n- RESULTS 〔p.2〕\n- CONCLUSION 〔p.2〕", nums: "- We find that the critical current reaches 420 nA at 30 mK. 〔p.2〕" } }, ctx()));
+        list.push(C.makeLit({ title: "A made-up review of twisted layers（示範，內容是編的）", authors: "C. Reader", journal: "Made-up Rev. 3, 21", year: "2035", doi: "10.5555/madeup.2035.007", status: 3, cat: "回顧",
+          fields: { gist: "編的例子：把轉角和能帶的關係整理成一張圖", read: "要：當入門的地圖", mine: "組會介紹背景時可以用圖 2" } }, ctx()));
+        list.push(C.makeLit({ title: "Contact resistance of made-up edge contacts（示範，內容是編的）", authors: "D. Maker, E. Bench", journal: "Made-up Appl. Lett. 8, 77", year: "2036", doi: "10.5555/madeup.2036.014", status: 0, cat: "實驗、製程",
+          fields: {} }, ctx()));
         list.push(C.makePage({ title: "降溫前檢查", text: "1. 接地線接好\n2. 確認液氦液位\n3. 先用小電流測每一組接點", pin: true }, ctx()));
         list.push(C.makePage({ title: "鍍膜機 X-1", text: "# 配方\n\n| 條件 | 電流 | 速率 | 備註 |\n| 薄（5 nm） | 20 A | 0.1 nm/s | 黏著層 |\n| 厚（50 nm） | 40 A | 0.3 nm/s | 中途停 5 分鐘 |\n\n# 步驟\n1. 開冷卻水\n2. 放樣品、關門\n3. 抽真空，等綠燈亮\n4. 慢慢加電流，看速率穩定\n5. 鍍完等 10 分鐘再破真空\n\n# 收尾\n1. 關冷卻水\n2. 寫使用紀錄" }, ctx()));
         fixed("交使用時數表", 5, "", 0); fixed("定期定額", 16, "inv", 3000, 1); fixed("電話費", 18, "pay", 499);

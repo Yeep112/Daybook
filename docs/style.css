@@ -1079,3 +1079,20 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 :root[data-theme="dark"] .facet[data-f="result"], :root[data-theme="dark"] .facet[data-f="numbers"] { background: #173830; color: #a6e3cf; }
 :root[data-theme="dark"] .facet[data-f="method"] { background: #1a3146; color: #b5d4f4; }
 :root[data-theme="dark"] .facet[data-f="open"] { background: #40291f; color: #f5c4b3; }
+/* ---- 文獻的類別、整理方式、統整（v0.23.0） ---- */
+.by-label { flex: none; align-self: center; font-size: 13px; font-weight: 600; color: var(--ink-3); margin-right: 2px; }
+.chip.guess { border-style: dashed; color: var(--ink-2); }
+.meta .cat { padding: 0 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); }
+.row.fold.lit-group .body { gap: 10px; }
+.lit-group .g-name { font-weight: 600; color: var(--ink); font-size: 15px; overflow-wrap: anywhere; min-width: 0; }
+.lit-group .count { flex: none; font-size: 13px; color: var(--ink-3); }
+.lit-group .grow { flex: 1 1 auto; }
+.lit-group .btn { flex: none; }
+.lit-cats .body { padding-top: 10px; padding-bottom: 4px; }
+.lit-mode { margin-top: 14px; }
+.lit-mode .say { margin-top: 6px; }
+.digest-item { padding: 12px 0; border-top: 1px solid var(--rule); cursor: pointer; }
+.digest-item .title-line { font-weight: 600; overflow-wrap: anywhere; }
+.digest-item .dg { margin-top: 8px; }
+.digest-item .lit-label { margin-bottom: 2px; }
+.row.fold.lit-group .gut { padding-top: 18px; }

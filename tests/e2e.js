@@ -1442,7 +1442,7 @@ async function litFlow(kind, browser, base) {
     ok(label + "：空的時候教人怎麼開始", await page.locator(".blank").count() === 1);
     await page.click(".blank .btn.primary");
     await page.fill("[data-lit-cite]", "@article{k1, title={Gate-tunable supercurrent in made-up bilayer junctions (test document)}, author={Tester, Ann and Sample, Bo}, journal={Made-up J. Phys.}, volume=12, pages={345}, year=2036, doi={10.5555/madeup.2036.001}}");
-    ok(label + "：貼上就說認得哪一篇", /認得 1 篇/.test(await page.locator(".dialog .say.small").textContent()));
+    ok(label + "：貼上就說認得哪一篇", /認得 1 篇/.test(await page.locator('.dialog .say.small[role="status"]').textContent()));
     await page.click('.dialog .btn.primary:has-text("加入")');
     await page.waitForSelector(".passes");
     eq(label + "：加入後打開那一篇", (await lit()).map((d) => [d.title, d.authors, d.year, d.doi, d.status]), [["Gate-tunable supercurrent in made-up bilayer junctions (test document)", "Ann Tester, Bo Sample", "2036", "10.5555/madeup.2036.001", 0]]);
@@ -1516,6 +1516,129 @@ async function litFlow(kind, browser, base) {
     await page.setInputFiles(".rows [data-lit-pdf]", { name: "locked.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(M.sample(true).doc), { encrypt: true }) });
     await until(page, () => /上了鎖/.test(document.getElementById("toast").textContent));
     ok(label + "：上鎖的 PDF 也放得進來", await page.evaluate(() => (DaybookStore.items().find((i) => DaybookCore.isLit(i.id)).files || []).length) === 2);
+
+    // ---- v0.23.0：類別、整理方式、統整、自動整理 ----
+    const byTitle = (t) => page.evaluate((t) => { const it = DaybookStore.items().find((i) => DaybookCore.isLit(i.id) && !i.x && i.title.indexOf(t) >= 0); return it ? Object.assign(DaybookCore.litRead(it), { id: it.id, nfiles: (it.files || []).length }) : null; }, t);
+    // 類別：打新的（一次兩個）→ 存起來
+    await tapOn("[data-cat-add]");
+    await page.fill("[data-cat-new]", "超導、實驗");
+    await page.keyboard.press("Enter");
+    await until(page, () => document.querySelectorAll('.dialog [data-cat][aria-pressed="true"]').length === 2);
+    await page.click('.dialog .btn.primary:has-text("存起來")');
+    await until(page, () => document.querySelectorAll('.lit-cats [data-cat]').length === 2);
+    eq(label + "：類別存成一行字", (await byTitle("Gate-tunable")).cat, "超導、實驗");
+    // 第二篇：標題裡有用過的類別 → 建議（按了才放）
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.fill("[data-lit-cite]", "@article{k2, title={A made-up review of 超導 in twisted layers}, author={Reader, Cy}, journal={Made-up Rev.}, year=2035, doi={10.5555/madeup.2035.007}}");
+    await page.click('.dialog .btn.primary:has-text("加入")');
+    await page.waitForSelector('.lit-cats [data-suggest="超導"]');
+    eq(label + "：建議的類別：字面上有的、猜的那一型，都還沒放進去", [await page.locator(".lit-cats [data-suggest]").evaluateAll((l) => l.map((e) => e.getAttribute("data-suggest"))), (await byTitle("made-up review")).cat], [["超導", "回顧"], ""]);
+    await tapOn('.lit-cats [data-suggest="超導"]');
+    await until(page, () => document.querySelectorAll('.lit-cats [data-cat]').length === 1);
+    await page.waitForSelector('.lit-cats [data-suggest="回顧"]');
+    eq(label + "：按了建議才放進類別", (await byTitle("made-up review")).cat, "超導");
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await until(page, () => document.getElementById("toast").hidden);                    // 等「放進…」那句話收掉
+    eq(label + "：有類別和建議的那一頁沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-類別");
+
+    // 一次選兩個 PDF、自動整理：一個新的、一個本來就有
+    const s2 = M.sample(false);
+    s2.doc.title = "Another made-up test paper on contact resistance";
+    const pdf1 = M.pdf(M.paper(M.sample(true).doc), { deflate: true }), pdf2 = M.pdf(M.paper(s2.doc), { deflate: true, objstm: true });
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    eq(label + "：選了 PDF 以後怎麼整理：預設自動，可以換成自己整理", await page.locator(".dialog [data-auto]").evaluateAll((l) => l.map((e) => e.textContent + e.getAttribute("aria-pressed"))), ["自動整理true", "我自己整理false"]);
+    await page.waitForTimeout(300);
+    eq(label + "：加入的小視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-加入");
+    await page.setInputFiles(".dialog [data-lit-pdf]", [{ name: "new-one.pdf", mimeType: "application/pdf", buffer: pdf2 }, { name: "same-again.pdf", mimeType: "application/pdf", buffer: pdf1 }]);
+    await until(page, () => /加入 1 篇、1 篇本來就有/.test(document.getElementById("toast").textContent));
+    ok(label + "：一次選好幾個：說加了幾篇、自動整理好了", /自動整理好了/.test(await page.locator("#toast").textContent()));
+    const two = await byTitle("Another made-up");
+    eq(label + "：新的那一篇自動填了架構、圖說和句子，每句標「自動」", [two.nfiles, two.fields.outline.split("\n").length > 2, two.fields.figs.split("\n").length, /We find that the critical current reaches 420 nA[^\n]*〔p\.\d・自動〕/.test(two.fields.nums), (two.fields.gist || "").split("\n").every((l) => /・自動〕$/.test(l))], [1, true, 3, true, true]);
+    const one = await byTitle("Gate-tunable");
+    eq(label + "：本來就有的那一篇：PDF 放進去，自己寫的和勾過的都還在、沒有重複", [one.nfiles, one.fields.gist.split("\n")[0], one.fields.nums.split("420 nA").length - 1, one.fields.outline.split("\n").length], [3, "Short: made-up junctions carry a supercurrent #A012", 1, 4]);
+
+    // 一個 PDF、自動整理：直接填好，還是可以打開架構卡自己勾
+    const s3 = M.sample(false);
+    s3.doc.title = "Third made-up paper about gate dielectrics";
+    await page.click('.head-tools .btn.primary');
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "third.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(s3.doc), { deflate: true }) });
+    await until(page, () => /自動整理好了/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
+    ok(label + "：一個 PDF 自動整理後打開那一篇", /Third made-up/.test(await page.locator("h1.title").textContent()) && /・自動〕/.test((await byTitle("Third made-up")).fields.nums || ""));
+    await page.click('#toast button:has-text("看架構卡")');
+    await page.waitForSelector(".card-dlg .cand");
+    await page.click(".card-dlg [data-tick]");
+    ok(label + "：架構卡的「幫我勾」勾了每一種的前幾句", /勾了 [4-9]|勾了 1\d/.test(await page.locator(".card-dlg .acts .say").textContent()));
+    await page.waitForTimeout(300);
+    eq(label + "：有「幫我勾」的架構卡沒有超出畫面", await overflow(page), []);
+    await page.click('.card-dlg .btn:has-text("先不要")');
+    await until(page, () => !document.querySelector(".card-dlg"));
+    // 換成「我自己整理」：選了 PDF 是跳架構卡，不自己填
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.click('.dialog [data-auto="0"]');
+    await until(page, () => document.querySelector('.dialog [data-auto="0"]').getAttribute("aria-pressed") === "true");
+    const s4 = M.sample(false);
+    s4.doc.title = "Fourth made-up paper filled by hand";
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "fourth.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(s4.doc), { deflate: true }) });
+    await page.waitForSelector(".card-dlg .cand");
+    eq(label + "：自己整理：跳架構卡，沒勾以前什麼都沒填", Object.keys((await byTitle("Fourth made-up")).fields), []);
+    await page.click('.card-dlg .btn:has-text("先不要")');
+    await until(page, () => !document.querySelector(".card-dlg"));
+
+    // 清單：照類別整理 → 一類一組、可以收起來、可以統整
+    await goto(page, base, "#/lit");
+    await page.waitForSelector('[data-by="cat"]');
+    await page.fill('[data-keep="lit-q"]', "");                                          // 前面找過字：清掉才是全部
+    await until(page, () => document.querySelectorAll(".row.lit").length === 5);
+    await tapOn('[data-by="cat"]');
+    await page.waitForSelector(".lit-group");
+    eq(label + "：照類別：一類一組，兩個類別的兩邊都有，沒分類的在最後", await page.locator(".lit-group").evaluateAll((l) => l.map((e) => e.querySelector(".g-name").textContent + " " + e.querySelector(".count").textContent)), ["超導 2 篇", "實驗 1 篇", "還沒分類 3 篇"]);
+    eq(label + "：類別也寫在每一列上", await page.locator('.row.lit:has-text("Gate-tunable") .cat').first().evaluate((e) => Array.from(e.parentNode.querySelectorAll(".cat")).map((x) => x.textContent)), ["超導", "實驗"]);
+    await page.waitForTimeout(400);
+    eq(label + "：照類別的清單沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-照類別");
+    const before = await page.locator(".row.lit").count();
+    await tapOn('.lit-group[data-group="c:超導"] .g-name');
+    await until(page, () => document.querySelector('.lit-group[data-group="c:超導"]').getAttribute("aria-expanded") === "false");
+    eq(label + "：點整列收起來那一組", before - await page.locator(".row.lit").count(), 2);
+    await tapOn('.lit-group[data-group="c:超導"] .g-name');
+    await until(page, () => document.querySelector('.lit-group[data-group="c:超導"]').getAttribute("aria-expanded") === "true");
+    await tapOn('[data-digest="c:超導"]');
+    await page.waitForSelector(".digest-item");
+    eq(label + "：統整：這一類每一篇寫的重點排在一起", [await page.locator(".digest-item").count(), await page.locator(".digest-item", { hasText: "Gate-tunable" }).locator(".dg .lit-label").first().textContent(), await page.locator(".digest-item", { hasText: "made-up review" }).locator(".say").textContent()], [2, "一句話結論", "還沒寫重點。"]);
+    ok(label + "：統整的那一組還是展開的（按鈕不會順便收起來）", await page.evaluate(() => document.querySelector('.lit-group[data-group="c:超導"]').getAttribute("aria-expanded")) === "true");
+    await page.waitForTimeout(300);
+    eq(label + "：統整沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-統整");
+    await page.click('.dialog .btn:has-text("關掉")');
+    await until(page, () => !document.querySelector(".digest-item"));
+    // 加入時間、年份；再按一次倒過來；重新打開還記得
+    await tapOn('[data-by="added"]');
+    await until(page, () => /月加入/.test((document.querySelector(".lit-group .g-name") || {}).textContent || ""));
+    eq(label + "：照加入時間：一個月一組，每列寫哪天加入", [await page.locator(".lit-group .g-name").allTextContents(), /03\/12 加入/.test(await page.locator(".row.lit .meta").first().textContent())], [["2036 年 3 月加入"], true]);
+    await tapOn('[data-by="year"]');
+    await until(page, () => document.querySelectorAll(".lit-group").length === 3);
+    eq(label + "：照年份：新的在前、沒有年份的最後", await page.locator(".lit-group .g-name").allTextContents(), ["2036 年", "2035 年", "沒有年份"]);
+    await tapOn('[data-by="year"]');
+    await until(page, () => /↑/.test(document.querySelector('[data-by="year"]').textContent));
+    eq(label + "：再按一次倒過來排", await page.locator(".lit-group .g-name").allTextContents(), ["沒有年份", "2035 年", "2036 年"]);
+    await tapOn('[data-by="title"]');
+    await until(page, () => !document.querySelector(".lit-group"));
+    eq(label + "：照標題排", (await page.locator(".row.lit .title-line").allTextContents()).map((t) => t[0]), ["A", "A", "F", "G", "T"]);
+    await tapOn('[data-by="cat"]');
+    await page.waitForSelector(".lit-group");
+    await page.reload();
+    await ready(page);
+    await goto(page, base, "#/lit");
+    await page.waitForSelector(".row.lit");
+    ok(label + "：重新打開還記得上次的整理方式", await page.evaluate(() => document.querySelector('[data-by="cat"]').getAttribute("aria-pressed")) === "true");
+    await page.fill('[data-keep="lit-q"]', "實驗");
+    await until(page, () => document.querySelectorAll(".row.lit").length === 2);          // 「超導」和「實驗」兩組各列一次
+    ok(label + "：找類別的名字找得到那一篇", await page.locator(".row.lit .title-line").first().textContent().then((t) => /Gate-tunable/.test(t)));
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }

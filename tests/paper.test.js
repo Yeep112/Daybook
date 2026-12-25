@@ -122,3 +122,98 @@ test("貼上的引用：BibTeX、RIS、一段字", () => {
   assert.deepEqual(C.citeParse("   \n"), []);
   assert.equal(C.litId(bib[0]), C.litId(txt[0]), "同一篇用不同方式加，編號一樣");
 });
+
+// ---- v0.23.0：類別、整理方式、統整、自動整理 ----
+const mk = (f, at) => C.makeLit(Object.assign({ status: 0, fields: {} }, f), { now: at, dev: "devtest01", today: "2036-03-12" });
+
+test("類別：一篇可以好幾個，寫成一般的一行字；舊版改過的那一頁接得回來", () => {
+  assert.deepEqual(C.litCats("實驗、 made-up topic ,實驗;#回顧，，"), ["實驗", "made-up topic", "回顧"]);
+  assert.equal(C.litCats("a、b、c、d、e、f、g、h").length, 6);
+  const it = mk({ title: "Made-up paper one", authors: "A. Tester", year: "2036", cat: "實驗,超導" }, 1e12);
+  assert.ok(/\n類別：實驗、超導(\n|$)/.test("\n" + it.text), it.text);
+  const d = C.litRead(it);
+  assert.equal(d.cat, "實驗、超導");
+  assert.equal(C.litWrite(d), it.text);
+  assert.equal(C.litRead(mk({ title: "No category" }, 1e12)).cat, "");
+  // v0.22.0 不認得「類別」：它把那一行當成別的字，隔一個空行寫回去。新版要接回來，別的字不能少。
+  const old = "作者：A. Tester\n讀到：掃過\n\n類別：實驗、超導\n\n# 一句話結論\n編的結論";
+  const back = C.litRead({ title: "T", text: old });
+  assert.deepEqual([back.cat, back.status, back.authors, back.top, back.fields.gist], ["實驗、超導", 1, "A. Tester", "", "編的結論"]);
+  const kept = C.litRead({ title: "T", text: "作者：A\n\n自己寫在最上面的字\n類別：不是資料那一行\n\n# 一句話結論\nx" });
+  assert.deepEqual([kept.cat, /自己寫在最上面的字\n類別：不是資料那一行/.test(kept.top)], ["", true]);
+  // 找得到
+  assert.equal(C.lits([it], "超導").length, 1);
+  assert.deepEqual(C.litKnown([it, mk({ title: "Made-up paper two", cat: "超導" }, 1e12 + 1), C.remove(mk({ title: "gone", cat: "刪掉的" }, 1e12), ctx())]), [{ name: "超導", n: 2 }, { name: "實驗", n: 1 }]);
+});
+
+test("整理方式：最近改過、加入時間、類別、年份、讀到哪、標題；倒過來排", () => {
+  const day = 864e5, t0 = new Date(2036, 0, 20, 12).getTime();
+  const a = mk({ title: "Beta made-up", year: "2035", cat: "實驗、超導", status: 3 }, t0);
+  const b = mk({ title: "alpha made-up", year: "2036", cat: "超導", status: 0 }, t0 + 40 * day);
+  const c = mk({ title: "Gamma made-up", year: "", cat: "", status: 0 }, t0 + 41 * day);
+  const list = [a, b, c], names = (by, rev) => C.litArrange(list, by, rev).map((g) => [g.name, g.items.map((i) => i.title[0])]);
+  assert.deepEqual(names("recent"), [["", ["G", "a", "B"]]]);
+  assert.deepEqual(names("title"), [["", ["a", "B", "G"]]]);
+  assert.deepEqual(names("title", true), [["", ["G", "B", "a"]]]);
+  assert.deepEqual(names("added"), [["2036 年 3 月加入", ["G"]], ["2036 年 2 月加入", ["a"]], ["2036 年 1 月加入", ["B"]]]);
+  assert.deepEqual(names("added", true)[0], ["2036 年 1 月加入", ["B"]]);
+  assert.deepEqual(names("cat"), [["超導", ["a", "B"]], ["實驗", ["B"]], ["還沒分類", ["G"]]]);          // 兩個類別的兩邊都出現；沒分類的排最後
+  assert.deepEqual(names("year"), [["2036 年", ["a"]], ["2035 年", ["B"]], ["沒有年份", ["G"]]]);
+  assert.deepEqual(names("status"), [["還沒讀", ["G", "a"]], ["精讀", ["B"]]]);
+  assert.deepEqual(names("沒有這種"), names("recent"));
+  assert.deepEqual(C.litArrange([], "cat"), []);
+  assert.deepEqual(C.LIT_BY.map((x) => x[0]), ["recent", "added", "cat", "year", "status", "title"]);
+  // 改過以後「加入時間」不變、「最近改過」跑到前面
+  const a2 = C.edit(a, { text: a.text + "\n\n# 存疑\nx" }, { now: t0 + 90 * day, dev: "devtest01", today: "2036-04-19" });
+  assert.equal(C.litArrange([a2, b, c], "recent")[0].items[0].id, a.id);
+  assert.equal(C.litArrange([a2, b, c], "added")[2].items[0].id, a.id);
+});
+
+test("類別的建議：只看字面，由人按了才放；猜是哪一型", () => {
+  const known = [{ name: "超導", n: 3 }, { name: "band", n: 2 }, { name: "moire", n: 1 }, { name: "x", n: 1 }];
+  assert.deepEqual(C.litSuggest({ title: "Made-up moire bands and 超導", cat: "" }, known, ""), ["超導", "moire"]);          // bands 不是 band 這個詞
+  assert.deepEqual(C.litSuggest({ title: "Made-up", cat: "超導" }, known, "the band of 超導"), ["band"]);                        // 已經放的不再建議
+  assert.deepEqual(C.litSuggest({ title: "nothing here", cat: "" }, known, ""), []);
+  assert.equal(C.litKind("A made-up review of twisted layers", ""), "review");
+  assert.equal(C.litKind("Made-up junctions", "We measure the resistance. Devices were fabricated on made-up wafers."), "exp");
+  assert.equal(C.litKind("Made-up bands", "Using first-principles DFT, we calculate the bands."), "theory");
+  assert.equal(C.litKind("Made-up", "We measure it and we calculate it from theory."), "");                                       // 兩邊都像就不猜
+  assert.equal(C.litKind("今天看的書", "很好看"), "");
+  const V = require("../docs/words.js");
+  V.USES.forEach(([u]) => assert.deepEqual(Object.keys(V.get(u).lit.types).sort(), ["exp", "review", "theory"], u));
+});
+
+test("自動整理：每一種前幾句、架構、圖說放進筆記，標「自動」；原本寫的不動、不重複放", () => {
+  const s = M.sample(true), c = read(M.pdf(M.paper(s.doc), { deflate: true })).card, card = C.litCard(c);
+  assert.equal(card.outline.split("\n").length, 4);
+  assert.equal(card.figs.split("\n").length, 3);
+  assert.equal(new Set(card.cand.map((x) => x.text)).size, card.cand.length);                    // 同一句只出現一次
+  const auto = card.cand.filter((x) => x.auto);
+  C.LIT_FACETS.forEach((f) => assert.ok(auto.filter((x) => x.facet === f[0]).length <= f[3], f[0]));
+  assert.ok(auto.length >= 4 && auto.length < card.cand.length, auto.length + "/" + card.cand.length);
+  const d = C.litRead(mk({ title: s.doc.title, fields: { outline: "我自己寫的架構", gist: "我自己寫的一句話" } }, 1e12));
+  const n = C.litFill(d, card, { outline: true, figs: true, picks: auto, auto: true });
+  assert.equal(n, auto.length);
+  assert.equal(d.fields.outline, "我自己寫的架構");                                              // 自動的不蓋掉人寫的
+  assert.equal(d.fields.figs, card.figs);
+  assert.ok(d.fields.gist.startsWith("我自己寫的一句話\n- "), d.fields.gist);
+  const lines = ["gist", "doubt", "method", "nums"].map((k) => d.fields[k] || "").join("\n").split("\n").filter((l) => l.startsWith("- "));
+  assert.equal(lines.length, auto.length);
+  lines.forEach((l) => assert.ok(/ 〔p\.\d+・自動〕$/.test(l), l));
+  assert.equal(C.litFill(d, card, { outline: true, figs: true, picks: auto, auto: true }), 0);  // 再按一次不會多一份
+  // 人自己勾的：不標自動，架構照勾的換掉
+  const d2 = C.litRead(mk({ title: "x", fields: { outline: "舊的" } }, 1e12));
+  assert.equal(C.litFill(d2, card, { outline: true, figs: false, picks: [card.cand[0]] }), 1);
+  assert.deepEqual([d2.fields.outline, d2.fields.figs, / 〔p\.\d+〕$/.test(d2.fields[card.cand[0].to])], [card.outline, undefined, true]);
+  // 寫回去再讀，一個字都不少
+  const again = C.litRead({ title: s.doc.title, text: C.litWrite(d) });
+  assert.deepEqual(again.fields, d.fields);
+  assert.deepEqual(C.litCard({ outline: [], topics: [], figs: [] }), { outline: "", figs: "", cand: [] });
+});
+
+test("統整：把一組每一篇寫的字排在一起，照抄不改", () => {
+  const a = mk({ title: "Made-up paper one", authors: "Ann Tester, Bo Sample", journal: "Made-up J.", year: "2036", status: 2, fields: { gist: "編的結論一", nums: "- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕" } }, 1e12);
+  const b = mk({ title: "Made-up paper two", fields: {} }, 1e12);
+  const text = C.litDigest([a, b], "超導", { gist: "一句話結論", nums: "關鍵數字" });
+  assert.equal(text, "# 超導（2）\n\n## Made-up paper one\nAnn Tester 等・Made-up J.・2036・讀懂\n一句話結論：編的結論一\n關鍵數字：\n- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕\n\n## Made-up paper two\n還沒讀");
+});
