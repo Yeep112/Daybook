@@ -1405,6 +1405,10 @@ function zip(files) {
 }
 
 /** 文獻：貼引用加入、重複的不會加第二次、分三遍填、放 PDF 讀出架構和重點（真的用瀏覽器解壓縮）；待辦和日誌在選單上是同一格。內容全部是編的。 */
+/** 三頁整理某一格現在的字（一行一列時把每一行接起來）。 */
+function deckText(page, i) {
+  return page.evaluate((i) => { const ta = document.querySelector('[data-deck-text="' + i + '"]'); return ta ? ta.value : [].map.call(document.querySelectorAll('[data-deck-line^="' + i + '-"]'), (e) => e.value).join("\n"); }, i);
+}
 async function litFlow(kind, browser, base) {
   const M = require("./pdfmake.js");
   for (const v of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
@@ -1869,7 +1873,34 @@ async function litFlow(kind, browser, base) {
     await tapOn("[data-read-deck]");
     await page.waitForSelector("[data-deck-html]");
     eq(label + "：三頁整理：三格可以改；" + (v.touch ? "手機只給網頁檔" : "電腦多一顆手機看的 PDF") + "，PowerPoint 只有電腦版", [await page.locator(".deck-edit").count(), await page.locator("[data-deck-title] >> nth=0").inputValue(), await page.locator("[data-deck-pdf]").count(), await page.locator("[data-deck-save]").count()], [3, sci.title, v.touch ? 0 : 1, 0]);
-    ok(label + "：第一格是筆記裡的字（照抄）", (await page.locator('[data-deck-text="0"]').inputValue()).includes("・" + M.KEY.concl + " (p."));
+    ok(label + "：第一格是筆記裡的字（照抄），一行一列", (await deckText(page, 0)).includes("・" + M.KEY.concl + " (p.") && await page.locator("[data-deck-text]").count() === 0 && await page.locator('[data-deck-line^="0-"]').count() >= 3);
+    // v0.32.0：點一行，上移、下移、移到別格、刪掉、加一行
+    const row0 = await deckText(page, 0), row1 = await deckText(page, 1), l0 = row0.split("\n"), l1 = row1.split("\n");
+    ok(label + "：還沒點任何一行時，只有「加一行」能按", await page.locator('[data-deck-tools="0"] [data-deck-do]:not([disabled])').count() === 1);
+    await tapOn('[data-deck-line="0-1"]');
+    await until(page, () => document.querySelector('[data-deck-line="0-1"]').classList.contains("on") && !document.querySelector('[data-deck-tools="0"] [data-deck-do="up"]').disabled);
+    await tapOn('[data-deck-tools="0"] [data-deck-do="up"]');
+    await until(page, (want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[1]);
+    eq(label + "：上移：兩行換過來，點的還是同一行", [(await deckText(page, 0)).split("\n").slice(0, 2), await page.evaluate(() => document.activeElement.getAttribute("data-deck-line")), await page.locator('[data-deck-tools="0"] [data-deck-do="up"]').isDisabled()], [[l0[1], l0[0]], "0-0", true]);
+    await tapOn('[data-deck-tools="0"] [data-deck-do="down"]');
+    await until(page, (want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[0]);
+    eq(label + "：下移：回到原來的順序", await deckText(page, 0), row0);
+    await tapOn('[data-deck-tools="0"] [data-deck-do="to"][data-deck-to="1"]');
+    await until(page, (n) => document.querySelectorAll('[data-deck-line^="1-"]').length === n, l1.length + 1);
+    eq(label + "：移到第 2 格：接在那一格最後，原來那一格少一行，一個字都沒少", [await deckText(page, 1), await deckText(page, 0), await page.evaluate(() => document.activeElement.getAttribute("data-deck-line"))], [row1 + "\n" + l0[1], [l0[0]].concat(l0.slice(2)).join("\n"), "1-" + l1.length]);
+    await tapOn('[data-deck-tools="1"] [data-deck-do="del"]');
+    await until(page, (n) => document.querySelectorAll('[data-deck-line^="1-"]').length === n, l1.length);
+    await tapOn('[data-deck-tools="1"] [data-deck-do="add"]');
+    await until(page, (n) => document.querySelectorAll('[data-deck-line^="1-"]').length === n, l1.length + 1);
+    await page.locator('[data-deck-line="1-' + l1.length + '"]').fill("自己加的一行");
+    eq(label + "：刪掉再加一行：加在點的那一行下面", (await deckText(page, 1)).split("\n").slice(-1), ["自己加的一行"]);
+    ok(label + "：長的句子整句看得到（那一行自己長高，沒有被切掉）", await page.evaluate(() => [].every.call(document.querySelectorAll("textarea.deck-line"), (e) => e.scrollHeight <= e.clientHeight + 3) && [].some.call(document.querySelectorAll("textarea.deck-line"), (e) => e.clientHeight > 60)));
+    await page.waitForTimeout(300);
+    eq(label + "：一行一列改的時候沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-三頁整理-一行一列");
+    await tapOn("[data-deck-mode]");
+    await page.waitForSelector('[data-deck-text="0"]');
+    eq(label + "：改成整格文字：同一份字，可以整段貼", [await deckText(page, 1), await page.locator("[data-deck-line]").count(), await page.locator("[data-deck-mode]").textContent()], [row1 + "\n自己加的一行", 0, "改成一行一列"]);
     await page.waitForTimeout(300);
     eq(label + "：三頁整理的視窗沒有超出畫面", await overflow(page), []);
     await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-三頁整理");
@@ -1882,7 +1913,7 @@ async function litFlow(kind, browser, base) {
     await until(page, () => document.getElementById("toast").hidden);
     await tapOn("[data-read-deck]");
     await page.waitForSelector("[data-deck-html]");
-    eq(label + "：再打開，改過的還在", await page.locator('[data-deck-text="0"]').inputValue(), "我自己改的一句\n【小標】\n・第二句 (p.2)");
+    eq(label + "：再打開，改過的還在（一行一列）", [await deckText(page, 0), await page.locator('[data-deck-line^="0-"]').count()], ["我自己改的一句\n【小標】\n・第二句 (p.2)", 3]);
     if (!v.touch) {
       const [dw] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-html]")]);
       const dh = require("fs").readFileSync(await dw.path(), "utf8");
@@ -1940,6 +1971,26 @@ async function litFlow(kind, browser, base) {
     await page.click("#toast button");
     await until(page, (id) => { const it = DaybookStore.items().find((i) => i.id === id); return !!it && !it.x; }, oldId);
     eq(label + "：併錯了可以復原：兩篇都回到原來的樣子", [(await byTitle("made-up edge current")).fields.figs, (await lit()).length], [withSupp.fields.figs, nLit + 1]);
+    // v0.32.0：標題寫法不一樣、找不到主文 → 自己從清單選
+    await until(page, () => document.getElementById("toast").hidden);
+    const lostId = await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: "Supplementary Information for a differently written made-up title", fields: { figs: "- Fig. S7：Lost made-up figure 〔p.4〕" } }, S.ctx()); return S.save([it]).then(() => it.id); });
+    await goto(page, base, "#/lit/" + lostId);
+    await page.waitForSelector("[data-supp-pick]");
+    eq(label + "：找不到主文：說找不到，只給「選主文」", [await page.locator("[data-supp-move]").count(), await page.locator("[data-supp-pick]").textContent(), /還沒找到主文/.test(await page.locator(".supp-row .say").textContent())], [0, "選主文，併過去", true]);
+    await tapOn("[data-supp-pick]");
+    await page.waitForSelector("[data-pick-main]");
+    ok(label + "：清單裡沒有自己那一篇", await page.locator('[data-pick-main="' + lostId + '"]').count() === 0 && await page.locator("[data-pick-main]").count() >= 2);
+    await page.locator("[data-pick-q]").fill("edge current in made-up metal");
+    await until(page, () => document.querySelectorAll("[data-pick-main]").length >= 1 && [].every.call(document.querySelectorAll("[data-pick-main] .link-title"), (e) => /edge current/.test(e.textContent)));
+    await page.waitForTimeout(300);
+    eq(label + "：選主文的視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-選主文");
+    await tapOn('[data-pick-main="' + withSupp.id + '"]');
+    await page.waitForSelector('.dialog .btn.danger:has-text("併過去")');
+    ok(label + "：選了還會再問一次，說是併到哪一篇", (await page.locator(".dialog .say").textContent()).includes(sci.title.slice(0, 30)));
+    await page.click('.dialog .btn.danger:has-text("併過去")');
+    await until(page, (id) => { const it = DaybookStore.items().find((i) => i.id === id); return (!it || it.x) && /併好了：1 張圖/.test(document.getElementById("toast").textContent); }, lostId);
+    ok(label + "：自己選的主文：圖併過去了", /\n- Fig\. S7：Lost made-up figure 〔補充 p\.4〕/.test((await byTitle("made-up edge current")).fields.figs));
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -2652,10 +2703,11 @@ async function pcFlow(browser) {
     await page.click("[data-read-deck]");
     await page.waitForSelector("[data-deck-save]");
     eq("電腦版：三頁整理先給人看、可以改：三格的標題", await page.locator("[data-deck-title]").evaluateAll((els) => els.map((e) => e.value)), ["Made-up junctions for the deck", "圖在說什麼、發現了什麼、重要的數字", "和我的實驗有什麼關係"]);
-    eq("電腦版：第二格放的是筆記裡的字，有一張截圖", [await page.locator('[data-deck-text="1"]').inputValue(), await page.locator('[data-deck-page="1"] .lab .say').textContent(), await page.locator("[data-deck-reset]").isHidden()], ["・Fig. 1：Made-up maps (p.2)\n\n【發現了什麼、重要的數字】\n・420 nA at 30 mK (p.2)", "1 張截圖", true]);
+    eq("電腦版：第二格放的是筆記裡的字，有一張截圖", [await deckText(page, 1), await page.locator('[data-deck-page="1"] .lab .say').textContent(), await page.locator("[data-deck-reset]").isHidden()], ["・Fig. 1：Made-up maps (p.2)\n\n【發現了什麼、重要的數字】\n・420 nA at 30 mK (p.2)", "1 張截圖", true]);
     await page.waitForTimeout(260);
     eq("電腦版：三頁整理的視窗沒有超出畫面", await overflow(page), []);
     await shot(page, "pc-文獻-三頁整理");
+    await page.click("[data-deck-mode]");
     await page.locator('[data-deck-text="2"]').fill("・和我的實驗的關係\n自己加的一行\n# 井字開頭的一行");
     await page.locator('[data-deck-title="2"]').fill("我改過的標題");
     await until(page, () => !document.querySelector("[data-deck-reset]").hidden && /你改過了/.test(document.querySelector("[data-deck-say]").textContent));
@@ -2672,7 +2724,7 @@ async function pcFlow(browser) {
     await until(page, () => document.getElementById("toast").hidden);
     await page.click("[data-read-deck]");
     await page.waitForSelector("[data-deck-html]");
-    eq("電腦版：再打開，改過的還在", [await page.locator('[data-deck-title="2"]').inputValue(), await page.locator('[data-deck-text="2"]').inputValue()], ["我改過的標題", "・和我的實驗的關係\n自己加的一行\n# 井字開頭的一行"]);
+    eq("電腦版：再打開，改過的還在", [await page.locator('[data-deck-title="2"]').inputValue(), await deckText(page, 2)], ["我改過的標題", "・和我的實驗的關係\n自己加的一行\n# 井字開頭的一行"]);
     const [deckWeb] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-html]")]);
     const web = fs.readFileSync(await deckWeb.path(), "utf8");
     ok("電腦版：存成網頁檔：三格、改過的字、截圖都在，列印是手機比例，沒有程式和外面的網址", deckWeb.suggestedFilename() === "Made-up_junctions_for_the_deck-3pages.html" && (web.match(/<section class="slide">/g) || []).length === 3 && web.includes("<h2>我改過的標題</h2>") && (web.match(/>Made-up junctions for the deck</g) || []).length === 2 && web.includes("自己加的一行") && web.includes('<span class="pg">p.2</span>') && (web.match(/<img /g) || []).length === 1 && /@page\{size:80mm 142mm/.test(web) && !/<script|https?:/i.test(web), deckWeb.suggestedFilename());

@@ -1172,3 +1172,12 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   .print.phone .pg { font-size: 9pt; color: #555; white-space: nowrap; }
   .print.phone img { display: block; max-width: 100%; max-height: 70mm; margin: 6pt auto 0; }
 }
+
+/* v0.32.0：三頁整理一行一列——點一行，再按下面的上移、下移、移到別格 */
+.deck-body { margin-top: 6px; }
+.deck-line { display: block; width: 100%; margin: 4px 0 0; padding-top: 8px; padding-bottom: 8px; resize: none; overflow: hidden; line-height: 1.5; }
+.deck-edit textarea.deck-line { min-height: 0; }
+.deck-line.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.deck-tools { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.deck-tools .btn[disabled] { opacity: .45; }
+.pick-main { max-height: 50vh; overflow: auto; margin-top: 8px; }

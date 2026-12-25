@@ -534,3 +534,12 @@ test("三頁整理存成網頁檔：三格都在、頁碼看得出來、列印�
   assert.ok(/@page\{size:80mm 142mm/.test(html) && /\.slide\{[^}]*break-after:page/.test(html) && html.includes("1／3"));
   assert.ok(!/<script|https?:|javascript:|onerror|onload/i.test(html) && html.includes("default-src 'none'"));
 });
+
+// ---- v0.32.0
+test("已經在文獻裡的那一篇看起來是不是補充資料：標題寫了，或圖全部是 S 開頭；一般的論文不算", () => {
+  const rd = (f) => C.litRead(mk(f, 1e12));
+  assert.ok(C.litLooksSupp(rd({ title: "Supplementary Information for a made-up title", fields: {} })));
+  assert.ok(C.litLooksSupp(rd({ title: "A made-up title", fields: { figs: "- Fig. S1：a 〔p.1〕\n  我：x\n- Fig. S2：b 〔p.2〕\n自己加的一行" } })));
+  assert.ok(!C.litLooksSupp(rd({ title: "A made-up title", fields: { figs: "- Fig. 1：a 〔p.1〕\n- Fig. S1：b 〔補充 p.2〕" } })));
+  assert.ok(!C.litLooksSupp(rd({ title: "A made-up title", fields: { figs: "- Fig. S1：only one 〔p.1〕" } })) && !C.litLooksSupp(rd({ title: "A made-up title", fields: {} })));
+});

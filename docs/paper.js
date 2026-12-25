@@ -377,7 +377,7 @@
       if (!gs.font || raw === undefined) return;
       var M = mul(tm, gs.ctm), sx = Math.sqrt(M[0] * M[0] + M[1] * M[1]), sy = Math.sqrt(M[2] * M[2] + M[3] * M[3]), text = "", adv = 0;
       gs.font.each(raw, function (ch, w, sp) { text += ch; adv += (w * gs.size + gs.tc + (sp ? gs.tw : 0)) * gs.th; });
-      if (text) out.push({ x: M[4] + gs.rise * M[2], y: M[5] + gs.rise * M[3], x1: M[4] + adv * M[0], y1: M[5] + adv * M[1], size: Math.abs(gs.size) * sy, text: text, wide: text.length > 1 && text.length <= 4 && gs.tc > 0.18 * Math.abs(gs.size), bold: gs.font.bold, it: gs.font.italic, rot: Math.abs(M[1]) > Math.abs(M[0]) * 0.3, f: gs.font.name });
+      if (text) out.push({ x: M[4] + gs.rise * M[2], y: M[5] + gs.rise * M[3], x1: M[4] + adv * M[0], y1: M[5] + adv * M[1], size: Math.abs(gs.size) * sy, text: text, sp: gs.tc > 0.18 * Math.abs(gs.size), wide: text.length > 1 && text.length <= 4 && gs.tc > 0.18 * Math.abs(gs.size), bold: gs.font.bold, it: gs.font.italic, rot: Math.abs(M[1]) > Math.abs(M[0]) * 0.3, f: gs.font.name });
       tm = mul([1, 0, 0, 1, adv, 0], tm);
     }
     while (i < n) {
@@ -441,13 +441,17 @@
 
   /** 一列裡的字接起來：隔得夠開才加空白；上標的引用編號拿掉、次方換成上標字。 */
   function joinRow(items, size, baseY) {
-    var text = "", prev = null, lead = "", leadOpen = true, allBold = true, chars = 0, boldChars = 0;
+    var text = "", prev = null, prevSp = false, lead = "", leadOpen = true, allBold = true, chars = 0, boldChars = 0;
     items.sort(function (a, b) { return a.x - b.x; });
     // 有的排版每個字母各放一次、字距設得很大再一個一個拉回來，只有「前一個字的最後一個字母＋下一個字的第一個字母」放在一起、留著那個字距當空格：
     // 這一列大多是單一個字母的小塊時，兩三個字母一塊的中間補空格，不然整行的字會黏在一起（v0.30.0）
     var ones = 0, wides = 0;
     items.forEach(function (c) { if (c.text.length === 1) ones++; if (c.wide) wides++; });
     var spread = wides > 0 && ones >= items.length * 0.6;
+    // 同一種排法的另一個樣子：字和字中間「沒有拉回來」（下一塊剛好接在上一塊的尾巴，平常是往回疊一點）也是空格（v0.32.0）
+    var back = [], usual = null;
+    items.forEach(function (c, k) { if (k && c.sp && items[k - 1].sp && items[k - 1].text.length === 1 && c.x - items[k - 1].x1 < 0) back.push(c.x - items[k - 1].x1); });
+    if (back.length >= 4) usual = median(back);
     items.forEach(function (c) {
       var t = tidy(spread && c.wide ? c.text.split("").join(" ") : c.text), gap = prev === null ? 0 : c.x - prev;
       if (!t) return;
@@ -457,9 +461,11 @@
         if (/^[\u2212\-+]?\d+$/.test(t.trim()) && (/\d$/.test(before) || /^[A-Za-z\u00B5\u03BC\u03A9]{1,3}$/.test(before.replace(/^.*[\s\/(]/, "")))) t = t.trim().split("").map(function (d) { return SUP[d] || d; }).join("");
         else { prev = Math.max(prev === null ? c.x1 : prev, c.x1); return; }                     // 引用編號
       }
+      if (text && usual !== null && c.sp && prevSp && gap <= 0.15 * size && gap - usual > 0.6 * -usual && !/\s$/.test(text) && !/^\s/.test(t)) text += " ";
       if (text && gap > 0.15 * Math.min(size, c.size || size) && !/\s$/.test(text) && !/^\s/.test(t)) text += " ";
       text += t;
       prev = prev === null ? c.x1 : Math.max(prev, c.x1);
+      prevSp = !!c.sp;
       var n = t.replace(/\s/g, "").length;
       chars += n; if (c.bold) boldChars += n; else allBold = false;
       if (leadOpen) { if (c.bold) lead = text; else leadOpen = false; }

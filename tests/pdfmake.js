@@ -25,13 +25,15 @@ function pdf(pages, opt) {
         return;
       }
       if (l.spread) {                                              // 每個字母各放一次、字距很大再拉回來；只有「上一個字的最後一個字母＋下一個字的第一個字母」放在一起（有的期刊這樣排）
+        // 字和字中間有兩種寫法：兩個字母放在同一塊；或是各放各的、中間不拉回來（每三個空格用一次這種）
         const parts = [];
-        l.text.split(" ").forEach((w, i, all) => {
-          const cs = w.split("");
-          if (i) cs[0] = parts.pop() + cs[0];
+        l.text.split(" ").forEach((w, i) => {
+          const cs = w.split("").map((c) => ({ t: c, pull: true }));
+          if (i && i % 3 === 2) parts[parts.length - 1].pull = false;
+          else if (i) cs[0].t = parts.pop().t + cs[0].t;
           cs.forEach((c) => parts.push(c));
         });
-        s += "BT /F1 1 Tf 0.24 Tc " + l.size + " 0 0 " + l.size + " " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm [" + parts.map((q) => "(" + esc(q) + ") 240").join(" ") + "] TJ 0 Tc ET\n";
+        s += "BT /F1 1 Tf 0.24 Tc " + l.size + " 0 0 " + l.size + " " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm [" + parts.map((q) => "(" + esc(q.t) + ")" + (q.pull ? " 240" : "")).join(" ") + "] TJ 0 Tc ET\n";
         return;
       }
       s += "BT /" + (l.bold ? "F2" : "F1") + " " + l.size + " Tf 1 0 0 1 " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm (" + t + ") Tj ET\n";

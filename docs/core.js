@@ -1143,6 +1143,12 @@
     var figs = (card && card.figs) || [];
     return litSuppTitle(card && card.title).supp || (figs.length >= 2 && figs.every(function (x) { return /^S/i.test(String(x.num)); }));
   }
+  /** 已經在文獻裡的那一篇（d 是 litRead）看起來是不是補充資料：標題寫了，或「圖」那一格的圖全部是 S 開頭的編號（兩張以上）。 */
+  function litLooksSupp(d) {
+    if (litSuppTitle(d && d.title).supp) return true;
+    var nos = litFigs(((d && d.fields) || {}).figs || "").map(function (x) { return figNo(x.head); }).filter(Boolean);
+    return nos.length >= 2 && nos.every(function (n) { return /^S/.test(n); });
+  }
   /** 這份補充資料（f：{ title, doi, arxiv }）的主文是哪一篇：DOI 或 arXiv 編號一樣，或標題一樣（拿掉補充資料那幾個字、不分大小寫和標點）。skip：不要找到自己。找不到 → null。 */
   function litMain(items, f, skip) {
     function key(t) { return litSuppTitle(t).main.toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]/g, ""); }
@@ -1907,7 +1913,7 @@
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
-    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
+    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
