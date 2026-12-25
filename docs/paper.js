@@ -706,6 +706,15 @@
       var top1 = blocks.filter(function (b) { return b.p === 1 && (b.kind === "head" || b.kind === "big") && b.text.split(/\s+/).length >= 4 && !SECTION.test(b.text) && b.y > b.w * 0.6; })[0];
       if (top1) { title = top1.text; top1.kind = "title"; }
     }
+    // 作者：標題下面那一段，看起來像一串人名的（照字面猜的：上標的數字、符號拿掉）
+    var authors = "", ti = -1;
+    blocks.forEach(function (b, bi) { if (ti < 0 && b.kind === "title") ti = bi; });
+    for (var ai = ti + 1; ti >= 0 && ai < blocks.length && ai <= ti + 4 && !authors && blocks[ai].p === 1; ai++) {
+      var rawA = blocks[ai].text.replace(/[\d\u2217*\u2020\u2021\u00a7\u00b6]+/g, " ").replace(/\s+,/g, ",");
+      var partsA = rawA.split(/\s*(?:,|;|&|\band\b)\s*/).map(function (x) { return x.trim(); }).filter(Boolean);
+      var namesA = partsA.filter(function (x) { return /^[A-Z\u00C0-\u024F][A-Za-z\u00C0-\u024F.'\u2019-]*(?:\s+[A-Za-z\u00C0-\u024F.'\u2019-]+){1,3}$/.test(x) && !/universit|institut|department|laborator|cent(?:er|re)\b|school|college|abstract/i.test(x); });
+      if (namesA.length && namesA.length >= partsA.length * 0.6 && rawA.length < 800) authors = namesA.join(", ");
+    }
     blocks.forEach(function (b) { if (b.kind === "head" && /^(research( article)?|article|letter|review|open access|original (article|research|paper)|research open access|short communication)$/i.test(b.text.replace(/\s+/g, " ").trim())) b.kind = "small"; });
     // 小標題的層級
     var heads = blocks.filter(function (b) { return b.kind === "head"; });
@@ -796,6 +805,7 @@
     if (outline.length < 3 || mainHeads < 2) { var seenP = {}; sents.forEach(function (s) { if (s.first && s.ok && !s.abs && s.plen >= 250 && !seenP[s.para]) { seenP[s.para] = 1; topics.push({ text: s.text, p: s.p }); } }); }
     var page1 = lines.filter(function (l) { return l.p === 1; }).map(function (l) { return l.text; }).join("\n"), doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(page1), arx = /arXiv:\s?(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(lay.side + "\n" + page1);
     if (doi && /^10\.(?:5281\/zenodo|6084\/m9\.figshare|5061\/dryad|17605\/osf)/i.test(doi[1])) doi = null;      // 放資料的地方的編號，不是這一篇的
+    var yr = arx ? "20" + arx[1].slice(0, 2) : (/(?:\u00a9|\(c\)|published|received|accepted|dated)[^\n]{0,40}\b((?:19|20)\d{2})\b/i.exec(page1) || ["", ""])[1];      // 年份：arXiv 編號的前兩碼，或第一頁寫的出版、收稿那一行
     // 同一個編號只留一個圖說（字多的那個）；內文哪幾句在講這張圖
     var figBy = {};
     figs = figs.filter(function (f) { var was = figBy[f.num]; if (!was) { figBy[f.num] = f; return true; } if (f.text.length > was.text.length) { was.text = f.text; was.first = f.first; was.p = f.p; } return false; });
@@ -819,7 +829,7 @@
       }
     });
     return {
-      title: title, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables, terms: terms, bg: top("bg", 3),
+      title: title, authors: authors, year: yr, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables, terms: terms, bg: top("bg", 3),
       paras: blocks.filter(function (b) { return b.kind === "body" || b.kind === "fig" || b.abs; }).map(function (b) { return { p: b.p, text: b.text }; }),
       goal: top("goal", 3, function (s) { return s.pos < 0.35 || s.abs; }), method: top("method", 5, function (s) { return s.facets.indexOf("open") < 0; }),
       result: top("result", 6, function (s) { return !s.guide && s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),

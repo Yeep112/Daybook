@@ -1818,6 +1818,29 @@ async function litFlow(kind, browser, base) {
     await tapOn('[data-read-mode="edit"]');
     await page.waitForSelector(".passes");
     ok(label + "：回去編輯：圖那一格也看得到內文怎麼說", await page.locator(".fig-cell .said .lit-text").count() >= 1);
+
+    // ---- v0.27.0：作者從 PDF 讀；一次放好幾張截圖、互換；重點整理存成網頁檔
+    eq(label + "：放 PDF 加入的那一篇，作者照字面讀出來了", (await byTitle("Anisotropic made-up")).authors, "A. Tester, B. Sample, C. Fake");
+    const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64"), png2 = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAYAAAD0In+KAAAAD0lEQVR42mNk+M9QzwAEAAmGAYCF+yOnAAAAAElFTkSuQmCC", "base64");
+    await page.setInputFiles("[data-fig-many]", [{ name: "one.png", mimeType: "image/png", buffer: png }, { name: "two.png", mimeType: "image/png", buffer: png2 }]);
+    await until(page, () => document.querySelectorAll(".fig-img:not([hidden])").length === 2);
+    const ids = async () => ((await byTitle("Anisotropic made-up")).fields.figs.match(/圖檔：[0-9a-z]+/g) || []);
+    const was = await ids();
+    eq(label + "：一次選兩張：照順序放進兩格", [was.length, (await byTitle("Anisotropic made-up")).nfiles], [2, 3]);
+    await until(page, () => document.getElementById("toast").hidden);
+    await tapOn('[data-fig-swap="0"]');
+    await until(page, (a) => { const it = DaybookStore.items().find((i) => i.title.indexOf("Anisotropic made-up") >= 0); const m = it.text.match(/圖檔：[0-9a-z]+/g) || []; return m.length === 2 && m[0] === a[1] && m[1] === a[0]; }, was);
+    ok(label + "：順序不對可以和下一張互換", true);
+    await tapOn('[data-read-mode="read"]');
+    await page.waitForSelector("[data-read-save]");
+    ok(label + "：重點整理裡看得到放的圖", await page.locator(".rows.read .fig-img:not([hidden])").count() === 2);
+    if (!v.touch) {
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click("[data-read-save]")]);
+      const html = require("fs").readFileSync(await dl.path(), "utf8");
+      ok(label + "：存成網頁檔：白話的小標、頁碼、圖都在，沒有程式和外面的網址", html.includes("<h2>先認識幾個詞</h2>") && /class="pg">p\.\d/.test(html) && (html.match(/<img /g) || []).length === 2 && !/<script|https?:/i.test(html) && html.includes("A. Tester, B. Sample, C. Fake"));
+    }
+    await tapOn('[data-read-mode="edit"]');
+    await page.waitForSelector(".passes");
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }

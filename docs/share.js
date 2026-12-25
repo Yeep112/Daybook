@@ -41,7 +41,35 @@
       "<footer>" + esc(f.made) + "</footer></main></body></html>\n";
   }
 
-  var api = { page: page, esc: esc };
+  function shell(title, body, made) {
+    return "<!doctype html>\n<html lang=\"zh-Hant\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+      "<meta http-equiv=\"Content-Security-Policy\" content=\"default-src 'none'; img-src data:; style-src 'unsafe-inline'\">" +
+      "<title>" + esc(title) + "</title><style>" + CSS + PCSS + "</style></head><body><main>" + body + "<footer>" + esc(made) + "</footer></main></body></html>\n";
+  }
+  var PCSS = ".pg{display:inline-block;margin-left:4px;padding:0 7px;border:1px solid #dbe3e2;border-radius:999px;color:#51616b;font-size:12px;white-space:nowrap}" +
+    ".lead{font-size:18px;font-weight:600;list-style:none;padding-left:0}.mine{margin:8px 0 0;padding:8px 12px;border-radius:8px;background:#f1f5f4}.cap{font-weight:600;margin:10px 0 0}.said{color:#51616b;font-size:14px}" +
+    "li{margin-bottom:6px;overflow-wrap:anywhere}@media (prefers-color-scheme:dark){.pg{border-color:#33414a;color:#a3b1b8}.mine{background:#232d32}.said{color:#a3b1b8}}@media print{.mine{background:#f1f5f4}}";
+  function lineHtml(l) { return "<li>" + esc(l.text) + (l.p ? " <span class=\"pg\">p." + esc(l.p) + "</span>" : "") + "</li>"; }
+  /**
+   * 一篇文獻的重點整理：f = { title, by, made, sections: [{ name, lead, lines: [{ text, p }] }], figs: [{ cap, p, note, said: [{ text, p }], data（base64 的 JPEG，可以沒有）}], figName, links: ["支持：標題"] }
+   * 字一律 esc；沒有程式、沒有外面的網址。
+   */
+  function paper(f) {
+    var body = "<h1>" + esc(f.title) + "</h1>" + (f.by ? "<p class=\"by\">" + esc(f.by) + "</p>" : "");
+    (f.sections || []).forEach(function (s) { if (s.lines && s.lines.length) body += "<h2>" + esc(s.name) + "</h2><ul" + (s.lead ? " class=\"lead\"" : "") + ">" + s.lines.map(lineHtml).join("") + "</ul>"; });
+    if (f.figs && f.figs.length) {
+      body += "<h2>" + esc(f.figName || "圖") + "</h2>";
+      f.figs.forEach(function (g) {
+        body += "<section class=\"n\">" + (g.data && /^[A-Za-z0-9+\/=]+$/.test(g.data) ? "<figure><img alt=\"" + esc(g.cap) + "\" src=\"data:image/jpeg;base64," + g.data + "\"></figure>" : "") +
+          "<p class=\"cap\">" + esc(g.cap) + (g.p ? " <span class=\"pg\">p." + esc(g.p) + "</span>" : "") + "</p>" + (g.note ? "<p class=\"mine\">" + esc(g.note) + "</p>" : "") +
+          (g.said && g.said.length ? "<ul class=\"said\">" + g.said.map(lineHtml).join("") + "</ul>" : "") + "</section>";
+      });
+    }
+    body += list("和別篇的關係", f.links);
+    return shell(f.title, body, f.made);
+  }
+
+  var api = { page: page, paper: paper, esc: esc };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DaybookShare = api;
 })(typeof self !== "undefined" ? self : this);

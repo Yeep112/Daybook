@@ -370,3 +370,19 @@ test("自動整理：拿分數高的句子、名詞放進「名詞」、圖下�
   const V = require("../docs/words.js");
   V.USES.forEach(([u]) => assert.deepEqual(Object.keys(V.get(u).lit.plain).sort(), ["bg", "cond", "doubt", "figs", "gist", "method", "mine", "nums", "sample", "terms"], u));
 });
+
+// ---- v0.27.0：作者和年份從 PDF 讀、重點整理存成網頁檔 ----
+test("作者從標題下面那一行讀（上標的數字、符號拿掉）；年份從 arXiv 編號；存成的網頁檔沒有程式、沒有外面的網址", () => {
+  for (const d of [M.sample(true).doc, M.sample(false).doc, M.letter().doc]) assert.equal(read(M.pdf(M.paper(d), { deflate: true })).card.authors, "A. Tester, B. Sample, C. Fake");
+  const odd = M.sample(true).doc;
+  odd.authors = "Made-up University of Tests, Department of Nothing";
+  assert.equal(read(M.pdf(M.paper(odd), { deflate: true })).card.authors, "");                      // 不像人名就不猜
+  const H = require("../docs/share.js");
+  const html = H.paper({ title: "A <b>made-up</b> paper", by: "A. Tester・2036", made: "made & saved", figName: "圖在說什麼", links: ["矛盾：Another <i>one</i>"],
+    sections: [{ name: "這篇在講什麼", lead: true, lines: [{ text: "x < y & \"z\"", p: 3 }, { text: "自己寫的", p: 0 }] }, { name: "空的", lines: [] }],
+    figs: [{ cap: "Fig. 1：cap", p: 2, note: "我的 <script>alert(1)</script>", said: [{ text: "said one", p: 4 }], data: "QUJD" }, { cap: "Fig. 2：no picture", p: 0, note: "", said: [], data: "not base64 <>" }] });
+  assert.ok(html.includes("<h1>A &lt;b&gt;made-up&lt;/b&gt; paper</h1>") && html.includes("x &lt; y &amp; &quot;z&quot; <span class=\"pg\">p.3</span>") && html.includes("<li>自己寫的</li>"));
+  assert.ok(html.includes("<h2>圖在說什麼</h2>") && html.includes("src=\"data:image/jpeg;base64,QUJD\"") && html.includes("<li>said one <span class=\"pg\">p.4</span></li>") && html.includes("矛盾：Another &lt;i&gt;one&lt;/i&gt;"));
+  assert.ok(!/<script|https?:|javascript:|not base64/i.test(html) && !html.includes("<h2>空的</h2>") && (html.match(/<img /g) || []).length === 1);
+  assert.ok(html.includes("default-src 'none'; img-src data:; style-src 'unsafe-inline'"));
+});

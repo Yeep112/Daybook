@@ -3492,7 +3492,7 @@
       try { held = F.hold(file); } catch (e) { toast(e.message); }
       var cur = p ? S.map[p.id] : null, work;
       if (!cur) {
-        var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };
+        var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), authors: (c && c.authors) || "", year: (c && c.year) || "", doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };      // 作者、年份是照字面從 PDF 讀的
         var same = S.map[C.litId(f)];
         if (same && !same.x) { cur = same; dup = true; }
         else work = litAddMany([f], held ? [held] : undefined).then(function (res) { return res.made[0] || res.dup[0]; });
@@ -3516,7 +3516,7 @@
     return out;
   }
   function litAutoSay(did) {
-    return "自動整理好了" + (did.n ? "：" + did.n + " 句" : "") + (did.cats.length ? "；類別放在「" + did.cats.join("、") + "」（標題裡有這個詞）" : "") + "。標「自動」的是照字面挑的，都可以改。";
+    return "自動整理好了" + (did.n ? "：" + did.n + " 句" : "") + (did.cats.length ? "；類別放在「" + did.cats.join("、") + "」（標題裡有這個詞）" : "") + "。標「自動」的是照字面挑的，都可以改。" + (did.who ? "作者、年份也是照字面讀的，不對按「改資料」。" : "");
   }
 
   /** 選了一個 PDF：讀字 → 放進那一篇 → 自動整理，或打開架構卡讓人自己勾。 */
@@ -3529,6 +3529,7 @@
       if (!it) return;
       litPass[it.id] = litPass[it.id] || 1;
       var did = c && opt && opt.auto ? litAutoFill(it.id, c) : null;
+      if (did && !r.dup && (c.authors || c.year)) did.who = true;
       function then() {
         if (!c) toast(r.why + (r.held ? "；檔案已經放進來了。" : "。"));
         else if (did) toast(litAutoSay(did), did.pairs.length ? "復原" : "", function () { litUndo(did.pairs); }, 9000);
@@ -3589,7 +3590,7 @@
       var kTerm = keepBox("名詞：論文自己解釋的 " + (c.terms || []).length + " 個縮寫", !!card.terms);
       var count = h("span", { class: "say small grow", role: "status" });
       function tally() { var n = picks.filter(function (x) { return x.box.checked; }).length; count.textContent = "勾了 " + n + " 句"; }
-      add(dlg, h("p", { class: "say small", text: c.pages + " 頁・" + (c.twoCol ? "雙欄" : "單欄") + "。下面是照字面挑出來的句子，不是讀懂以後的摘要：請當成「先看哪裡」，勾要留的。" }));
+      add(dlg, h("p", { class: "say small", text: c.pages + " 頁・" + (c.twoCol ? "雙欄" : "單欄") + "。下面是照字面挑出來的句子，不是讀懂以後的摘要：請當成「先看哪裡」，勾要留的。" + (c.authors ? "作者讀到的是「" + cut(c.authors, 60) + "」（照字面猜的，不對按「改資料」）。" : "") }));
       if (c.abstract) add(dlg, h("details", { class: "abs" }, h("summary", { text: "摘要" }), h("p", { text: cut(c.abstract, 2400) })));
       add(dlg, [kOut.row, outline.length ? h("pre", { class: "outline", text: outline.slice(0, 10).join("\n") + (outline.length > 10 ? "\n…" : "") }) : null, kFig.row, card.terms ? kTerm.row : null]);
       card.cand.forEach(function (x) {
@@ -3674,23 +3675,56 @@
     if (S.mode === "pc") return S.pc.fileGet(f.id);
     return F.here(f.id) ? F.local(f.id) : Promise.resolve(null);
   }
+  /** 把一張圖放進第 i 格（i 是函式就當場算：第一格還沒有截圖的）。只存、不重畫。→ Promise<放進第幾格，-1 = 沒放> */
+  function figPut(p, i, file) {
+    if (!file || !/^image\//.test(file.type || "")) return Promise.resolve(-1);
+    var cur = S.map[p.id];
+    if (!cur || F.real(cur.files || []).length >= C.MAX.files) return Promise.reject(new Error("一" + W.lit.unit + "最多放 " + C.MAX.files + " 個檔（PDF 和截圖一起算）"));
+    return P.background(file).then(function (blob) {
+      var at = typeof i === "function" ? i() : i;
+      if (at < 0) return -1;
+      return F.keep([F.hold(new root.File([blob], "fig-" + (at + 1) + ".jpg", { type: "image/jpeg" }))]).then(function (got) {
+        var now = S.map[p.id], d = C.litRead(now), items = C.litFigs(d.fields.figs || "");
+        if (!items[at] || !got[0]) return -1;
+        var old = items[at].file;
+        items[at].file = got[0].id;
+        d.fields.figs = C.litFigsWrite(items);
+        save([C.edit(now, { text: C.litWrite(d), files: F.real(now.files || []).filter(function (f) { return f.id !== old && f.id !== got[0].id; }).concat([got[0]]) }, S.ctx())]);
+        return at;
+      });
+    });
+  }
   function figAdd(p, i, file) {
     if (!file || !/^image\//.test(file.type || "")) { toast("這裡放圖片（截圖、照片）"); return; }
     litFlush();
-    var cur = S.map[p.id];
-    if (!cur || F.real(cur.files || []).length >= C.MAX.files) { toast("一" + W.lit.unit + "最多放 " + C.MAX.files + " 個檔（PDF 和截圖一起算）"); return; }
     toast("正在放圖…", "", null, 60000);
-    P.background(file).then(function (blob) { return F.keep([F.hold(new root.File([blob], "fig-" + (i + 1) + ".jpg", { type: "image/jpeg" }))]); }).then(function (got) {
-      hideToast();
-      var now = S.map[p.id], d = C.litRead(now), items = C.litFigs(d.fields.figs || "");
-      if (!items[i] || !got[0]) return;
-      var old = items[i].file;
-      items[i].file = got[0].id;
-      d.fields.figs = C.litFigsWrite(items);
-      var files = F.real(now.files || []).filter(function (f) { return f.id !== old && f.id !== got[0].id; }).concat([got[0]]);
-      save([C.edit(now, { text: C.litWrite(d), files: files }, S.ctx())]);
+    figPut(p, i, file).then(function () { hideToast(); litEdit = null; render(true); }, function (e) { litEdit = null; render(true); toast("圖片放不進來：" + ((e && e.message) || "空間不夠")); });
+  }
+  /** 一次選好幾張：照選的順序，放進還沒有截圖的那幾格。 */
+  function figAddMany(p, files) {
+    files = files.filter(function (f) { return /^image\//.test(f.type || ""); });
+    if (!files.length) { toast("這裡放圖片（截圖、照片）"); return; }
+    litFlush();
+    var n = 0, left = files.slice();
+    function free() { var its = C.litFigs(C.litRead(S.map[p.id]).fields.figs || ""); for (var k = 0; k < its.length; k++) if (!its[k].file) return k; return -1; }
+    function next() {
+      if (!left.length || free() < 0) return Promise.resolve();
+      toast("正在放第 " + (n + 1) + " 張…", "", null, 60000);
+      return figPut(p, free, left.shift()).then(function (at) { if (at >= 0) n++; return next(); });
+    }
+    next().then(null, function (e) { toast("圖片放不進來：" + ((e && e.message) || "空間不夠")); return "bad"; }).then(function (bad) {
       litEdit = null; render(true);
-    }).then(null, function (e) { toast("圖片放不進來：" + ((e && e.message) || "空間不夠")); });
+      if (bad !== "bad") toast("放了 " + n + " 張，照順序放進還沒有截圖的格子" + (left.length ? "；還有 " + left.length + " 張沒有格子可以放" : "") + "。順序不對可以按「和下一張互換」。", "", null, 6000);
+    });
+  }
+  function figSwap(p, i) {
+    litFlush();
+    var now = S.map[p.id], d = C.litRead(now), its = C.litFigs(d.fields.figs || "");
+    if (!its[i] || !its[i + 1]) return;
+    var t = its[i].file; its[i].file = its[i + 1].file; its[i + 1].file = t;
+    d.fields.figs = C.litFigsWrite(its);
+    save([C.edit(now, { text: C.litWrite(d) }, S.ctx())]);
+    litEdit = null; render(true);
   }
   function figCells(p, d, saved) {
     var items = C.litFigs(d.fields.figs || ""), wrap = h("div", { class: "row lit-row" }, h("div", { class: "gut" }), null), body = h("div", { class: "body" });
@@ -3699,7 +3733,10 @@
       root.clearTimeout(litEdit.timer);
       litEdit.timer = root.setTimeout(litFlush, 900);
     }
+    var many = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "data-fig-many": "1", "aria-label": "一次選好幾張截圖" });
+    many.addEventListener("change", function () { var fs = [].slice.call(many.files || []); many.value = ""; if (fs.length) figAddMany(p, fs); });
     add(body, h("div", { class: "fig-head" }, h("span", { class: "lit-label", text: litName({ id: "figs", head: "圖" }) }), h("span", { class: "grow" }),
+      h("button", { class: "btn small", type: "button", "data-fig-many-btn": "1", text: "一次放好幾張截圖", onclick: function () { many.click(); } }), many,
       h("button", { class: "btn small", type: "button", "data-fig-raw": "1", text: "改成一整格字", "aria-label": "把圖說改成一整格字來編輯", onclick: function () { litFlush(); figRaw[p.id] = true; litEdit = null; render(true); } })));
     items.forEach(function (x, i) {
       var file = x.file ? (p.files || []).filter(function (f) { return f.id === x.file; })[0] : null;
@@ -3727,7 +3764,8 @@
             its[i].file = ""; dd.fields.figs = C.litFigsWrite(its);
             save([C.edit(now, { text: C.litWrite(dd), files: F.real(now.files || []).filter(function (f) { return f.id !== file.id; }) }, S.ctx())]);
             litEdit = null; render(true);
-          } }) : h("span", { class: "say small", text: "也可以在上面那一格直接貼上截圖" }))));
+          } }) : h("span", { class: "say small", text: "也可以在上面那一格直接貼上截圖" }),
+          (file || (items[i + 1] && items[i + 1].file)) && items[i + 1] ? h("button", { class: "btn small", type: "button", "data-fig-swap": String(i), text: "和下一張互換", "aria-label": "這一格和下一格的截圖互換", onclick: function () { figSwap(p, i); } }) : null)));
     });
     wrap.appendChild(body);
     return wrap;
@@ -3755,6 +3793,26 @@
           h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "複製這一句", onclick: function () { copy(hit.hit, "複製好了"); } }), h("button", { class: "btn primary", type: "button", text: "關掉", onclick: closeDialog }))]);
       });
       opened.scrollTop = 0;
+    });
+  }
+  function b64(blob) { return new Promise(function (ok) { var r = new root.FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, "")); }; r.onerror = function () { ok(""); }; r.readAsDataURL(blob); }); }
+  /** 重點整理 → 一個網頁檔：圖（有放截圖的）、名詞、每句的頁碼都在；沒有程式、沒有外面的網址。 */
+  function saveRead(p) {
+    var cur = S.map[p.id] || p, d = C.litRead(cur), plain = W.lit.plain || {}, f = { title: d.title || "（沒有標題）", by: [d.authors, d.journal, d.year, d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("・"),
+      made: C.fmtLong(S.today()) + " 用 Daybook 整理的。句子是照字面從論文挑的或自己寫的，後面是論文的頁碼。", sections: [], figs: [], figName: plain.figs || "圖", links: [] };
+    function lines(t) { return String(t).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return { text: x.text, p: x.p }; }); }
+    ["gist", "bg", "terms", "sample", "cond", "method", "nums", "doubt", "mine"].forEach(function (k) { var t = String(d.fields[k] || "").trim(); if (t) f.sections.push({ name: plain[k] || k, lead: k === "gist", lines: lines(t) }); });
+    C.litLinks(d).forEach(function (l) { f.links.push(l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title)); });
+    var figs = C.litFigs(d.fields.figs || "");
+    toast("正在準備…", "", null, 60000);
+    F.each(figs, function (x) {
+      var cap = C.litLine(x.head), g = { cap: cap.text, p: cap.p, note: x.note, said: x.said.map(function (s) { var y = C.litLine(s); return { text: y.text, p: y.p }; }), data: "" };
+      f.figs.push(g);
+      var file = x.file ? (cur.files || []).filter(function (q) { return q.id === x.file; })[0] : null;
+      return file ? figBlob(file).then(function (b) { return b ? b64(b) : ""; }).then(function (data) { g.data = data; }, function () {}) : Promise.resolve();
+    }).then(function () {
+      hideToast();
+      giveFile((d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60) + ".html", H.paper(f), "text/html", function () {});
     });
   }
   function srcChip(p, text, page) {
@@ -3788,6 +3846,9 @@
         add(rows, tap(h("div", { class: "row lit-link tap" }, h("div", { class: "gut" }, h("span", { class: "rel", "data-rel": l.rel, text: l.rel })), h("div", { class: "body" }, h("span", { class: "link-title", text: l.title }))), function () { go("#/lit/" + l.id); }));
       });
     }
+    if (any) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },
+      h("button", { class: "btn small", type: "button", "data-read-save": "1", text: "存成網頁檔", "aria-label": "把重點整理存成一個網頁檔（可以印成 PDF、傳給別人）", onclick: function () { saveRead(p); } }),
+      h("span", { class: "say small", text: "存出去的檔沒有加密，給誰看由你決定。" })))));
     if (!any) add(rows, hint("還沒有內容：按「回去編輯」，放 PDF 自動整理，或自己寫。"));
     else add(rows, hint("頁碼可以點：看那一句在論文裡原本的樣子。句子是照字面從論文挑的或你自己寫的，不是另外寫的摘要。"));
     add(rows, endRow());
