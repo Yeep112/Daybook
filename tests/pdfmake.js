@@ -64,20 +64,26 @@ function paper(doc) {
   let page = pages[0], y = H - 70, col = 0, top;
   wrap(doc.title, 52).forEach((t) => { page.push({ x: LEFT + (W - LEFT * 2 - t.length * 8) / 2, y, size: 16, text: t, bold: true }); y -= 20; });
   y -= 4;
-  page.push({ x: LEFT + (W - LEFT * 2 - doc.authors.length * 5) / 2, y, size: 10, text: doc.authors }); y -= 22;
+  page.push({ x: LEFT + (W - LEFT * 2 - doc.authors.length * 5) / 2, y, size: 10, text: doc.authors }); y -= doc.affil ? 13 : 22;
+  (doc.affil || []).forEach((t) => { page.push({ x: LEFT + (W - LEFT * 2 - t.length * 4.5) / 2, y, size: 9, text: t }); y -= 11; });
+  if (doc.dated) { page.push({ x: LEFT + (W - LEFT * 2 - doc.dated.length * 4.5) / 2, y, size: 9, text: doc.dated }); y -= 16; }
   if (doc.label) { page.push({ x: LEFT + 30, y, size: 9, text: doc.label, bold: true }); y -= 12; }
   wrap(doc.abstract, 98).forEach((t) => { page.push({ x: LEFT + 30, y, size: 9, text: t }); y -= 11; });
   if (doc.doi) { y -= 4; page.push({ x: LEFT + 30, y, size: 8, text: "DOI: " + doc.doi }); y -= 10; }
   y -= 16; top = y;
   const x0 = () => LEFT + col * (COLW + GAP);
+  const floor = () => (pages.length === 1 && col === 0 && doc.foot ? 70 + doc.foot.length * 10 : 60);          // 第一頁左欄下面留給註腳
+  (doc.foot || []).forEach((t, i) => page.push({ x: LEFT, y: 60 + (doc.foot.length - 1 - i) * 10, size: 8, text: t }));
   function need(h) {
-    if (y - h >= 60) return;
-    if (col === 0) { col = 1; y = top; return; }
+    if (y - h >= floor()) return;
+    if (col === 0) { col = 1; y = top - (doc.skew || 0); return; }                // skew：右欄的基線和左欄差一點（真的論文常常這樣）
     page = []; pages.push(page); col = 0; top = H - 70; y = top;
     page.push({ x: LEFT, y: H - 40, size: 8, text: "A. Tester et al., made-up test document" });
     page.push({ x: W / 2, y: 30, size: 8, text: String(pages.length) });
   }
-  doc.body.concat(doc.refs ? [{ head: "REFERENCES" }].concat(doc.refs.map((r, i) => ({ ref: "[" + (i + 1) + "] " + r }))) : []).forEach((b) => {
+  doc.body.concat(doc.refs ? (doc.noRefHead ? [] : [{ head: "REFERENCES" }]).concat(doc.refs.map((r, i) => ({ ref: "[" + (i + 1) + "] " + r }))) : []).concat(doc.after || []).forEach((b) => {
+    if (b.labels) { need(b.labels.length * 12 + 6); b.labels.forEach((t, i) => { page.push({ x: x0() + 20 + i * 30, y, size: 8, text: t, bold: true }); y -= 12; }); return; }      // 圖上的字（座標軸、標籤）
+    if (b.lines) { b.lines.forEach((t, i) => { need(12); page.push({ x: x0() + (i === 0 ? 10 : 0), y, size: 10, text: t }); y -= 12; }); return; }                                  // 自己指定怎麼折行的一段
     if (b.head) { need(40); y -= 6; page.push({ x: x0(), y, size: 10, text: b.head, bold: true }); y -= 16; return; }
     if (b.fig) {
       const cap = wrap("FIG. " + b.fig + ". " + b.cap, 54);
@@ -145,4 +151,40 @@ function sop() {
   return [page];
 }
 
-module.exports = { pdf, paper, sample, sop, wrap, KEY, ABSTRACT, CAPS };
+/**
+ * 像快報的版面（v0.26.0，照一篇公開論文的「版面」編的，內容全部是編的）：沒有寫 Abstract、標題下面是好幾行單位和「(Dated: …)」、
+ * 第一頁上半整頁寬下半兩欄而且左右欄基線差一點、左欄下面有註腳、圖上有座標軸的字、內文有折行後在行首的「Fig. 1(e). …」、
+ * 沒有「References」小標、參考文獻裡有放資料的 DOI、後面接補充資料。
+ */
+const LETTER = {
+  abstract: ["We report on a made-up tunable junction formed by a bilayer ribbon with layered contacts (test document).", "We characterize the made-up junction by measurements of the interference pattern and of its response to microwaves.",
+    "Notably, we observe a strong anisotropy in the made-up supercurrent with respect to the orientation of the in-plane field.", "When the field is parallel to the current, the supercurrent is suppressed and shows revivals, whereas it remains almost unaffected in the perpendicular direction.",
+    "We suggest that this anisotropy is caused by the made-up junction geometry."],
+  bg: "In recent years, made-up junctions have been intensively investigated, but the influence of an in-plane field has not been systematically studied so far.",
+  goal: "In this work, we report on a study of a made-up tunable junction with superconducting contacts.",
+  terms: "The stack is etched by reactive ion etching (RIE) and described by the resistively and capacitively shunted junction (RCSJ) model.",
+  inText: ["The extracted switching current is shown in the lower panel of the made-up", "Fig. 1(e). The made-up product ranges from 40 uV to 180 uV over the gate range."],
+  result: "We observe that the first minimum of the made-up supercurrent appears at 150 mT for the parallel orientation.",
+  guide: "In Fig. 1(c) we show a representative made-up curve as well as the differential resistance at 30 V.",
+  open: "Our made-up experiment cannot discriminate between the possible causes of the interference.",
+  concl: "In summary, we have presented a made-up tunable junction with layered contacts."
+};
+function letter() {
+  const f = filler(40, 5), body = [], sentences = [];
+  const P = (list) => { body.push({ para: list.join(" ") }); list.forEach((x) => sentences.push(x)); };
+  P(f.slice(0, 3).concat([LETTER.bg])); P([LETTER.goal].concat(f.slice(3, 8))); P([LETTER.terms].concat(f.slice(8, 12)));
+  body.push({ labels: ["BLG", "GHz", "-30 -20 -10 0 10 20 30 VBG (V)"] });
+  body.push({ fig: 1, cap: "(a) Schematic of the made-up junction. (b) Image of the made-up device." });
+  P([LETTER.guide].concat(f.slice(12, 16)));
+  body.push({ lines: wrap(f.slice(16, 18).join(" "), 48).concat(LETTER.inText, wrap(f.slice(18, 20).join(" "), 48)) });
+  P([LETTER.result].concat(f.slice(20, 25))); P(f.slice(25, 29).concat([LETTER.open])); P([LETTER.concl].concat(f.slice(29, 31)));
+  const refs = [];
+  for (let i = 1; i <= 14; i++) refs.push("A. Author and B. Writer, Made-up J. Phys. " + (10 + i) + ", " + (1000 + 37 * i) + " (20" + ("0" + i).slice(-2) + ").");
+  refs.push("https://doi.org/10.5281/zenodo.99999999.");
+  const after = [{ head: "S1. MADE-UP FABRICATION" }, { para: filler(8, 11).join(" ") }, { fig: "S1", cap: "Made-up reference structure with a made-up film." }, { head: "S2. MADE-UP SETUP" }, { para: filler(8, 13).join(" ") }];
+  return { doc: { title: "Anisotropic made-up suppression and revivals in a made-up junction under in-plane fields (test document)", authors: "A. Tester,* B. Sample,* and C. Fake", skew: 5, noRefHead: true,
+    affil: ["Made-up Institute of Physics, Made-up University, 52074 Madeuptown, Nowhere", "Made-up Research Center for Materials, 1-1 Made-up Street, Madeupcity 305-0044, Nowhere", "Made-up Institute for Quantum Tests, Forschungszentrum Madeup, 52425 Madeupdorf, Nowhere"],
+    dated: "(Dated: March 12, 2036)", label: "", abstract: LETTER.abstract.concat(filler(6, 3)).join(" "), doi: "", foot: ["* These two authors contributed equally.", "tester@made-up.example"], body, refs, after }, sentences };
+}
+
+module.exports = { pdf, paper, sample, sop, letter, LETTER, wrap, KEY, ABSTRACT, CAPS };

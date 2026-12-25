@@ -1446,7 +1446,7 @@ async function litFlow(kind, browser, base) {
     await page.click('.dialog .btn.primary:has-text("加入")');
     await page.waitForSelector(".passes");
     eq(label + "：加入後打開那一篇", (await lit()).map((d) => [d.title, d.authors, d.year, d.doi, d.status]), [["Gate-tunable supercurrent in made-up bilayer junctions (test document)", "Ann Tester, Bo Sample", "2036", "10.5555/madeup.2036.001", 0]]);
-    eq(label + "：第一遍只有第一遍的格子", await page.locator(".lit-field").evaluateAll((l) => l.map((e) => e.getAttribute("data-field"))), ["gist", "read", "outline", "figs"]);
+    eq(label + "：第一遍只有第一遍的格子", await page.locator(".lit-field").evaluateAll((l) => l.map((e) => e.getAttribute("data-field"))), ["gist", "read", "bg", "terms", "outline", "figs"]);
 
     // 打字會自己存，游標不會跑掉；讀完這一遍 → 狀態、換下一遍
     await page.click('[data-field="gist"]');
@@ -1788,6 +1788,36 @@ async function litFlow(kind, browser, base) {
     await goto(page, base, "#/book");
     await page.waitForSelector("[data-cv-open]");
     eq(label + "：記事本不列經歷的項目，只有一個入口寫幾項", [await page.locator(".row.page").count(), /2 項/.test(await page.locator("[data-cv-open]").textContent())], [0, true]);
+
+    // ---- v0.26.0：像快報的版面自動整理 → 重點整理（白話的小標、圖和內文、名詞、每句有出處，點頁碼看原文）
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.click('.dialog [data-auto="1"]');
+    await until(page, () => document.querySelector('.dialog [data-auto="1"]').getAttribute("aria-pressed") === "true");
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "letter.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(M.letter().doc), { deflate: true, objstm: true }) });
+    await until(page, () => /自動整理好了/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
+    const lt = await byTitle("Anisotropic made-up");
+    eq(label + "：快報的版面：名詞、背景、圖下面的內文都整理進去；DOI 沒有抓成放資料的", [/^- RIE：reactive ion etching 〔p\.\d〕\n- RCSJ：/.test(lt.fields.terms), /intensively investigated[^\n]*・自動〕/.test(lt.fields.bg), /^- Fig\. 1：\(a\) Schematic[^\n]*\n {2}文：/.test(lt.fields.figs), lt.doi, /150 mT/.test(lt.fields.nums), /BLG|GHz/.test(lt.fields.outline)], [true, true, true, "", true, false]);
+    await until(page, () => document.getElementById("toast").hidden);
+    await tapOn('[data-read-mode="read"]');
+    await page.waitForSelector(".rows.read");
+    eq(label + "：重點整理：小標是白話的，照讀的順序", await page.locator(".rows.read .row.label h2").allTextContents(), ["這篇在講什麼", "為什麼要做", "先認識幾個詞", "發現了什麼、重要的數字", "圖在說什麼", "還不確定的地方"]);
+    ok(label + "：每一句後面有頁碼可以點；圖下面有內文怎麼說", await page.locator(".rows.read .src").count() >= 8 && await page.locator('[data-read-fig="0"] .said li').count() >= 1);
+    await page.waitForTimeout(300);
+    eq(label + "：重點整理沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-重點整理");
+    await tapOn('[data-read="nums"] .src >> nth=0');
+    await page.waitForSelector(".src-para mark");
+    const want = (await byTitle("Anisotropic made-up")).fields.nums.split("\n")[0].replace(/^- /, "").replace(/ 〔p\.\d+(・自動)?〕$/, "");
+    eq(label + "：點頁碼看原文：那一句標起來，前後是同一段", [await page.locator(".src-para mark").textContent(), (await page.locator(".src-para").textContent()).length > want.length + 40], [want, true]);
+    await page.waitForTimeout(300);
+    eq(label + "：原文的小視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-原文");
+    await page.click('.dialog .btn.primary:has-text("關掉")');
+    await until(page, () => !document.querySelector(".src-para"));
+    await tapOn('[data-read-mode="edit"]');
+    await page.waitForSelector(".passes");
+    ok(label + "：回去編輯：圖那一格也看得到內文怎麼說", await page.locator(".fig-cell .said .lit-text").count() >= 1);
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }

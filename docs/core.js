@@ -926,14 +926,14 @@
   // ---------------------------------------------------------------- 文獻（v0.22.0）
   // 一篇論文 = 一頁固定編號的記事（和樣品結案一樣，不是新的資料格式；舊版看到的是普通的一頁）。內容是一般的字：
   // 最上面幾行「作者：…」，下面每一格是一個小標「# 方法」。同一篇（同一個 DOI，沒有就比標題）編號一樣，所以加第二次會發現已經有了。
-  var LIT = [{ id: "gist", head: "一句話結論", pass: 1 }, { id: "read", head: "要不要細讀", pass: 1 }, { id: "outline", head: "架構", pass: 1 }, { id: "figs", head: "圖", pass: 1 },
+  var LIT = [{ id: "gist", head: "一句話結論", pass: 1 }, { id: "read", head: "要不要細讀", pass: 1 }, { id: "bg", head: "背景", pass: 1 }, { id: "terms", head: "名詞", pass: 1 }, { id: "outline", head: "架構", pass: 1 }, { id: "figs", head: "圖", pass: 1 },
     { id: "sample", head: "對象", pass: 2 }, { id: "cond", head: "條件", pass: 2 }, { id: "method", head: "方法", pass: 2 }, { id: "nums", head: "關鍵數字", pass: 2 },
     { id: "doubt", head: "存疑", pass: 3 }, { id: "mine", head: "和我的關係", pass: 3 }];
   var LIT_META = [["title", "標題"], ["authors", "作者"], ["journal", "期刊"], ["year", "年份"], ["doi", "DOI"], ["arxiv", "arXiv"], ["status", "讀到"], ["cat", "類別"]];      // 類別排最後：舊版不認得的那一行只會被它放到下面，不會連別行一起帶走
   var LIT_STATUS = ["", "掃過", "讀懂", "精讀"];
   var LIT_LINE = /^(標題|作者|期刊|年份|DOI|arXiv|讀到|類別)[：:]\s*(.*)$/;
   /** 挑句子的種類：[代號, 畫面上的字, 填進哪一格, 「自動整理」最多拿幾句]。同一句只出現一次：排前面的先拿。 */
-  var LIT_FACETS = [["goal", "目標", "gist", 1], ["concl", "結論", "gist", 2], ["open", "存疑", "doubt", 2], ["method", "方法", "method", 2], ["result", "結果", "nums", 2], ["numbers", "數字", "nums", 3]];
+  var LIT_FACETS = [["goal", "目標", "gist", 1], ["concl", "結論", "gist", 2], ["bg", "背景", "bg", 2], ["open", "存疑", "doubt", 2], ["method", "方法", "method", 2], ["result", "結果", "nums", 2], ["numbers", "數字", "nums", 3]];
   /** 整理方式：[代號, 畫面上的字]。recent、title 不分組。 */
   var LIT_COLS = ["gist", "method", "nums", "doubt", "mine"];                     // 統整預設排哪幾格
   var LIT_BY = [["recent", "最近改過"], ["added", "加入時間"], ["cat", "類別"], ["year", "年份"], ["status", "讀到哪"], ["title", "標題"]];
@@ -1076,19 +1076,25 @@
   function litCard(c) {
     function line(text, page) { return "- " + String(text).replace(/\s+/g, " ").trim() + " 〔p." + page + "〕"; }
     function cutTo(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
-    var outline = (c.outline || []).length ? c.outline.slice(0, 40).map(function (x) { return (x.level > 1 ? "  " : "") + line(x.name, x.p); }) : (c.topics || []).slice(0, 12).map(function (x) { return line(cutTo(x.text, 160), x.p); });
-    var figs = (c.figs || []).slice(0, 30).map(function (x) { return line("Fig. " + x.num + "：" + cutTo(x.first || x.text, 200), x.p); });
+    // 架構：主文沒有小標時用每段的第一句；有小標的接在後面（例如只有補充資料有小標）
+    var outline = (c.topics || []).slice(0, (c.outline || []).length ? 16 : 12).map(function (x) { return line(cutTo(x.text, 160), x.p); }).concat((c.outline || []).slice(0, 40).map(function (x) { return (x.level > 1 ? "  " : "") + line(x.name, x.p); }));
+    // 圖：圖說，下面縮排「文：」是內文講到這張圖的句子
+    var figs = (c.figs || []).slice(0, 30).map(function (x) { return [line("Fig. " + x.num + "：" + cutTo(x.first || x.text, 200), x.p)].concat((x.said || []).slice(0, 2).map(function (s) { return "  文：" + cutTo(String(s.text).replace(/\s+/g, " ").trim(), 320) + " 〔p." + s.p + "〕"; })).join("\n"); });
+    var terms = (c.terms || []).slice(0, 20).map(function (x) { return line(x.abbr + "：" + x.full, x.p); });
     var cand = [], seen = {};
     LIT_FACETS.forEach(function (fc) {
-      var took = 0;
+      var mine = [];
       (c[fc[0]] || []).forEach(function (s) {
         var t = String(s.text || "").replace(/\s+/g, " ").trim();
         if (!t || seen[t]) return;
         seen[t] = 1;
-        cand.push({ facet: fc[0], to: fc[2], text: t, p: s.p, auto: took++ < fc[3] });
+        mine.push({ facet: fc[0], to: fc[2], text: t, p: s.p, auto: false, score: typeof s.score === "number" ? s.score : 0 });
       });
+      // 「自動整理」拿分數最高的前幾句（分數一樣的，前面的先）；畫面上還是照原文的順序
+      mine.map(function (x, i) { return { x: x, i: i }; }).sort(function (a, b) { return b.x.score - a.x.score || a.i - b.i; }).slice(0, fc[3]).forEach(function (r) { r.x.auto = true; });
+      mine.forEach(function (x) { delete x.score; cand.push(x); });
     });
-    return { outline: outline.join("\n"), figs: figs.join("\n"), cand: cand };
+    return { outline: outline.join("\n"), figs: figs.join("\n"), terms: terms.join("\n"), cand: cand };
   }
   /**
    * 把架構卡挑的填進那一篇（d 是 litRead 的結果，直接改）。o：{ outline, figs（要不要放）, picks（cand 裡要放的）, auto（是不是「自動整理」）}。
@@ -1098,6 +1104,7 @@
     var n = 0;
     if (o.outline && card.outline && !(o.auto && String(d.fields.outline || "").trim())) d.fields.outline = card.outline;
     if (o.figs && card.figs && !(o.auto && String(d.fields.figs || "").trim())) d.fields.figs = card.figs;
+    if (o.terms && card.terms && !String(d.fields.terms || "").trim()) d.fields.terms = card.terms;          // 名詞：已經寫了就不動
     (o.picks || []).forEach(function (x) {
       var old = d.fields[x.to] || "";
       if (old.indexOf(x.text) >= 0) return;
@@ -1140,8 +1147,9 @@
     String(text || "").split("\n").forEach(function (l) {
       if (!l.trim()) return;
       if (cur && (m = /^\s+我[：:]\s?(.*)$/.exec(l)) && !cur.note) { cur.note = m[1]; return; }
+      if (cur && (m = /^\s+文[：:]\s?(.+)$/.exec(l))) { cur.said.push(m[1].replace(/\s+$/, "")); return; }
       if (cur && (m = /^\s+圖檔[：:]\s*([0-9a-z]{6,40})\s*$/i.exec(l)) && !cur.file) { cur.file = m[1]; return; }
-      out.push(cur = { head: l.replace(/\s+$/, ""), note: "", file: "" });
+      out.push(cur = { head: l.replace(/\s+$/, ""), note: "", file: "", said: [] });
     });
     return out;
   }
@@ -1150,6 +1158,7 @@
     items.forEach(function (x) {
       if (!String(x.head || "").trim()) return;
       out.push(x.head);
+      (x.said || []).forEach(function (t) { if (String(t).trim()) out.push("  文：" + String(t).replace(/\s+/g, " ").trim()); });
       if (String(x.note || "").trim()) out.push("  我：" + String(x.note).replace(/\s+/g, " ").trim());
       if (x.file) out.push("  圖檔：" + x.file);
     });
@@ -1246,6 +1255,31 @@
       if (next && next.text !== it.text) out.push({ before: it, after: next });
     });
     return out;
+  }
+  /** 一行筆記 → { text, p, auto }：後面的「〔p.3〕」「〔p.3・自動〕」拆出來（沒有就 p = 0）。閱讀畫面用它標出處。 */
+  function litLine(l) {
+    var m = /\s*〔p\.(\d+)(・自動)?〕\s*$/.exec(String(l || ""));
+    return { text: (m ? l.slice(0, m.index) : String(l || "")).replace(/^\s*-\s+/, "").trim(), p: m ? Number(m[1]) : 0, auto: !!(m && m[2]) };
+  }
+  /**
+   * 在 PDF 的段落裡找這一句的原文：→ { p, before, hit, after }（那一段，hit 是這一句）；找不到 → null。
+   * 先找一模一樣的，再找開頭 60 個字一樣的（筆記可能被截短、或後面改過）。page：先找那一頁。
+   */
+  function litSource(paras, text, page) {
+    function norm(t) { return String(t || "").replace(/\s+/g, " ").trim(); }
+    var want = norm(text).replace(/…$/, ""), list = (paras || []).filter(function (x) { return !page || x.p === page; }).concat((paras || []).filter(function (x) { return page && x.p !== page; })), i, at, t;
+    if (want.length < 12) return null;
+    for (var pass = 0; pass < 2; pass++) {
+      var key = pass ? want.slice(0, 60) : want;
+      for (i = 0; i < list.length; i++) {
+        t = norm(list[i].text); at = t.indexOf(key);
+        if (at < 0) continue;
+        var end = at + key.length;
+        if (pass || /…$/.test(norm(text))) { var stop = t.slice(end).search(/[.!?](?:\s|$)/); end = stop < 0 ? t.length : end + stop + 1; }
+        return { p: list[i].p, before: t.slice(Math.max(0, at - 700), at), hit: t.slice(at, end), after: t.slice(end, end + 700) };
+      }
+    }
+    return null;
   }
   function litPlain(s) {
     return String(s || "").replace(/\\(['"`^~=.]|[uvHcdbtk])\s*\{?([A-Za-z])\}?/g, "$2").replace(/\\&/g, "&").replace(/\\[a-zA-Z]+\s*/g, "").replace(/[{}]/g, "").replace(/~/g, " ").replace(/--+/g, "\u2013").replace(/\s+/g, " ").trim();
@@ -1723,7 +1757,7 @@
     links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
+    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,

@@ -497,6 +497,11 @@
         prevEnd = prevEnd === null ? c.x1 : Math.max(prevEnd, c.x1);
       });
       for (var k = 0; k < nb; k++) cov[k] += mark[k];
+      if (force) {                                                           // 這一列有沒有跨過別頁的欄間；沒跨過而且兩邊都有字 = 兩欄的一列
+        var fb = Math.min(nb - 1, Math.floor(force / bin));
+        r.cross = !!(mark[fb] || mark[Math.max(0, fb - 1)] || mark[Math.min(nb - 1, fb + 1)]);
+        r.both = !r.cross && r.items.some(function (c) { return c.x1 < force; }) && r.items.some(function (c) { return c.x > force; });
+      }
     });
     var L = 0, R = nb - 1, need = Math.max(3, rows.length * 0.08);
     while (L < nb && cov[L] < need) L++;
@@ -512,7 +517,8 @@
       }
     }
     // 字很少的一頁（最後一頁、參考文獻）自己看不出有兩欄：別頁的欄在這裡也分得開，就照別頁的分
-    if (gx === null && force && rows.length && cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2) gx = force;
+    // 第一頁常常上半是整頁寬（標題、單位、摘要）、下半才分兩欄：整頁看不出欄間，但有夠多列是「兩邊都有字、中間空著」，也照別頁的分
+    if (gx === null && force && rows.length && (cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2 || rows.filter(function (r) { return r.both; }).length >= 8)) gx = force;
     function group(list) {
       var rs = [];
       list.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
@@ -596,6 +602,8 @@
     var seen = {};
     lines.forEach(function (l) { l.edge = l.y > l.h * 0.925 || l.y < l.h * 0.075; if (l.edge) { var k = l.text.replace(/\d+/g, "#"); seen[k] = (seen[k] || 0) + 1; } });
     var np = doc.pages.length;
+    // 頁面下方的註腳（∗ † 開頭、單獨一行的信箱）和「(Dated: …)」不是內文：不要接進句子裡
+    lines = lines.filter(function (l) { return !((l.y < l.h * 0.33 && l.text.length < 140 && (/^[\u2217*\u2020\u2021\u00a7\u00b6]\s?\S?/.test(l.text) || /^\S+@\S+\.[A-Za-z]{2,}$/.test(l.text))) || /^\(Dated:.{3,40}\)$/.test(l.text)); });
     lines = lines.filter(function (l) { return !(l.edge && (/^[\d\s\-\u2013|]+$/.test(l.text) || /^(page\s+)?\d+(\s*(of|\/)\s*\d+)?$/i.test(l.text) || seen[l.text.replace(/\d+/g, "#")] >= Math.max(2, np * 0.4))); });
     return { lines: lines, side: side, twoCol: cols >= Math.max(1, np * 0.4), pages: np };
   }
@@ -604,6 +612,8 @@
   var SECTION = /^((?:\d{1,2}(?:\.\d{1,2})*|[IVX]{1,4}|[A-Z])[.)]?\s+)?(abstract|introduction|background|related works?|preliminaries|methods?|methodology|materials and methods|experimental(?: section| details| methods| setup| results)?|experiments?|results?(?: and discussions?)?|discussions?|conclusions?(?: and outlook)?|concluding remarks|summary(?: and outlook)?|outlook|limitations|acknowledge?ments?|references|bibliography|appendix|supplementary (?:information|material)|data availability|code availability|author contributions?|competing interests|funding)\b[\s:.]*$/i;
   var NUMBERED = /^(\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,4}|[A-Z])[.)]?\s+\S/;
   var CAPTION = /^(?:fig(?:ure)?s?\.?|extended data fig(?:ure)?\.?|supplementary fig(?:ure)?\.?|scheme)\s*(S?\d{1,3}|[IVX]{1,4})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
+  var INTEXT = /^(?:fig(?:ure)?s?\.?)\s*S?\d{1,3}\s?\([a-z]\)(?:\s*[.,;]|\s*-\s*\(|\s+(?:and|or|of|in|we|shows?|is|are|reveals?)\b)/i;      // 「Fig. 1(e). The…」「Fig. 3(c), reveals」：折行後剛好在行首的內文
+  function isCap(t) { return CAPTION.test(t) && !INTEXT.test(t); }
   var TABLE = /^table\s+(S?\d{1,3}|[IVX]{1,5})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
   var ABBR = /(?:\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Sec|Secs|Tab|No|Nos|vs|cf|ca|approx|Dr|Prof|Mr|Ms|St|et al|i\.e|e\.g|resp|viz|Phys|Rev|Lett|Nat|Sci|Appl|Chem|Soc|Proc|Natl|Acad|Mater|Commun|Vol|pp|al)|\b[A-Z])\.$/;
 
@@ -663,9 +673,9 @@
         else if (indent && Math.abs(l.size - body) < 0.8) brk = true;
         else if (pShort && Math.abs(l.size - body) < 0.8 && /[.!?:]["'\u201D)]?$/.test(p.text)) brk = true;
         else if (!sameCol && cur.kindHint) brk = true;
-        else if (CAPTION.test(l.text) || TABLE.test(l.text)) brk = true;
+        else if (isCap(l.text) || TABLE.test(l.text)) brk = true;
       }
-      if (brk) { close(); cur = { p: l.p, size: l.size, bold: l.bold, text: "", lines: 0, lead: l.lead, col: l.col, y: l.y, x: l.x, x1: l.x1, w: l.w, kindHint: CAPTION.test(l.text) || TABLE.test(l.text) }; }
+      if (brk) { close(); cur = { p: l.p, size: l.size, bold: l.bold, text: "", lines: 0, lead: l.lead, col: l.col, y: l.y, x: l.x, x1: l.x1, w: l.w, kindHint: isCap(l.text) || TABLE.test(l.text) }; }
       if (cur.text && /[A-Za-z\u00C0-\u024F]-$/.test(cur.text) && /^[a-z]/.test(l.text)) {
         var w1 = /([A-Za-z]+)-$/.exec(cur.text), w2 = /^[a-z]+/.exec(l.text);
         cur.text = (w1 && w2 && vocab[(w1[1] + "-" + w2[0]).toLowerCase()] ? cur.text : cur.text.slice(0, -1)) + l.text;
@@ -679,12 +689,13 @@
     blocks.forEach(function (b, k) {
       var t = b.text, m;
       b.kind = "body";
-      if ((m = CAPTION.exec(t))) { b.kind = "fig"; b.num = m[1]; return; }
+      if (isCap(t) && (m = CAPTION.exec(t))) { b.kind = "fig"; b.num = m[1]; return; }
       if ((m = TABLE.exec(t))) { b.kind = "table"; b.num = m[1]; return; }
       var caps = t.length >= 4 && t === t.toUpperCase() && /[A-Z]{3}/.test(t);
       var short = t.length <= 110 && b.lines <= 3;
       if (short && SECTION.test(t)) { b.kind = "head"; return; }
-      if (short && !/[.,;]$/.test(t) && /[A-Za-z]{3}/.test(t) && (b.size >= body + 0.9 || b.bold || caps) && (NUMBERED.test(t) || b.size >= body + 0.9 || (b.bold && t.length <= 70) || (caps && t.length <= 60)) && !/^(?:\(|\[|\d+$)/.test(t) && !/@|https?:|\buniversity\b|\binstitute\b|\bdepartment\b/i.test(t) && !/(?:\b[A-Z]\.\s*){1,3}[A-Z][a-z]+\S*\s*(?:,|&|\band\b)/.test(t)) { b.kind = "head"; return; }
+      var words3 = (t.match(/[A-Za-z\u00C0-\u024F]{3,}/g) || []).length, solid = t.replace(/\s/g, ""), letters = (solid.match(/[A-Za-z\u00C0-\u024F]/g) || []).length;
+      if (short && words3 >= 2 && letters >= solid.length * 0.6 && !/[.,;]$/.test(t) && /[A-Za-z]{3}/.test(t) && (b.size >= body + 0.9 || b.bold || caps) && (NUMBERED.test(t) || b.size >= body + 0.9 || (b.bold && t.length <= 70) || (caps && t.length <= 60)) && !/^(?:\(|\[|\d+$)/.test(t) && !/@|https?:|\buniversity\b|\binstitute\b|\bdepartment\b/i.test(t) && !/(?:\b[A-Z]\.\s*){1,3}[A-Z][a-z]+\S*\s*(?:,|&|\band\b)/.test(t)) { b.kind = "head"; return; }
       if (b.size < body - 0.7) b.kind = "small";
       else if (b.size > body + 0.9) b.kind = "big";
     });
@@ -718,13 +729,15 @@
     if (!abstract) {                                                         // 沒有寫「Abstract」：第一頁、正文開始前最長的一段
       var firstBodyHead = -1;
       for (k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && !/^abstract/i.test(blocks[k].name)) { firstBodyHead = k; break; }
-      var cand = blocks.filter(function (b, idx) { return b.p === 1 && (firstBodyHead < 0 || idx < firstBodyHead) && (b.kind === "body" || b.kind === "small") && b.text.length >= (b.col === "F" && lay.twoCol ? 150 : 300) && !/@/.test(b.text.slice(0, 200)); });
-      var pick = cand.filter(function (b) { return b.col === "F"; })[0] || cand.filter(function (b) { return b.bold; })[0] || cand[0];
+      var cand = blocks.filter(function (b, idx) { return b.p === 1 && (firstBodyHead < 0 || idx < firstBodyHead) && (b.kind === "body" || b.kind === "small") && b.text.length >= (b.col === "F" && lay.twoCol ? 150 : 300) && !/@/.test(b.text.slice(0, 200)) && (b.text.match(/universit|institut|department|laborator|forschungszentrum|research cent(?:er|re)|\b\d{5}\b|\b\d{3}-\d{4}\b/gi) || []).length < 2; });
+      var says = function (b) { return /\b(we|here|this (work|paper|letter|study|article))\b/i.test(b.text); };
+      var wide = cand.filter(function (b) { return b.col === "F"; });
+      var pick = wide.filter(says)[0] || wide[0] || cand.filter(function (b) { return b.bold; })[0] || cand.filter(says)[0] || cand[0];
       if (pick) { abstract = pick.text; pick.abs = true; pick.guess = true; }
     }
     // 參考文獻從哪裡開始
     for (k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && /^(references|bibliography)/i.test(blocks[k].name || "")) refsAt = k;
-    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.5); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }
+    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.2); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }      // 從前面兩成以後找：後面接著很長的補充資料時，參考文獻不在後半
     // 一段話被圖說、註腳、頁首切成兩半（前半沒有句點、後半小寫開頭）：接回去
     for (k = 0; k < blocks.length; k++) {
       var b1 = blocks[k];
@@ -742,7 +755,7 @@
     }
     blocks = blocks.filter(function (b) { return !b.gone; });
     for (refsAt = -1, k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && /^(references|bibliography)/i.test(blocks[k].name || "")) refsAt = k;
-    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.5); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }
+    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.2); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }      // 從前面兩成以後找：後面接著很長的補充資料時，參考文獻不在後半
     // 句子
     var section = "", sents = [], paras = 0, figs = [], tables = [];
     blocks.forEach(function (b, idx) {
@@ -764,7 +777,13 @@
       UNIT.lastIndex = 0; s.nums = [];
       var m; while ((m = UNIT.exec(s.text))) s.nums.push(m[1] + " " + m[2]);
       var concl = /conclusion|summary|outlook|concluding/i.test(s.sec), intro = /introduction/i.test(s.sec) || (!s.sec && s.pos < 0.2);
-      s.score = (s.abs ? 1.5 : 0) + (concl ? 1.5 : 0) + (s.facets.length ? 2 : 0) + (s.facets.indexOf("goal") >= 0 && (intro || s.abs) ? 1.5 : 0) + (s.nums.length ? 1 : 0) + (s.first ? 0.5 : 0) + (s.facets.indexOf("concl") >= 0 ? 1.5 : 0);
+      s.guide = /^(?:in|as shown in|as depicted in)?\s*figs?(?:ure)?\.?\s*S?\d|\bwe show (?:a|the|an)\b[^.]{0,80}\bfig|\b(?:is|are) (?:shown|presented|depicted|plotted|summarized|illustrated) in\b|^(?:see|for (?:more )?details)\b|\bsupplement(?:al|ary) material\b/i.test(s.text);
+      s.seen = /\bwe (?:observe|find|found|demonstrate|report|suggest|conclude|attribute)\b|\bnotably\b|\bstrikingly\b|\bin (?:stark )?contrast\b|\bresults? in\b|\bis (?:strongly |most strongly |fully )?(?:suppressed|enhanced|reduced)\b/i.test(s.text);
+      if (!s.abs && s.pos < 0.3 && /\b(?:crucial|important|essential|key|of importance) (?:for|to)\b|\bha(?:s|ve) not been\b|\bso far\b|\bin recent years\b|\badvantages?\b|\bpromising\b|\battractive candidate\b|\bremains? (?:unclear|elusive|unexplored)\b|\bintensively (?:investigated|studied)\b/i.test(s.text)) s.facets.push("bg");
+      s.hard = /\bcannot\b|beyond the scope|remains? (?:unclear|open|elusive)|not (?:yet |fully )?(?:understood|clear|realistic)|\bcaution\b|limitations?|further (?:research|stud(?:y|ies)|work)\b|\b(?:is|are) required\b/i.test(s.text);
+      if (s.hard && s.facets.indexOf("open") < 0 && /\bcannot\b|beyond the scope|\bcaution\b/i.test(s.text)) s.facets.push("open");
+      var how = s.facets.indexOf("method") >= 0 ? (/\btechnique\b|\bwere (?:conducted|performed|measured|fabricated|assembled|carried out)\b|refrigerator|cryostat|lithography|\bdeposit|\block-in\b/i.test(s.text) ? 1.5 : 0) + (/\b(?:possible|possibly|may|might|could)\b/i.test(s.text) ? -1.5 : 0) : 0;      // 方法：真的在講怎麼做的加分，在猜原因的扣分
+      s.score = how + (s.guide ? -2.5 : 0) + (s.seen ? 1.5 : 0) + (s.hard ? 1.5 : 0) + (s.abs ? 1.5 : 0) + (concl ? 1.5 : 0) + (s.facets.length ? 2 : 0) + (s.facets.indexOf("goal") >= 0 && (intro || s.abs) ? 1.5 : 0) + (s.nums.length ? 1 : 0) + (s.first ? 0.5 : 0) + (s.facets.indexOf("concl") >= 0 ? 1.5 : 0);
     });
     function top(f, n, where) {
       var pool = sents.filter(function (s) { return s.ok && s.facets.indexOf(f) >= 0 && (!where || where(s)); }).sort(function (a, b) { return b.score - a.score || a.pos - b.pos; }), out = [], used = {};
@@ -773,14 +792,39 @@
     }
     var outline = heads.filter(function (h) { return !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability)/i.test(h.name); }).map(function (h) { return { level: h.level, name: h.name, p: h.p }; });
     var topics = [];
-    if (outline.length < 3) { var seenP = {}; sents.forEach(function (s) { if (s.first && s.ok && !s.abs && s.plen >= 250 && !seenP[s.para]) { seenP[s.para] = 1; topics.push({ text: s.text, p: s.p }); } }); }
-    var all = lines.map(function (l) { return l.text; }).join("\n"), doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(all), arx = /arXiv:\s?(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(lay.side + "\n" + all);
+    var mainHeads = blocks.filter(function (b, idx) { return b.kind === "head" && (refsAt < 0 || idx < refsAt) && !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability)/i.test(b.name || ""); }).length;
+    if (outline.length < 3 || mainHeads < 2) { var seenP = {}; sents.forEach(function (s) { if (s.first && s.ok && !s.abs && s.plen >= 250 && !seenP[s.para]) { seenP[s.para] = 1; topics.push({ text: s.text, p: s.p }); } }); }
+    var page1 = lines.filter(function (l) { return l.p === 1; }).map(function (l) { return l.text; }).join("\n"), doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(page1), arx = /arXiv:\s?(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(lay.side + "\n" + page1);
+    if (doi && /^10\.(?:5281\/zenodo|6084\/m9\.figshare|5061\/dryad|17605\/osf)/i.test(doi[1])) doi = null;      // 放資料的地方的編號，不是這一篇的
+    // 同一個編號只留一個圖說（字多的那個）；內文哪幾句在講這張圖
+    var figBy = {};
+    figs = figs.filter(function (f) { var was = figBy[f.num]; if (!was) { figBy[f.num] = f; return true; } if (f.text.length > was.text.length) { was.text = f.text; was.first = f.first; was.p = f.p; } return false; });
+    figs.forEach(function (f) {
+      var re = new RegExp("\\bFigs?(?:ure)?s?\\.?\\s*(?:\\d+\\s*(?:\\([a-z]\\))?\\s*(?:,|and|-|\\u2013)\\s*)*" + f.num + "(?![0-9])", "i");
+      f.said = sents.filter(function (s) { return s.ok && !s.abs && re.test(s.text); }).sort(function (a, b) { return (b.seen ? 1 : 0) - (a.seen ? 1 : 0) || b.score - a.score; }).slice(0, 3).sort(function (a, b) { return a.pos - b.pos; }).map(function (s) { return { text: s.text, p: s.p }; });
+    });
+    // 名詞：論文自己寫的「全名 (縮寫)」
+    var terms = [], termBy = {};
+    sents.forEach(function (s) {
+      if (/acknowledg|author contrib|data avail|funding/i.test(s.sec || "")) return;
+      var re2 = /\(([A-Za-z][A-Za-z0-9]{1,7})\)/g, m2;
+      while ((m2 = re2.exec(s.text))) {
+        var ab = m2[1], key = ab.toLowerCase(), words = s.text.slice(0, m2.index).trim().split(/\s+/).slice(-8), letters2 = key.replace(/[^a-z]/g, "");
+        if (termBy[key] || !/[A-Z]/.test(ab) || letters2.length < 2 || terms.length >= 20) continue;
+        for (var n2 = 1; n2 <= words.length; n2++) {
+          var tail = words.slice(-n2), flat = tail.join(" ").toLowerCase().replace(/[^a-z ]/g, ""), at = 0, okT = flat.charAt(0) === letters2.charAt(0);
+          for (var q2 = 0; okT && q2 < letters2.length; q2++) { at = flat.indexOf(letters2.charAt(q2), q2 ? at : 0); if (at < 0) okT = false; else at++; }
+          if (okT && n2 <= letters2.length + 2 && tail.join(" ").length >= ab.length + 3) { termBy[key] = 1; terms.push({ abbr: ab, full: tail.join(" ").replace(/^[^A-Za-z]+|[,;:]+$/g, ""), p: s.p }); break; }
+        }
+      }
+    });
     return {
-      title: title, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables,
+      title: title, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables, terms: terms, bg: top("bg", 3),
+      paras: blocks.filter(function (b) { return b.kind === "body" || b.kind === "fig" || b.abs; }).map(function (b) { return { p: b.p, text: b.text }; }),
       goal: top("goal", 3, function (s) { return s.pos < 0.35 || s.abs; }), method: top("method", 5, function (s) { return s.facets.indexOf("open") < 0; }),
-      result: top("result", 6, function (s) { return s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),
+      result: top("result", 6, function (s) { return !s.guide && s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),
       concl: (function () { var c = top("concl", 3); if (c.length) return c; return sents.filter(function (s) { return s.ok && /conclusion|summary|concluding/i.test(s.sec); }).slice(0, 3); })(), open: top("open", 4, function (s) { return !s.abs; }),
-      numbers: sents.filter(function (s) { return s.ok && s.nums.length; }).sort(function (a, b) { return b.nums.length - a.nums.length || b.score - a.score; }).slice(0, 8).sort(function (a, b) { return a.pos - b.pos; }),
+      numbers: sents.filter(function (s) { return s.ok && s.nums.length && !s.guide; }).sort(function (a, b) { return b.nums.length - a.nums.length || b.score - a.score; }).slice(0, 8).sort(function (a, b) { return a.pos - b.pos; }),
       stats: { sents: sents.length, ok: sents.filter(function (s) { return s.ok; }).length, blocks: blocks.length, heads: heads.length, refsAt: refsAt >= 0, chars: lines.reduce(function (n, l) { return n + l.text.length; }, 0) },
       sents: debug ? sents : undefined, blocks: debug ? blocks : undefined
     };
@@ -815,7 +859,9 @@
     if (doc.encrypted) return { encrypted: true };
     var lay = layout(doc), c = card(lay, debug);
     if (c.stats.chars < 150 * Math.max(1, c.pages)) return { scanned: true, pages: c.pages, text: plain(lay) };          // 字很少：當論文讀不了，但記事本匯入還是拿得到那幾行字
-    return { card: c, text: plain(lay), problems: doc.problems };
+    var paras = c.paras;                                                     // 每一段的字和頁碼：「看原文」用，不放在架構卡裡
+    delete c.paras;
+    return { card: c, text: plain(lay), paras: paras, problems: doc.problems };
   }
   function read(bytes, inflate, debug) { return finish(new PDF(bytes, inflate), debug); }
   function browserInflate(bytes) {

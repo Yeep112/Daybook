@@ -197,7 +197,7 @@ test("自動整理：每一種前幾句、架構、圖說放進筆記，標「�
   assert.equal(d.fields.outline, "我自己寫的架構");                                              // 自動的不蓋掉人寫的
   assert.equal(d.fields.figs, card.figs);
   assert.ok(d.fields.gist.startsWith("我自己寫的一句話\n- "), d.fields.gist);
-  const lines = ["gist", "doubt", "method", "nums"].map((k) => d.fields[k] || "").join("\n").split("\n").filter((l) => l.startsWith("- "));
+  const lines = ["gist", "bg", "doubt", "method", "nums"].map((k) => d.fields[k] || "").join("\n").split("\n").filter((l) => l.startsWith("- "));
   assert.equal(lines.length, auto.length);
   lines.forEach((l) => assert.ok(/ 〔p\.\d+・自動〕$/.test(l), l));
   assert.equal(C.litFill(d, card, { outline: true, figs: true, picks: auto, auto: true }), 0);  // 再按一次不會多一份
@@ -208,7 +208,7 @@ test("自動整理：每一種前幾句、架構、圖說放進筆記，標「�
   // 寫回去再讀，一個字都不少
   const again = C.litRead({ title: s.doc.title, text: C.litWrite(d) });
   assert.deepEqual(again.fields, d.fields);
-  assert.deepEqual(C.litCard({ outline: [], topics: [], figs: [] }), { outline: "", figs: "", cand: [] });
+  assert.deepEqual(C.litCard({ outline: [], topics: [], figs: [] }), { outline: "", figs: "", terms: "", cand: [] });
 });
 
 test("統整：把一組每一篇寫的字排在一起，照抄不改", () => {
@@ -271,7 +271,7 @@ test("拿掉標「自動」的句子：只拿有標的，人寫的、人勾的�
 test("圖一張一格：還是一般的字，讀寫不掉字；引用帶作者年份頁碼；BibTeX", () => {
   const text = "- Fig. 1：made-up caption 〔p.1〕\n  我：我的一句話\n  圖檔：abcdef123456\n自己加的一行\n- Fig. 2：another 〔p.2〕";
   const items = C.litFigs(text);
-  assert.deepEqual(items, [{ head: "- Fig. 1：made-up caption 〔p.1〕", note: "我的一句話", file: "abcdef123456" }, { head: "自己加的一行", note: "", file: "" }, { head: "- Fig. 2：another 〔p.2〕", note: "", file: "" }]);
+  assert.deepEqual(items, [{ head: "- Fig. 1：made-up caption 〔p.1〕", note: "我的一句話", file: "abcdef123456", said: [] }, { head: "自己加的一行", note: "", file: "", said: [] }, { head: "- Fig. 2：another 〔p.2〕", note: "", file: "", said: [] }]);
   assert.equal(C.litFigsWrite(items), text);
   assert.equal(C.litFigsWrite(C.litFigs("- a\n- b")), "- a\n- b");
   items[2].note = "兩行\n變一行";
@@ -319,4 +319,54 @@ test("經歷：期間認得學期、年月、民國和西元；排成履歷；�
   assert.equal(C.cvText(C.cvs(all), ["研究", "教學"], "經歷"), "# 經歷\n\n## 研究\n- **114/8～**　編的專案助理\n\n## 教學\n- **113-2**　編的課程助教｜編的系\n  - 帶實驗課\n  - 改作業\n- **112-1**　更早的助教\n\n## 其他\n- **sometime**　編的獎");
   const V = require("../docs/words.js");
   V.USES.forEach(([u]) => assert.ok(V.get(u).cv.cats.length >= 5 && C.cvParse(V.get(u).cv.ex).span, u));
+});
+
+// ---- v0.26.0：像快報的版面（第一頁上半整頁寬、沒有寫 Abstract、註腳、圖上的字、內文的「Fig. 1(e).」、放資料的 DOI、後面接補充資料）----
+test("快報的版面：摘要不是作者單位、第一頁兩欄的句子不交錯、圖上的字不當小標、內文提到圖的不當圖說、DOI 不抓放資料的", () => {
+  const L = M.letter(), c = read(M.pdf(M.paper(L.doc), { deflate: true }), true).card, all = c.sents.map((x) => norm(x.text));
+  assert.equal(c.title, L.doc.title);
+  M.LETTER.abstract.forEach((x) => assert.ok(norm(c.abstract).includes(norm(x)), "摘要少了：" + x));
+  assert.ok(!/University|Institute/.test(c.abstract), c.abstract.slice(0, 80));
+  L.sentences.forEach((x) => assert.ok(all.includes(norm(x)), "這一句被切壞或和另一欄混在一起：" + x));          // 一句都不能壞
+  assert.ok(!c.sents.some((x) => /contributed equally|made-up\.example|Dated:/.test(x.text)), "註腳、日期混進句子了");
+  assert.ok(!c.outline.some((h) => /BLG|GHz|VBG/.test(h.name)) && c.outline.length === 2, JSON.stringify(c.outline));
+  assert.ok(c.topics.length >= 6 && c.topics.every((t) => t.p <= 2), "主文沒有小標：要有每段的第一句");
+  assert.deepEqual(c.figs.map((f) => [f.num, /^\(a\) Schematic/.test(f.text)]), [["1", true], ["S1", false]]);
+  assert.equal(c.doi, "");
+  assert.deepEqual(c.terms.map((t) => [t.abbr, t.full]), [["RIE", "reactive ion etching"], ["RCSJ", "resistively and capacitively shunted junction"]]);
+  assert.ok(c.figs[0].said.some((x) => x.text === M.LETTER.guide));                                // 內文講到這張圖的句子
+  const has = (k, t) => c[k].some((x) => x.text === t);
+  assert.ok(has("bg", M.LETTER.bg) && has("goal", M.LETTER.goal) && has("open", M.LETTER.open) && has("concl", M.LETTER.concl) && has("result", M.LETTER.result));
+  assert.ok(!has("result", M.LETTER.guide), "「In Fig. 1(c) we show…」是帶路的句子，不是結果");
+  assert.ok(read(M.pdf(M.paper(L.doc), { deflate: true })).paras.some((x) => x.text.includes(M.LETTER.result)));
+  // 原本那兩種版面不能變
+  const s = M.sample(true), old = read(M.pdf(M.paper(s.doc), { deflate: true }));
+  assert.deepEqual([old.card.doi, old.card.outline.length, old.card.figs.length, old.card.topics.length], ["10.5555/madeup.2036.001", 4, 3, 0]);
+});
+
+test("自動整理：拿分數高的句子、名詞放進「名詞」、圖下面放內文怎麼說；每句看得到出處", () => {
+  const L = M.letter(), r = read(M.pdf(M.paper(L.doc), { deflate: true })), card = C.litCard(r.card);
+  const auto = card.cand.filter((x) => x.auto).map((x) => x.text);
+  assert.ok(auto.includes(M.LETTER.result) && auto.includes(M.LETTER.bg) && auto.includes(M.LETTER.open) && !auto.includes(M.LETTER.guide), JSON.stringify(auto));
+  assert.ok(/^- RIE：reactive ion etching 〔p\.\d〕\n- RCSJ：resistively and capacitively shunted junction 〔p\.\d〕$/.test(card.terms), card.terms);
+  assert.ok(card.outline.split("\n").length >= 8 && /MADE-UP FABRICATION 〔p\.\d〕/.test(card.outline));
+  assert.ok(/^- Fig\. 1：\(a\) Schematic of the made-up junction\. 〔p\.\d〕\n {2}文：/.test(card.figs), card.figs);
+  const d = C.litRead(mk({ title: "x", fields: { terms: "我自己寫的名詞" } }, 1e12));
+  C.litFill(d, card, { outline: true, figs: true, terms: true, picks: card.cand.filter((x) => x.auto), auto: true });
+  assert.equal(d.fields.terms, "我自己寫的名詞");
+  assert.ok(/・自動〕/.test(d.fields.bg) && /・自動〕/.test(d.fields.doubt));
+  const figs = C.litFigs(d.fields.figs);
+  assert.ok(figs[0].said.length >= 1 && / 〔p\.\d〕$/.test(figs[0].said[0]) && C.litFigsWrite(figs) === d.fields.figs);
+  assert.deepEqual(C.litRead({ title: "x", text: C.litWrite(d) }).fields, d.fields);
+  // 出處
+  assert.deepEqual(C.litLine("- " + M.LETTER.result + " 〔p.2・自動〕"), { text: M.LETTER.result, p: 2, auto: true });
+  assert.deepEqual(C.litLine("自己寫的"), { text: "自己寫的", p: 0, auto: false });
+  const src = C.litSource(r.paras, M.LETTER.result, 1);
+  assert.ok(src && src.hit === M.LETTER.result && src.p >= 1 && (src.before + src.after).length > 50, JSON.stringify(src));
+  const cut = C.litSource(r.paras, M.LETTER.result.slice(0, 70) + "…", 9);
+  assert.equal(cut && cut.hit, M.LETTER.result);                                                    // 被截短的、頁碼不對的也找得到整句
+  assert.equal(C.litSource(r.paras, "這一句不在論文裡，是我自己寫的心得", 1), null);
+  assert.deepEqual(C.LIT.filter((f) => f.pass === 1).map((f) => f.id), ["gist", "read", "bg", "terms", "outline", "figs"]);
+  const V = require("../docs/words.js");
+  V.USES.forEach(([u]) => assert.deepEqual(Object.keys(V.get(u).lit.plain).sort(), ["bg", "cond", "doubt", "figs", "gist", "method", "mine", "nums", "sample", "terms"], u));
 });

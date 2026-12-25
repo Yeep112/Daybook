@@ -1126,3 +1126,17 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .cv-field .chips { margin-top: 6px; }
 .cv-entry .body { display: flex; align-items: baseline; }
 @media (max-width: 520px) { .cv-line { flex-direction: column; gap: 0; } .cv-span { width: auto; } .cv-notes { margin-left: 0; } }
+/* ---- 文獻的重點整理：圖文、出處（v0.26.0） ---- */
+.src { display: inline-block; min-height: 24px; padding: 0 8px; margin-left: 2px; border-radius: 999px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); font: inherit; font-size: 12px; line-height: 22px; cursor: pointer; vertical-align: baseline; white-space: nowrap; }
+.src:hover { border-color: var(--ink-3); }
+.read-list { margin: 0; padding-left: 20px; line-height: 1.7; overflow-wrap: anywhere; }
+.read-list li { margin-bottom: 6px; }
+.read-row.lead .read-list { font-size: 17px; font-weight: 600; list-style: none; padding-left: 0; }
+.read-row.fig .body { display: grid; gap: 8px; }
+.fig-cap { font-weight: 600; overflow-wrap: anywhere; line-height: 1.6; }
+.fig-note { margin: 0; padding: 8px 12px; border-radius: 10px; background: var(--wash); line-height: 1.6; overflow-wrap: anywhere; }
+.read-list.said { color: var(--ink-2); font-size: 14px; }
+.fig-cell .said .lit-text { font-size: 13px; }
+.src-para { line-height: 1.75; overflow-wrap: anywhere; color: var(--ink-2); }
+.src-para mark { background: #ffe58a; color: #1b2733; padding: 1px 2px; border-radius: 3px; }
+:root[data-theme="dark"] .src-para mark { background: #6b5a12; color: #fff6cf; }
