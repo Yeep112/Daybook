@@ -152,6 +152,8 @@
           fields: { gist: "編的例子：把轉角和能帶的關係整理成一張圖", read: "要：當入門的地圖", mine: "組會介紹背景時可以用圖 2" } }, ctx()));
         list.push(C.makeLit({ title: "Contact resistance of made-up edge contacts（示範，內容是編的）", authors: "D. Maker, E. Bench", journal: "Made-up Appl. Lett. 8, 77", year: "2036", doi: "10.5555/madeup.2036.014", status: 0, cat: "實驗、製程",
           fields: {} }, ctx()));
+        list.push(C.makeCv({ title: "課程助教（示範，內容是編的）", span: "124-1", cat: "教學", org: "編的系", text: "帶實驗課\n改作業" }, ctx()));
+        list.push(C.makeCv({ title: "專題研究（示範，內容是編的）", span: "124/2～", cat: "研究", org: "編的實驗室" }, ctx()));
         list.push(C.makePage({ title: "降溫前檢查", text: "1. 接地線接好\n2. 確認液氦液位\n3. 先用小電流測每一組接點", pin: true }, ctx()));
         list.push(C.makePage({ title: "鍍膜機 X-1", text: "# 配方\n\n| 條件 | 電流 | 速率 | 備註 |\n| 薄（5 nm） | 20 A | 0.1 nm/s | 黏著層 |\n| 厚（50 nm） | 40 A | 0.3 nm/s | 中途停 5 分鐘 |\n\n# 步驟\n1. 開冷卻水\n2. 放樣品、關門\n3. 抽真空，等綠燈亮\n4. 慢慢加電流，看速率穩定\n5. 鍍完等 10 分鐘再破真空\n\n# 收尾\n1. 關冷卻水\n2. 寫使用紀錄" }, ctx()));
         fixed("交使用時數表", 5, "", 0); fixed("定期定額", 16, "inv", 3000, 1); fixed("電話費", 18, "pay", 499);

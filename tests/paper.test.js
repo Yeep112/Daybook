@@ -259,3 +259,64 @@ test("PDF 的字給記事本匯入：折行接回來、每一步一行、一個�
   const two = read(M.pdf(M.paper(M.sample(true).doc), { deflate: true }));                  // 論文也有：每一句都在
   M.sample(true).sentences.forEach((x) => assert.ok(norm(two.text).includes(norm(x)), x));
 });
+
+// ---- v0.25.0：拿掉自動的句子、一張圖一格、引用、BibTeX、關聯、經歷 ----
+test("拿掉標「自動」的句子：只拿有標的，人寫的、人勾的不動", () => {
+  const d = C.litRead(mk({ title: "Made-up", fields: { gist: "我寫的\n- auto one 〔p.1・自動〕", nums: "- 420 nA 〔p.2〕\n- auto two 〔p.3・自動〕", method: "- only auto 〔p.1・自動〕" } }, 1e12));
+  assert.equal(C.litDropAuto(d), 3);
+  assert.deepEqual([d.fields.gist, d.fields.nums, d.fields.method], ["我寫的", "- 420 nA 〔p.2〕", ""]);
+  assert.equal(C.litDropAuto(d), 0);
+});
+
+test("圖一張一格：還是一般的字，讀寫不掉字；引用帶作者年份頁碼；BibTeX", () => {
+  const text = "- Fig. 1：made-up caption 〔p.1〕\n  我：我的一句話\n  圖檔：abcdef123456\n自己加的一行\n- Fig. 2：another 〔p.2〕";
+  const items = C.litFigs(text);
+  assert.deepEqual(items, [{ head: "- Fig. 1：made-up caption 〔p.1〕", note: "我的一句話", file: "abcdef123456" }, { head: "自己加的一行", note: "", file: "" }, { head: "- Fig. 2：another 〔p.2〕", note: "", file: "" }]);
+  assert.equal(C.litFigsWrite(items), text);
+  assert.equal(C.litFigsWrite(C.litFigs("- a\n- b")), "- a\n- b");
+  items[2].note = "兩行\n變一行";
+  assert.ok(C.litFigsWrite(items).endsWith("- Fig. 2：another 〔p.2〕\n  我：兩行 變一行"));
+  const a = mk({ title: "Gate-tunable made-up junctions", authors: "Ann Tester, Bo Sample", journal: "Made-up J. Phys. 12, 345", year: "2036", doi: "10.5555/madeup.1", fields: { gist: "我的結論", nums: "- 420 nA at 30 mK 〔p.2・自動〕", read: "要", outline: "- X 〔p.1〕" } }, 1e12);
+  assert.deepEqual(C.litQuotes(C.litRead(a)).map((q) => q.cite), ["我的結論（Tester et al., 2036）", "420 nA at 30 mK（Tester et al., 2036, p.2）"]);
+  assert.deepEqual(C.litQuotes(C.litRead(mk({ title: "x", fields: { gist: "只有字" } }, 1e12))).map((q) => q.cite), ["只有字"]);
+  const bib = C.litBib([a, a, mk({ title: "預印本 {made-up}", arxiv: "3601.00001", authors: "Cy Reader" }, 1e12)]);
+  assert.ok(bib.includes("@article{tester2036gate,\n  title = {Gate-tunable made-up junctions},\n  author = {Ann Tester and Bo Sample},\n  journal = {Made-up J. Phys.},\n  volume = {12},\n  pages = {345},\n  year = {2036},\n  doi = {10.5555/madeup.1}\n}"), bib);
+  assert.ok(bib.includes("@article{tester2036gateb,") && bib.includes("@misc{readermade,\n  title = {預印本 made-up},") && bib.includes("eprint = {3601.00001}"), bib);
+});
+
+test("兩篇之間的關係：一般的字，只寫在一邊，另一邊找得到；舊版看到的是一個不認得的小標", () => {
+  const a = mk({ title: "Made-up A" }, 1e12), b = mk({ title: "Made-up B 〔怪〕" }, 1e12), d = C.litRead(a);
+  d.more.push({ head: "自己的小標", text: "留著" });
+  C.litLinkSet(d, [{ rel: "矛盾", title: b.title, id: b.id }, { rel: "支持", title: "重複的", id: b.id }, { rel: "亂寫", title: "x", id: a.id }, { rel: "支持", title: "不是文獻", id: "abc" }]);
+  const text = C.litWrite(d), back = C.litRead({ title: a.title, text });
+  assert.ok(text.endsWith("# 關聯\n- 矛盾：Made-up B 怪 〔" + b.id + "〕"), text);
+  assert.deepEqual(C.litLinks(back), [{ rel: "矛盾", title: "Made-up B 怪", id: b.id }]);
+  assert.deepEqual(back.more.map((x) => x.head), ["自己的小標", "關聯"]);
+  const a2 = Object.assign({}, a, { text });
+  assert.deepEqual(C.litBack([a2, b], b.id).map((x) => [x.it.id, x.rel]), [[a.id, "矛盾"]]);
+  assert.deepEqual(C.litBack([a2, b], a.id), []);
+  C.litLinkSet(back, []);
+  assert.ok(!/關聯/.test(C.litWrite(back)) && /自己的小標\n留著/.test(C.litWrite(back)));
+});
+
+test("經歷：期間認得學期、年月、民國和西元；排成履歷；記事本不列", () => {
+  const span = (t) => { const s = C.cvSpan(t); return s.ok ? s.from + "~" + s.to : "?"; };
+  assert.deepEqual(["113-1", "113-2", "113上學期", "113 下", "113/8～12", "113/8～114/1", "2035/8-2035/12", "2035.08～至今", "113/9~", "113", "2034-2035", "１１３-２", "sometime", ""].map(span),
+    ["2024-08~2025-01", "2025-02~2025-07", "2024-08~2025-01", "2025-02~2025-07", "2024-08~2024-12", "2024-08~2025-01", "2035-08~2035-12", "2035-08~", "2024-09~", "2024-01~2024-12", "2034-01~2035-12", "2025-02~2025-07", "?", "?"]);
+  assert.deepEqual([C.cvParse("113-2 編的課程助教"), C.cvParse("113/8 ～ 12 編的專案 助理"), C.cvParse("沒有期間 的一行")], [{ span: "113-2", title: "編的課程助教" }, { span: "113/8～12", title: "編的專案 助理" }, { span: "", title: "沒有期間 的一行" }]);
+  const at = (n) => ({ now: 1e12 + n, dev: "devtest01", today: "2036-03-12" });
+  const a = C.makeCv({ title: "編的課程助教", span: "113-2", cat: "教學", org: "編的系", text: "帶實驗課\n- 改作業" }, at(1)), b = C.makeCv({ title: "編的專案助理", span: "114/8～", cat: "研究" }, at(2));
+  const c = C.makeCv({ title: "編的獎", span: "sometime", cat: "" }, at(3)), e = C.makeCv({ title: "更早的助教", span: "112-1", cat: "教學" }, at(4));
+  assert.ok(C.isCv(a.id) && a.id !== b.id && a.t === "page");
+  assert.equal(a.text, "期間：113-2\n類別：教學\n單位：編的系\n\n帶實驗課\n- 改作業");
+  assert.deepEqual(C.cvRead(a), { title: "編的課程助教", span: "113-2", cat: "教學", org: "編的系", text: "帶實驗課\n- 改作業" });
+  assert.equal(C.cvWrite(C.cvRead(a)), a.text);
+  const all = [a, b, c, e, C.remove(C.makeCv({ title: "刪掉的" }, at(5)), at(6)), mk({ title: "一篇文獻" }, 1e12)];
+  assert.deepEqual([C.cvs(all).length, C.pages(all, "").length, C.lits(all, "").length], [4, 0, 1]);
+  const shape = (by) => C.cvArrange(C.cvs(all), by, ["學歷", "研究", "教學"]).map((g) => [g.name, g.items.map((r) => r.d.title)]);
+  assert.deepEqual(shape("cat"), [["研究", ["編的專案助理"]], ["教學", ["編的課程助教", "更早的助教"]], ["其他", ["編的獎"]]]);
+  assert.deepEqual(shape("time"), [["", ["編的專案助理", "編的課程助教", "更早的助教", "編的獎"]]]);          // 還在做的最前面，看不出期間的最後
+  assert.equal(C.cvText(C.cvs(all), ["研究", "教學"], "經歷"), "# 經歷\n\n## 研究\n- **114/8～**　編的專案助理\n\n## 教學\n- **113-2**　編的課程助教｜編的系\n  - 帶實驗課\n  - 改作業\n- **112-1**　更早的助教\n\n## 其他\n- **sometime**　編的獎");
+  const V = require("../docs/words.js");
+  V.USES.forEach(([u]) => assert.ok(V.get(u).cv.cats.length >= 5 && C.cvParse(V.get(u).cv.ex).span, u));
+});

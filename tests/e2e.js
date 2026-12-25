@@ -1686,6 +1686,108 @@ async function litFlow(kind, browser, base) {
     }
     await page.click('.dialog .btn:has-text("關掉")');
     await until(page, () => !document.querySelector(".digest-item"));
+
+    // ---- v0.25.0：拿掉自動的句子、複製成引用、一張圖一格、兩篇的關係、BibTeX、經歷
+    const gate = await byTitle("Gate-tunable"), review = await byTitle("made-up review");
+    const textOf = (id) => page.evaluate((id) => DaybookStore.map[id].text, gate.id);
+    await goto(page, base, "#/lit/" + gate.id);
+    await page.waitForSelector("[data-drop-auto]");
+    await tapOn("[data-drop-auto]");
+    await page.click('.dialog button:has-text("拿掉")');
+    await until(page, (id) => !/・自動〕/.test(DaybookStore.map[id].text), gate.id);
+    eq(label + "：拿掉標「自動」的句子：自己寫的、自己勾的都還在", [(await byTitle("Gate-tunable")).fields.gist, /420 nA[^\n]*〔p\.\d〕/.test((await byTitle("Gate-tunable")).fields.nums)], ["Short: made-up junctions carry a supercurrent #A012", true]);
+    await page.click('#toast button:has-text("復原")');
+    await until(page, (id) => /・自動〕/.test(DaybookStore.map[id].text), gate.id);
+    ok(label + "：拿掉以後可以復原", true);
+    await tapOn("[data-quotes]");
+    await page.waitForSelector("[data-quote]");
+    ok(label + "：複製成引用：每句後面帶作者、年份、頁碼", /^Short: made-up junctions carry a supercurrent #A012（Tester et al\., 2036）$/.test(await page.locator('[data-quote="0"] .lit-text').textContent()) && await page.locator("[data-quote] .lit-text", { hasText: /2036, p\.\d）$/ }).count() > 0);
+    await page.click('.dialog .btn:has-text("關掉")');
+    await until(page, () => !document.querySelector("[data-quote]"));
+    // 圖：一張一格，我的一句話、放截圖
+    await tapOn('.pass[data-pass="1"]');
+    await page.waitForSelector(".fig-cell");
+    eq(label + "：三張圖三格", await page.locator(".fig-cell").count(), 3);
+    await page.fill('[data-fig-note="0"]', "made-up note about the first figure");
+    await page.locator('[data-fig-note="0"]').blur();
+    await until(page, (id) => /\n {2}我：made-up note about the first figure/.test(DaybookStore.map[id].text), gate.id);
+    const nf = (await byTitle("Gate-tunable")).nfiles;
+    await page.setInputFiles('[data-fig-pic="1"]', { name: "shot.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") });
+    await until(page, (id) => /\n {2}圖檔：[0-9a-z]+/.test(DaybookStore.map[id].text) && !!document.querySelector(".fig-img:not([hidden])"), gate.id);
+    eq(label + "：截圖放進那一格，算這一篇的檔；另一格寫的字還在", [(await byTitle("Gate-tunable")).nfiles - nf, await page.inputValue('[data-fig-note="0"]')], [1, "made-up note about the first figure"]);
+    await until(page, () => document.getElementById("toast").hidden);
+    await page.evaluate(() => document.querySelector(".fig-cell").scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(300);
+    eq(label + "：一張圖一格沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-圖");
+    await tapOn("[data-fig-raw]");
+    await page.waitForSelector('textarea[data-field="figs"]');
+    ok(label + "：還是一般的字：可以改成一整格來編輯", /Fig\. 1：[^\n]*\n {2}我：made-up note about the first figure\n- Fig\. 2：[^\n]*\n {2}圖檔：/.test(await page.inputValue('textarea[data-field="figs"]')));
+    await tapOn("[data-fig-cells]");
+    await page.waitForSelector(".fig-cell");
+    await tapOn('[data-fig-drop="1"]');
+    await until(page, (id) => !/圖檔：/.test(DaybookStore.map[id].text), gate.id);
+    eq(label + "：拿掉截圖：檔也拿掉", (await byTitle("Gate-tunable")).nfiles, nf);
+    // 兩篇之間的關係：只寫在這一篇，另一篇也看得到
+    await tapOn("[data-link-add]");
+    await tapOn('.dialog [data-rel="矛盾"]');
+    await page.fill("[data-link-q]", "review");
+    await until(page, () => document.querySelectorAll(".dialog [data-pick]").length === 1);
+    await tapOn(".dialog [data-pick]");
+    await page.waitForSelector(".lit-link[data-link]");
+    eq(label + "：標了關係：這一篇看得到，寫成一行字", [await page.locator(".lit-link[data-link] .rel").textContent(), /# 關聯\n- 矛盾：A made-up review of 超導 in twisted layers 〔lit[0-9a-z]{16}〕/.test(await textOf())], ["矛盾", true]);
+    await goto(page, base, "#/lit/" + review.id);
+    await page.waitForSelector(".lit-link[data-back]");
+    eq(label + "：另一篇那邊也看得到，點了過去", [await page.locator(".lit-link[data-back] .rel").textContent(), /Gate-tunable/.test(await page.locator(".lit-link[data-back] .link-title").textContent())], ["矛盾", true]);
+    await page.evaluate(() => document.querySelector(".lit-link").scrollIntoView({ block: "center" }));
+    await page.waitForTimeout(300);
+    eq(label + "：有關聯的那一頁沒有超出畫面", await overflow(page), []);
+    await tapOn("[data-cat-add]");
+    ok(label + "：類別的小視窗裡也有「改名、合併」", await page.locator(".dialog [data-recat]").count() === 1);
+    await page.click('.dialog .btn:has-text("取消")');
+    await goto(page, base, "#/lit");
+    await page.waitForSelector("[data-bib-all]");
+    if (!v.touch) {
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click("[data-bib-all]")]);
+      const bib = require("fs").readFileSync(await dl.path(), "utf8");
+      ok(label + "：存成 BibTeX：每篇一筆，作者用 and 接", (bib.match(/^@(article|misc)\{/gm) || []).length === 5 && /author = \{Ann Tester and Bo Sample\}/.test(bib) && /doi = \{10\.5555\/madeup\.2036\.001\}/.test(bib));
+    }
+
+    // 經歷：打一行就拆出期間；排成履歷的樣子；記事本不列
+    await goto(page, base, "#/book");
+    await tapOn("[data-cv-open]");
+    await page.waitForSelector("[data-cv-quick]");
+    await page.fill("[data-cv-quick]", "113-2 made-up course assistant");
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('.dialog [data-cv="span"]');
+    eq(label + "：經歷：打一行，前面的期間自己拆出來、說是哪一段時間", [await page.inputValue('.dialog [data-cv="span"]'), await page.inputValue('.dialog [data-cv="title"]'), await page.locator('.dialog [role="status"]').textContent()], ["113-2", "made-up course assistant", "2025 年 2 月 ～ 2025 年 7 月"]);
+    await tapOn('.dialog [data-cv-cat="教學"]');
+    await page.fill('.dialog [data-cv="org"]', "Made-up department");
+    await page.fill('.dialog [data-cv="text"]', "ran the made-up lab sessions\ngraded made-up homework");
+    await page.click('.dialog .btn.primary:has-text("存起來")');
+    await page.waitForSelector(".row.cv");
+    await tapOn("[data-cv-add]");
+    await page.fill('.dialog [data-cv="span"]', "114/8～");
+    await page.fill('.dialog [data-cv="title"]', "made-up project helper");
+    await tapOn('.dialog [data-cv-cat="研究"]');
+    await page.click('.dialog .btn.primary:has-text("存起來")');
+    await until(page, () => document.querySelectorAll(".row.cv").length === 2);
+    eq(label + "：排成履歷：一類一段（照履歷的順序），左邊期間、右邊做了什麼和單位，說明一點一點", [await page.locator(".row.label h2").allTextContents(), await page.locator(".row.cv .cv-span").allTextContents(), await page.locator(".row.cv .cv-org").allTextContents(), await page.locator(".cv-notes li").count()],
+      [["研究", "教學"], ["114/8～", "113-2"], ["Made-up department"], 2]);
+    await page.waitForTimeout(300);
+    eq(label + "：經歷沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-經歷");
+    await tapOn('[data-cv-by="time"]');
+    await until(page, () => !document.querySelector(".row.label"));
+    eq(label + "：照時間：還在做的排最前面", await page.locator(".row.cv .title-line").allTextContents(), ["made-up project helper", "made-up course assistant"]);
+    await tapOn('.row.cv[data-id] .title-line >> nth=1');
+    await page.waitForSelector('.dialog [data-cv="title"]');
+    await page.fill('.dialog [data-cv="span"]', "sometime");
+    ok(label + "：看不出期間會老實說", /看不出是哪一段時間/.test(await page.locator('.dialog [role="status"]').textContent()));
+    await page.click('.dialog .btn:has-text("取消")');
+    await goto(page, base, "#/book");
+    await page.waitForSelector("[data-cv-open]");
+    eq(label + "：記事本不列經歷的項目，只有一個入口寫幾項", [await page.locator(".row.page").count(), /2 項/.test(await page.locator("[data-cv-open]").textContent())], [0, true]);
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }

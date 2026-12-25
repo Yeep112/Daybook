@@ -1096,3 +1096,33 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .digest-item .dg { margin-top: 8px; }
 .digest-item .lit-label { margin-bottom: 2px; }
 .row.fold.lit-group .gut { padding-top: 18px; }
+/* ---- 文獻：一張圖一格、關聯（v0.25.0） ---- */
+.fig-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.fig-head .grow { flex: 1 1 auto; }
+.fig-cell { padding: 10px 0; border-top: 1px solid var(--rule); display: grid; gap: 8px; }
+.fig-img { display: block; max-width: 100%; max-height: 320px; border-radius: 10px; border: 1px solid var(--rule); }
+.fig-cell .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.rows .acts { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.lit-link .body { display: flex; align-items: center; gap: 8px; }
+.lit-link .link-title { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.lit-link .link-title.gone { color: var(--ink-3); }
+.lit-link .gut { padding-top: 14px; }
+.rel { display: inline-block; font-size: 12px; line-height: 1.6; padding: 0 8px; border-radius: 999px; background: var(--wash); color: var(--ink-2); font-weight: 600; white-space: nowrap; }
+.rel[data-rel="支持"] { background: #e0f3ec; color: #0a5a45; }
+.rel[data-rel="矛盾"] { background: #fae9e2; color: #7a2e12; }
+.rel[data-rel="延伸"] { background: #e3eefa; color: #154a80; }
+:root[data-theme="dark"] .rel[data-rel="支持"] { background: #173830; color: #a6e3cf; }
+:root[data-theme="dark"] .rel[data-rel="矛盾"] { background: #40291f; color: #f5c4b3; }
+:root[data-theme="dark"] .rel[data-rel="延伸"] { background: #1a3146; color: #b5d4f4; }
+/* ---- 經歷（v0.25.0）：排成履歷的樣子 ---- */
+.cv-line { display: flex; gap: 12px; align-items: baseline; }
+.cv-span { flex: none; width: 104px; font-weight: 600; font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.cv-main { flex: 1 1 auto; min-width: 0; display: flex; flex-wrap: wrap; gap: 2px 10px; align-items: baseline; }
+.cv-main .title-line { font-weight: 600; overflow-wrap: anywhere; }
+.cv-org { color: var(--ink-2); font-size: 14px; overflow-wrap: anywhere; }
+.cv-main .cat { font-size: 12px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); }
+.cv-notes { margin: 4px 0 0 116px; padding-left: 18px; color: var(--ink-2); font-size: 14px; line-height: 1.6; }
+.cv-field { display: block; margin-top: 12px; }
+.cv-field .chips { margin-top: 6px; }
+.cv-entry .body { display: flex; align-items: baseline; }
+@media (max-width: 520px) { .cv-line { flex-direction: column; gap: 0; } .cv-span { width: auto; } .cv-notes { margin-left: 0; } }

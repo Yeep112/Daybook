@@ -703,7 +703,7 @@
   }
 
   function pages(items, q) {
-    var out = items.filter(function (it) { return it.t === "page" && !isClose(it.id) && !isLit(it.id) && matches(it, q); });
+    var out = items.filter(function (it) { return it.t === "page" && !isClose(it.id) && !isLit(it.id) && !isCv(it.id) && matches(it, q); });
     out.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.u - a.u; });
     return out;
   }
@@ -1120,6 +1120,100 @@
     });
     return out.join("\n");
   }
+  /** 拿掉標「自動」的句子（自動整理放的，人沒有另外勾過）：直接改 d，回傳拿掉幾句。 */
+  function litDropAuto(d) {
+    var n = 0;
+    LIT.forEach(function (f) {
+      var t = d.fields[f.id];
+      if (!t) return;
+      var keep = String(t).split("\n").filter(function (l) { if (/・自動〕\s*$/.test(l)) { n++; return false; } return true; });
+      d.fields[f.id] = keep.join("\n").replace(/^\n+|\s+$/g, "");
+    });
+    return n;
+  }
+  /**
+   * 「圖」那一格 → 一張圖一項：[{ head: 那一行原本的字, note: 我的一句話, file: 截圖的檔案代號 }]。
+   * 還是一般的字：圖說那一行下面縮排的「我：…」「圖檔：…」。別的行原樣當成一項，一個字都不少。
+   */
+  function litFigs(text) {
+    var out = [], cur = null, m;
+    String(text || "").split("\n").forEach(function (l) {
+      if (!l.trim()) return;
+      if (cur && (m = /^\s+我[：:]\s?(.*)$/.exec(l)) && !cur.note) { cur.note = m[1]; return; }
+      if (cur && (m = /^\s+圖檔[：:]\s*([0-9a-z]{6,40})\s*$/i.exec(l)) && !cur.file) { cur.file = m[1]; return; }
+      out.push(cur = { head: l.replace(/\s+$/, ""), note: "", file: "" });
+    });
+    return out;
+  }
+  function litFigsWrite(items) {
+    var out = [];
+    items.forEach(function (x) {
+      if (!String(x.head || "").trim()) return;
+      out.push(x.head);
+      if (String(x.note || "").trim()) out.push("  我：" + String(x.note).replace(/\s+/g, " ").trim());
+      if (x.file) out.push("  圖檔：" + x.file);
+    });
+    return out.join("\n");
+  }
+  function litWho(d) {
+    var list = String(d.authors || "").split(/\s*(?:,|;| and )\s*/).filter(Boolean), last = list.length ? list[0].trim().split(/\s+/).pop() : "";
+    return last + (last && list.length > 1 ? " et al." : "");
+  }
+  /** 每一句可以拿去引用的字：[{ field, text, p, cite }]。cite：「句子（Tester et al., 2036, p.3）」。架構、圖、要不要細讀不算。 */
+  function litQuotes(d) {
+    var out = [], who = litWho(d), yr = (/\d{4}/.exec(d.year || "") || [""])[0];
+    LIT.forEach(function (f) {
+      if (f.id === "outline" || f.id === "figs" || f.id === "read") return;
+      String(d.fields[f.id] || "").split("\n").forEach(function (l) {
+        var m = /\s*〔p\.(\d+)(?:・自動)?〕\s*$/.exec(l), body = (m ? l.slice(0, m.index) : l).replace(/^\s*-\s+/, "").trim();
+        if (!body) return;
+        var src = [who, yr, m ? "p." + m[1] : ""].filter(Boolean).join(", ");
+        out.push({ field: f.id, text: body, p: m ? Number(m[1]) : 0, cite: body + (src ? "（" + src + "）" : "") });
+      });
+    });
+    return out;
+  }
+  /** 一組文獻 → BibTeX。作者、期刊是照字面讀進來的：存出去以前請人看一次。 */
+  function litBib(list) {
+    var used = {};
+    function val(s) { return String(s || "").replace(/[{}\\]/g, "").replace(/\s+/g, " ").trim(); }
+    return list.map(function (it) {
+      var d = litRead(it), who = litWho(d).replace(/ et al\.$/, ""), yr = (/\d{4}/.exec(d.year || "") || [""])[0];
+      var word = (/[A-Za-z]{4,}/.exec(d.title || "") || ["paper"])[0], key = (who + yr + word).replace(/[^A-Za-z0-9]/g, "").toLowerCase() || "paper", k = key, n = 1;
+      while (used[k]) k = key + String.fromCharCode(96 + ++n);
+      used[k] = 1;
+      var authors = String(d.authors || "").split(/\s*(?:,|;| and )\s*/).filter(Boolean).join(" and ");
+      var jm = /^(.*?)\s+(\d+)\s*,\s*(\S+)\s*$/.exec(d.journal || ""), rows = [["title", d.title], ["author", authors], ["journal", jm ? jm[1] : d.journal], ["volume", jm ? jm[2] : ""], ["pages", jm ? jm[3] : ""], ["year", yr], ["doi", d.doi]];
+      if (d.arxiv) rows.push(["eprint", d.arxiv], ["archivePrefix", "arXiv"]);
+      return "@" + (d.journal || !d.arxiv ? "article" : "misc") + "{" + k + ",\n" + rows.filter(function (r) { return val(r[1]); }).map(function (r) { return "  " + r[0] + " = {" + val(r[1]) + "}"; }).join(",\n") + "\n}";
+    }).join("\n\n") + "\n";
+  }
+  /** 兩篇之間的關係：一般的字，放在「# 關聯」那個小標下面（「- 支持：標題 〔lit…〕」）。只寫在標的那一篇；另一篇那邊用 litBack 找。 */
+  var LIT_REL = ["支持", "矛盾", "延伸"];
+  var REL_LINE = /^-\s*(支持|矛盾|延伸)[：:]\s*(.*?)\s*〔(lit[0-9a-z]{16})〕\s*$/;
+  function litLinks(d) {
+    var out = [];
+    (d.more || []).forEach(function (x) { if (x.head === "關聯") String(x.text || "").split("\n").forEach(function (l) { var m = REL_LINE.exec(l); if (m) out.push({ rel: m[1], title: m[2], id: m[3] }); }); });
+    return out;
+  }
+  /** 換成這一組關係（直接改 d）；「關聯」底下別的字原樣留著。同一篇只留一種關係。 */
+  function litLinkSet(d, links) {
+    var seen = {}, lines = [], other = [], at = -1;
+    links.forEach(function (x) { if (!isLit(x.id) || LIT_REL.indexOf(x.rel) < 0 || seen[x.id]) return; seen[x.id] = 1; lines.push("- " + x.rel + "：" + String(x.title || "").replace(/[\n〔〕]/g, " ").replace(/\s+/g, " ").trim().slice(0, 120) + " 〔" + x.id + "〕"); });
+    d.more = (d.more || []).filter(function (x, i) { if (x.head !== "關聯") return true; if (at < 0) at = i; String(x.text || "").split("\n").forEach(function (l) { if (l.trim() && !REL_LINE.test(l)) other.push(l); }); return false; });
+    var text = lines.concat(other).join("\n");
+    if (text) d.more.splice(at < 0 ? d.more.length : Math.min(at, d.more.length), 0, { head: "關聯", text: text });
+    return d;
+  }
+  /** 哪幾篇把這一篇標了關係：[{ it, rel }]。 */
+  function litBack(items, id) {
+    var out = [];
+    items.forEach(function (it) {
+      if (!it || it.x || it.t !== "page" || !isLit(it.id) || it.id === id || String(it.text || "").indexOf(id) < 0) return;
+      litLinks(litRead(it)).forEach(function (l) { if (l.id === id) out.push({ it: it, rel: l.rel }); });
+    });
+    return out;
+  }
   /** 統整成表格：第一列是欄名，之後一篇一列。keys：要哪幾格。 */
   function litTable(list, names, keys) {
     var rows = [["標題", "作者", "年份", "讀到哪", "類別"].concat((keys || LIT_COLS).map(function (k) { return (names && names[k]) || k; }))];
@@ -1221,6 +1315,85 @@
       out.push({ title: title.replace(/\.$/, "").slice(0, 300), authors: authors, journal: journal.replace(/\.$/, ""), year: years ? years[years.length - 1] : "", doi: doi ? doi[1] : "", arxiv: ax ? ax[1] : "", guess: true });
     });
     return out;
+  }
+
+  // ---------------------------------------------------------------- 經歷（v0.25.0）：一段時間做了什麼，之後整理成履歷
+  // 一項 = 一頁固定開頭編號的記事（cv…），內容是一般的字：「期間：」「類別：」「單位：」幾行，下面是說明。不是新的資料格式。
+  var CV_LINE = /^(期間|類別|單位)[：:]\s*(.*)$/;
+  function isCv(id) { return /^cv[0-9a-z]{16}$/.test(id || ""); }
+  /**
+   * 期間的字 → { from: "YYYY-MM", to: "YYYY-MM" 或 ""（到現在）, ok }。認得：
+   * 「115-1」「115上」「115 上學期」（學年度的學期：上 = 8 月到隔年 1 月，下 = 隔年 2 月到 7 月）、「115/8～12」「115/8～116/1」「2026/8-2026/12」「2026.08～至今」「115」「2026」。
+   * 三位數以下的年當成民國。認不出來 → ok: false（照打的字顯示，排在最後）。
+   */
+  function cvSpan(text) {
+    var s = String(text || "").replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 65248); }).replace(/\s+/g, ""), m;
+    function yr(y) { y = Number(y); return y < 200 ? y + 1911 : y; }
+    function ym(y, mo) { mo = Math.min(12, Math.max(1, Number(mo) || 1)); return yr(y) + "-" + (mo < 10 ? "0" : "") + mo; }
+    if ((m = /^(\d{2,4})(?:學年度?)?(?:-([12])|第?([一二上下12])學?期?)$/.exec(s))) {
+      var second = m[2] === "2" || /[二下2]/.test(m[3] || ""), y = yr(m[1]);
+      return second ? { from: (y + 1) + "-02", to: (y + 1) + "-07", ok: true } : { from: y + "-08", to: (y + 1) + "-01", ok: true };
+    }
+    if ((m = /^(\d{2,4})[\/.年-](\d{1,2})月?(?:[~～〜\-–—至到]+(?:(\d{2,4})[\/.年-])?(\d{1,2})?月?(至今|現在|迄今)?)?$/.exec(s))) {
+      if (m[5] || (/[~～〜\-–—至到]$/.test(s))) return { from: ym(m[1], m[2]), to: "", ok: true };
+      return { from: ym(m[1], m[2]), to: m[4] ? ym(m[3] || m[1], m[4]) : ym(m[1], m[2]), ok: true };
+    }
+    if ((m = /^(\d{2,4})年?(?:[~～〜\-–—至到]+(\d{2,4})?年?(至今|現在|迄今)?)?$/.exec(s))) {
+      if (m[3] || (/[~～〜\-–—至到]$/.test(s))) return { from: yr(m[1]) + "-01", to: "", ok: true };
+      return { from: yr(m[1]) + "-01", to: yr(m[2] || m[1]) + "-12", ok: true };
+    }
+    return { from: "", to: "", ok: false };
+  }
+  /** 一行字 → { span, title }：「115-1 課程助教」前面那一段像期間就拆開。 */
+  function cvParse(line) {
+    var s = String(line || "").trim(), m = /^(\S+(?:\s*[~～〜–—至到]\s*\S+)?)\s+(.+)$/.exec(s);
+    if (m && cvSpan(m[1]).ok) return { span: m[1].replace(/\s+/g, ""), title: m[2].trim() };
+    return { span: "", title: s };
+  }
+  function cvRead(it) {
+    var out = { title: (it && it.title) || "", span: "", cat: "", org: "", text: "" }, lines = String((it && it.text) || "").split("\n"), i = 0, m;
+    for (; i < lines.length; i++) { m = CV_LINE.exec(lines[i]); if (!m) break; out[m[1] === "期間" ? "span" : m[1] === "類別" ? "cat" : "org"] = m[2].trim(); }
+    out.text = lines.slice(i).join("\n").replace(/^\n+|\s+$/g, "");
+    return out;
+  }
+  function cvWrite(f) {
+    var out = [];
+    [["期間", f.span], ["類別", f.cat], ["單位", f.org]].forEach(function (r) { var v = String(r[1] || "").replace(/\s+/g, " ").trim(); if (v) out.push(r[0] + "：" + v); });
+    var t = String(f.text || "").replace(/^\n+|\s+$/g, "");
+    if (t) out.push("", t);
+    return out.join("\n");
+  }
+  function makeCv(f, ctx) {
+    return clean(stamp({ id: "cv" + derivedId("cv:" + newId()), t: "page", c: ctx.now, title: str(f.title || "", MAX.title), text: cvWrite(f) }, null, ctx));
+  }
+  function cvs(items) { return items.filter(function (it) { return it && !it.x && it.t === "page" && isCv(it.id); }); }
+  /**
+   * 排成履歷：by "cat" → 一類一段（照 cats 的順序，沒列到的類別接在後面，沒分類的最後），段裡新的在前；"time" → 不分段，新的在前。
+   * 還在做的（沒有結束）排最前面；期間認不出來的排最後。→ [{ name, items: [{ it, d, span }] }]
+   */
+  function cvArrange(list, by, cats) {
+    var rows = list.map(function (it) { var d = cvRead(it); return { it: it, d: d, span: cvSpan(d.span) }; });
+    function key(r) { return !r.span.ok ? "0" : (r.span.to || "9999-99") + r.span.from; }
+    rows.sort(function (a, b) { var x = key(a), y = key(b); return x < y ? 1 : x > y ? -1 : b.it.u - a.it.u; });
+    if (by !== "cat") return rows.length ? [{ name: "", items: rows }] : [];
+    var groups = [], map = {};
+    (cats || []).forEach(function (c) { groups.push(map[c] = { name: c, items: [] }); });
+    var none = { name: "其他", items: [] };
+    rows.forEach(function (r) { var c = r.d.cat; if (!c) { none.items.push(r); return; } if (!map[c]) groups.push(map[c] = { name: c, items: [] }); map[c].items.push(r); });
+    if (none.items.length) { if (map["其他"]) map["其他"].items = map["其他"].items.concat(none.items); else groups.push(none); }
+    return groups.filter(function (g) { return g.items.length; });
+  }
+  /** 履歷的字（Markdown）：一類一段，每一項「期間　做了什麼｜單位」，說明縮在下面。 */
+  function cvText(list, cats, heading) {
+    var out = heading ? ["# " + heading] : [];
+    cvArrange(list, "cat", cats).forEach(function (g) {
+      out.push("", "## " + g.name);
+      g.items.forEach(function (r) {
+        out.push("- **" + (r.d.span || "（沒寫期間）") + "**　" + (r.d.title || "") + (r.d.org ? "｜" + r.d.org : ""));
+        String(r.d.text || "").split("\n").forEach(function (l) { l = l.replace(/^\s*[-・•]\s*/, "").trim(); if (l) out.push("  - " + l); });
+      });
+    });
+    return out.join("\n").replace(/^\n+/, "");
   }
 
   function closeId(tag) { return "done" + derivedId("done:" + String(tag).toLowerCase()); }
@@ -1550,7 +1723,7 @@
     links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
+    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
