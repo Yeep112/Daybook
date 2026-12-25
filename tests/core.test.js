@@ -718,3 +718,36 @@ test("匯入的檔案：CSV、文字檔、檔名", () => {
   assert.deepEqual(T.fromFile("記事.txt", "一行"), [{ title: "記事", text: "一行", own: true }]);
   assert.deepEqual(T.fromFile("空的.md", "  \n"), []);
 });
+
+test("換順序：步驟連同補充一起搬，兩串還是兩串", () => {
+  const L = T.read("1. a\n   補\n2. b\n3. c\n\n1. x\n2. y", { keepTitle: true }).lines, w = (l) => T.write(l);
+  assert.equal(w(T.move(L, 0, 3)), "1. b\n2. a\n   補\n3. c\n\n1. x\n2. y");
+  assert.equal(w(T.move(L, 3, 0)), "1. c\n2. a\n   補\n3. b\n\n1. x\n2. y");
+  assert.equal(w(T.move(L, 5, 0)), "1. y\n2. a\n   補\n3. b\n\n1. c\n2. x");                    // 空一行的地方跟著位置
+  assert.equal(T.move(L, 0, 0), L);
+  assert.equal(T.move(L, 0, 2), L);                                                          // 放回原地
+  assert.equal(T.span(L, 0), 2);
+  for (let i = 0; i < L.length; i++) for (let to = 0; to <= L.length; to++) assert.deepEqual(T.move(L, i, to).map((l) => l.t).sort(), L.map((l) => l.t).sort());
+});
+
+/** 自己做一個 zip（Word 檔就是 zip）。how：8 壓縮、0 不壓縮。 */
+function zip(files, how) {
+  const z = require("node:zlib"), parts = [], dir = []; let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const n = Buffer.from(name), raw = Buffer.from(text), d = how ? z.deflateRawSync(raw) : raw, h = Buffer.alloc(30), c = Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(how, 8); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(how, 10); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(h, n, d); dir.push(c, n); at += 30 + n.length + d.length;
+  }
+  const cd = Buffer.concat(dir), e = Buffer.alloc(22);
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(Object.keys(files).length, 8); e.writeUInt16LE(Object.keys(files).length, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, cd, e]);
+}
+const ab = (b) => b.buffer.slice(b.byteOffset, b.byteOffset + b.length);
+test("Word 檔解得開；壞的、太大的不會卡住", { skip: typeof DecompressionStream === "undefined" }, async () => {
+  for (const how of [0, 8]) assert.deepEqual(await T.unzip(ab(zip({ "a.xml": "不要的", "word/document.xml": "內容".repeat(500) }, how)), ["word/document.xml"]), { "word/document.xml": "內容".repeat(500) });
+  await assert.rejects(T.unzip(ab(Buffer.from("不是 zip")), ["a"]));
+  await assert.rejects(T.unzip(ab(zip({ a: "x".repeat(500000) }, 8)), ["a"], 100000), /太大/);           // 解開才發現很大（zip 炸彈）
+  const cut = zip({ a: "x".repeat(5000) }, 8); cut.writeUInt32LE(0x7fffffff, cut.length - 6);
+  await assert.rejects(T.unzip(ab(cut), ["a"]));
+});

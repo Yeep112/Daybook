@@ -1902,7 +1902,9 @@
       add(rows, endRow());
       return h("section", { class: "sheet" }, head, rows);
     }
-    list.forEach(function (p) { add(rows, pageRow(p)); });
+    var most = state.bn || 60;                                 // 幾百頁一次全部畫出來，手機切過來會卡
+    list.slice(0, most).forEach(function (p) { add(rows, pageRow(p)); });
+    if (list.length > most) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("button", { class: "btn small", type: "button", text: "再看 " + Math.min(60, list.length - most) + " 頁（還有 " + (list.length - most) + " 頁）", onclick: function () { state.bn = most + 60; render(); } }))));
     if (!list.length) add(rows, state.bq.trim() || any ? hint(state.bq.trim() ? "沒有符合的頁面。" : "還沒有筆記。") : blank("book", "還沒有筆記", "放會一直用到的東西：照著做的步驟、參數、影片網址、想到的點子。邊打邊存，不用按儲存。", "寫第一頁", function () { go("#/book/new"); }));
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
@@ -1934,6 +1936,29 @@
         var out = P.map(function (p) { return { title: p.title, text: p.asIs ? p.raw.replace(/\s+$/, "") : R.write(p.lines) }; });
         closeDialog(); done(out);
       } });
+      function drag(e, i) {                                    // 抓著把手上下拖；步驟底下的補充跟著走；靠近邊緣會自己捲
+        if (e.button) return;
+        e.preventDefault();
+        var p = P[at], n = R.span(p.lines, i), group = [], y = e.clientY, to = i, j;
+        for (j = i; j < i + n; j++) group.push(list.querySelector('[data-i="' + j + '"]'));
+        group.forEach(function (el) { el.classList.add("drag"); });
+        [].forEach.call(list.querySelectorAll(".tidy-more"), function (el) { el.remove(); });
+        var timer = root.setInterval(function () { var r = list.getBoundingClientRect(); if (y < r.top + 28) list.scrollTop -= 8; else if (y > r.bottom - 28) list.scrollTop += 8; else return; place(); }, 16);
+        function place() {
+          var next = [].filter.call(list.children, function (el) { if (group.indexOf(el) >= 0 || el.getAttribute("data-k") === "c") return false; var r = el.getBoundingClientRect(); return y < r.top + r.height / 2; })[0] || null;
+          to = next ? +next.getAttribute("data-i") : p.lines.length;
+          if (next !== group[n - 1].nextSibling) group.forEach(function (el) { list.insertBefore(el, next); });
+        }
+        function on(ev) { y = ev.clientY; ev.preventDefault(); place(); }
+        function end(ev) {
+          root.clearInterval(timer);
+          root.removeEventListener("pointermove", on); root.removeEventListener("pointerup", end); root.removeEventListener("pointercancel", end);
+          var top0 = list.scrollTop;
+          if (ev.type === "pointerup") p.lines = R.move(p.lines, i, to);
+          paint(); list.scrollTop = top0;
+        }
+        root.addEventListener("pointermove", on, { passive: false }); root.addEventListener("pointerup", end); root.addEventListener("pointercancel", end);
+      }
       function paint(hot) {
         var p = P[at], n = R.count(p.lines), nums = R.numbers(p.lines);
         top.textContent = ""; list.textContent = "";
@@ -1941,7 +1966,7 @@
         if (P.length > 1) add(top, h("div", { class: "tidy-turn" }, h("button", { class: "btn small", type: "button", text: "上一頁", disabled: at === 0, onclick: function () { at--; paint(); } }), h("span", { text: "第 " + (at + 1) + " 頁，共 " + P.length + " 頁" }),
           h("button", { class: "btn small", type: "button", text: "下一頁", disabled: at === P.length - 1, onclick: function () { at++; paint(); } })));
         if (!o.noTitle) { var t = h("input", { class: "box-input", type: "text", maxlength: String(C.MAX.title), "aria-label": "標題", placeholder: "標題（可以不寫）", value: p.title }); t.addEventListener("input", function () { p.title = t.value; }); add(top, t); }
-        add(top, h("p", { class: "say", text: p.asIs ? "照原本的字，不整理。" : (said(p.lines) || "沒有認出步驟或表格") + "。認錯的按左邊改。" + (n.guess ? "標「猜」的沒有編號，是從字面判斷的。" : "") }));
+        add(top, h("p", { class: "say", text: p.asIs ? "照原本的字，不整理。" : (said(p.lines) || "沒有認出步驟或表格") + "。認錯的按左邊改，拖把手換順序。" + (n.guess ? "標「猜」的沒有編號，是從字面判斷的。" : "") }));
         function whole(name, on, fn) { return h("button", { class: "chip", type: "button", "aria-pressed": on ? "true" : "false", text: name, onclick: function () { fn(); paint(); } }); }
         var every = p.lines.length > 1 && p.lines.every(function (l) { return l.k === "s" || l.k === "x"; });
         add(top, h("div", { class: "chips" }, whole("自動認的", !p.asIs && p.lines === p.first, function () { p.asIs = false; p.lines = p.first; }),
@@ -1956,7 +1981,21 @@
             p.lines = R.change(p.lines, [i], k);
             paint({ i: i, k: k, more: was }); list.scrollTop = y;
           });
-          add(list, h("div", { class: "tidy-row", "data-k": l.k }, pickKind, h("div", { class: "tidy-text" }, l.k === "s" ? h("b", { text: nums[i] + ". " }) : null, l.cells ? l.cells.join("　｜　") : l.t, l.k === "s" && !l.sure ? h("span", { class: "guess", text: "猜" }) : null)));
+          var row = h("div", { class: "tidy-row", "data-k": l.k, "data-i": String(i) }), grip = l.k === "c" ? h("span", { class: "grip none" }) : h("button", { class: "grip", type: "button", "aria-label": "換順序：" + l.t.slice(0, 20) + "（拖曳，或按上下鍵）", title: "拖曳換順序" }, svg("grip"));
+          if (l.k !== "c") {
+            grip.addEventListener("pointerdown", function (e) { drag(e, i); });
+            grip.addEventListener("keydown", function (e) {
+              if (e.key !== "ArrowUp" && e.key !== "ArrowDown") return;
+              e.preventDefault();
+              var to = i + R.span(p.lines, i), j = i - 1;
+              if (e.key === "ArrowUp") { while (j > 0 && p.lines[j].k === "c") j--; to = j; } else if (to < p.lines.length) to += R.span(p.lines, to);
+              if (to < 0 || (e.key === "ArrowDown" && i + R.span(p.lines, i) >= p.lines.length)) return;
+              var me = p.lines[i], y0 = list.scrollTop, n0 = e.key === "ArrowUp" ? to : to - R.span(p.lines, i);
+              p.lines = R.move(p.lines, i, to); paint(); list.scrollTop = y0;
+              var g = list.querySelector('[data-i="' + n0 + '"] .grip'); if (g && me) g.focus();
+            });
+          }
+          add(list, add(row, [grip, pickKind, h("div", { class: "tidy-text" }, l.k === "s" ? h("b", { text: nums[i] + ". " }) : null, l.cells ? l.cells.join("　｜　") : l.t, l.k === "s" && !l.sure ? h("span", { class: "guess", text: "猜" }) : null)]) || row);
           if (hot && hot.i === i && hot.more.length) add(list, h("div", { class: "tidy-more" }, h("button", { class: "btn small", type: "button", text: "同一段另外 " + hot.more.length + " 行也改成「" + kindName(hot.k) + "」", onclick: function () { var y = list.scrollTop; p.lines = R.change(p.lines, hot.more, hot.k); paint(); list.scrollTop = y; } })));
         });
         if (p.lines.length > 500) add(list, h("p", { class: "say small", text: "後面還有 " + (p.lines.length - 500) + " 行，照自動認的放進去，存好以後可以再改。" }));
@@ -1993,7 +2032,7 @@
   function openImport() {
     openDialog("從別的記事本匯入", function (dlg) {
       var ta = h("textarea", { class: "box-input tidy-in", "data-first": true, "aria-label": "貼上內容", placeholder: "在別的 App 全選、複製，貼在這裡" });
-      var input = h("input", { type: "file", multiple: true, accept: ".txt,.md,.markdown,.csv,.tsv,.html,.htm,.enex,text/plain,text/markdown,text/csv,text/html", hidden: true });
+      var input = h("input", { type: "file", multiple: true, accept: ".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document,.txt,.md,.markdown,.csv,.tsv,.html,.htm,.enex,text/plain,text/markdown,text/csv,text/html", hidden: true });
       ta.addEventListener("paste", function (e) {
         var got = pasted(e);
         if (!got.text || got.text === got.plain) return;
@@ -2005,10 +2044,13 @@
         Promise.all(files.map(function (f) {
           return new Promise(function (ok) {
             if (f.size > 20 * 1048576) { bad.push(f.name); ok([]); return; }
-            var r = new root.FileReader();
-            r.onload = function () { try { var got = R.fromFile(f.name, r.result, parseDoc); if (!got.length) bad.push(f.name); ok(got); } catch (e) { bad.push(f.name); ok([]); } };
+            var r = new root.FileReader(), word = /\.docx$/i.test(f.name);
+            r.onload = function () {
+              if (word) { R.readDocx(f.name, r.result, parseDoc).then(function (got) { if (!got.length) bad.push(f.name); ok(got); }).catch(function () { bad.push(f.name); ok([]); }); return; }
+              try { var got = R.fromFile(f.name, r.result, parseDoc); if (!got.length) bad.push(f.name); ok(got); } catch (e) { bad.push(f.name); ok([]); }
+            };
             r.onerror = function () { bad.push(f.name); ok([]); };
-            r.readAsText(f);
+            if (word) r.readAsArrayBuffer(f); else r.readAsText(f);
           });
         })).then(function (all) {
           var list = Array.prototype.concat.apply([], all);
@@ -2019,7 +2061,7 @@
       add(dlg, [h("p", { class: "say", text: "會自動認出步驟、表格和小標，下一步可以改。只在這台裝置上處理，不連網。" }), ta, input,
         h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "下一步", onclick: function () { if (!ta.value.trim()) { toast("先貼上內容，或選檔案"); ta.focus(); return; } openTidy([{ title: "", text: ta.value }], savePages); } }),
           h("button", { class: "btn", type: "button", text: "選檔案…", onclick: function () { input.click(); } }), h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })),
-        h("p", { class: "say small", text: "檔案可以選 txt、Markdown、CSV、網頁檔、Evernote 的 .enex，一次可以選好幾個。照片裡的字認不出來。" })]);
+        h("p", { class: "say small", text: "檔案可以選 Word（.docx）、txt、Markdown、CSV、網頁檔、Evernote 的 .enex，一次可以選好幾個。照片裡的字認不出來。" })]);
     });
   }
 
@@ -2378,7 +2420,7 @@
       return b;
     }
     function look() { flushEditor(); state.pageEdit = ""; render(false); }
-    var tools = h("div", { class: "page-tools" },
+    var tools = h("div", { class: "page-tools" }, h("div", { class: "strip" },
       toolBtn("todos", "步驟", function () { put(C.toSteps(text.value, text.selectionStart, text.selectionEnd)); }),
       toolBtn("form", W.par.name, function () {
         var s = text.value, line = s.slice(0, text.selectionEnd).split("\n").length - 1, L = s.split("\n");
@@ -2389,13 +2431,13 @@
         look();
         if (state.pageId) openRow(state.pageId, which, -1);
       }),
-      toolBtn("book", "小標題", function () {
+      toolBtn("book", "小標", function () {
         var s = text.value, a = s.lastIndexOf("\n", text.selectionStart - 1) + 1, on = /^#{1,3}\s/.test(s.slice(a)), at = text.selectionStart;
         put({ text: s.slice(0, a) + (on ? s.slice(a).replace(/^#{1,3}\s+/, "") : "# " + s.slice(a)), from: on ? Math.max(a, at - 2) : at + 2, to: on ? Math.max(a, at - 2) : at + 2 });
       }), toolBtn("todos", "自動整理", function () {                                                   // 已經寫好的一頁：認一次，看過再套用
         if (!text.value.trim()) { toast("先寫幾行，或把別的地方的內容貼進來"); return; }
         openTidy([{ title: title.value, text: text.value }], function (l) { if (editor !== here) return; if (!title.value.trim() && l[0].title) title.value = l[0].title; put({ text: l[0].text, from: l[0].text.length, to: l[0].text.length }); }, { yes: "套用", noTitle: true });
-      }), h("span", { class: "grow" }), h("button", { class: "btn small primary", type: "button", text: "寫好了", onclick: function () {
+      })), h("button", { class: "btn small primary", type: "button", text: "寫好了", onclick: function () {
         flushEditor();
         var cur = editor && editor.id ? S.map[editor.id] : null;
         if (cur && structured(cur)) look(); else go("#/book");

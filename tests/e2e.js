@@ -1390,6 +1390,20 @@ async function monthlyFlow(kind, browser, base) {
   await ctx.close();
 }
 
+/** 自己做一個 zip（Word 檔就是 zip）。 */
+function zip(files) {
+  const z = require("zlib"), parts = [], dir = []; let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const n = Buffer.from(name), raw = Buffer.from(text), d = z.deflateRawSync(raw), h = Buffer.alloc(30), c = Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(8, 8); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(raw.length, 22); h.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); c.writeUInt16LE(8, 10); c.writeUInt32LE(d.length, 20); c.writeUInt32LE(raw.length, 24); c.writeUInt16LE(n.length, 28); c.writeUInt32LE(at, 42);
+    parts.push(h, n, d); dir.push(c, n); at += 30 + n.length + d.length;
+  }
+  const cd = Buffer.concat(dir), e = Buffer.alloc(22), k = Object.keys(files).length;
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(k, 8); e.writeUInt16LE(k, 10); e.writeUInt32LE(cd.length, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...parts, cd, e]);
+}
+
 /** 從別的記事本貼上、匯入：自動認步驟，認錯的改得掉。內容全部是編的。 */
 async function tidyFlow(kind, browser, base) {
   const label = kind + " 匯入、自動整理";
@@ -1476,7 +1490,52 @@ async function tidyFlow(kind, browser, base) {
   await until(page, (n) => DaybookStore.items().filter((i) => i.t === "page" && !i.x).length === n, before);
   ok(label + "：匯入可以整批復原", true);
 
+  // Word 檔：清單、標題、表格、追蹤修訂；拖把手換順序
+  const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"', P = (t, pr) => `<w:p>${pr ? `<w:pPr>${pr}</w:pPr>` : ""}<w:r><w:t>${t}</w:t></w:r></w:p>`, N = (id, l) => `<w:numPr><w:ilvl w:val="${l || 0}"/><w:numId w:val="${id}"/></w:numPr>`;
+  const docx = zip({
+    "word/document.xml": `<?xml version="1.0"?><w:document ${W}><w:body>${P("示範 SOP", '<w:pStyle w:val="1"/>')}${P("開機", N(1))}${P("先看水", N(2, 1))}${P("抽真空", N(1))}<w:p><w:pPr>${N(1)}</w:pPr><w:r><w:t>等 </w:t></w:r><w:del><w:r><w:delText>5</w:delText></w:r></w:del><w:ins><w:r><w:t>10 分鐘</w:t></w:r></w:ins></w:p><w:tbl><w:tr><w:tc>${P("項目")}</w:tc><w:tc>${P("值")}</w:tc></w:tr><w:tr><w:tc>${P("功率")}</w:tc><w:tc>${P("50 W")}</w:tc></w:tr></w:tbl>${P("注意", '<w:pStyle w:val="1"/>')}${P("手套", N(2))}</w:body></w:document>`,
+    "word/numbering.xml": `<w:numbering ${W}><w:abstractNum w:abstractNumId="0"><w:lvl w:ilvl="0"><w:numFmt w:val="decimal"/></w:lvl></w:abstractNum><w:abstractNum w:abstractNumId="1"><w:lvl w:ilvl="0"><w:numFmt w:val="bullet"/></w:lvl><w:lvl w:ilvl="1"><w:numFmt w:val="bullet"/></w:lvl></w:abstractNum><w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num></w:numbering>`,
+    "word/styles.xml": `<w:styles ${W}><w:style w:styleId="1"><w:name w:val="heading 1"/></w:style></w:styles>` });
+  await page.click('.head-tools button:has-text("匯入")');
+  await page.setInputFiles('.dialog input[type="file"]', [{ name: "示範.docx", mimeType: "application/octet-stream", buffer: docx }, { name: "壞的.docx", mimeType: "application/octet-stream", buffer: Buffer.from("PK 壞掉") }]);
+  await page.waitForSelector(".tidy-row");
+  eq(label + "：Word 檔讀得出標題、編號、補充、表格", await page.$$eval(".tidy-row", (l) => l.map((x) => x.dataset.k + ":" + x.querySelector(".tidy-text").innerText.replace(/\s+/g, " ").trim())),
+    ["s:1. 開機", "c:・先看水", "s:2. 抽真空", "s:3. 等 10 分鐘", "r:項目 ｜ 值", "r:功率 ｜ 50 W", "h:注意", "p:・手套"]);
+  ok(label + "：壞掉的檔有說是哪一個", /壞的\.docx/.test(await page.textContent("#toast")));
+  const spot = (i) => page.evaluate((i) => { const r = document.querySelector(`.tidy-row[data-i="${i}"] .grip`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, i);
+  const [x0, y0] = await spot(0), [, y3] = await spot(3);
+  await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x0, y0 + 30, { steps: 3 }); await page.mouse.move(x0, y3 + 12, { steps: 6 });
+  await shot(page, kind + "-匯入-換順序");
+  await page.mouse.up();
+  const order = () => page.$$eval(".tidy-row .tidy-text", (l) => l.slice(0, 4).map((x) => x.innerText.replace(/\s+/g, " ").trim()));
+  eq(label + "：拖把手換順序，補充跟著走、編號重排", await order(), ["1. 抽真空", "2. 等 10 分鐘", "3. 開機", "・先看水"]);
+  await page.focus('.tidy-row[data-i="2"] .grip');
+  await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp"); await page.keyboard.press("ArrowUp");
+  eq(label + "：用鍵盤也可以", await order(), ["1. 開機", "・先看水", "2. 抽真空", "3. 等 10 分鐘"]);
+  await page.keyboard.press("ArrowDown");
+  await page.click('.dialog button:has-text("存成一頁")');
+  await page.waitForSelector(".read");
+  ok(label + "：存進去的是排好的順序", (await saved()).some((p) => p[0] === "示範 SOP" && p[1].startsWith("1. 抽真空\n2. 開機\n   ・先看水\n3. 等 10 分鐘\n\n| 項目 | 值 |")));
+
+  // 編輯的工具列：一列，「寫好了」看得到
+  await goto(page, base, "#/book/new");
+  for (const w of [320, 390]) {
+    await page.setViewportSize({ width: w, height: 844 }); await page.waitForTimeout(700);
+    ok(label + "：" + w + " 寬工具列只有一列", await page.evaluate(() => { const r = document.querySelector(".page-tools").getBoundingClientRect(), b = document.querySelector(".page-tools .primary").getBoundingClientRect(); return r.height < 60 && b.right <= innerWidth && b.left > 0; }));
+    eq(label + "：" + w + " 寬沒有超出畫面", (await overflow(page)).filter((x) => !/strip|小標|自動整理|參數表/.test(x)), []);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot(page, kind + "-工具列");
+  // 幾百頁：先畫 60 頁
+  await page.evaluate(() => { const S = DaybookStore, C = DaybookCore, a = []; for (let i = 0; i < 150; i++) a.push(C.makePage({ title: "很多頁 " + i, text: "x" }, S.ctx())); return S.save(a); });
+  await goto(page, base, "#/book");
+  await until(page, () => document.querySelectorAll(".row.page").length === 60);
+  await page.click('button:has-text("再看 60 頁")');
+  await until(page, () => document.querySelectorAll(".row.page").length === 120);
+  ok(label + "：很多頁時一次畫 60 頁", true);
+
   // 太長的一頁：分成幾頁，不能少字
+  await goto(page, base, "#/book");
   await page.click('.head-tools button:has-text("匯入")');
   await page.evaluate(() => { document.querySelector(".tidy-in").value = Array.from({ length: 2600 }, (_, i) => (i % 40 ? "" : "\n") + (i % 40 + 1) + ". 第" + i + "步要做的事").join("\n"); });
   await page.click('.dialog button:has-text("下一步")');

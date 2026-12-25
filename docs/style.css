@@ -548,8 +548,11 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .table-wrap td:first-child { font-weight: 600; }
 .table-wrap tbody tr { cursor: pointer; }
 .table-acts { margin: 8px 0 6px; }
-.page-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 0 8px; }
-.page-tools .grow { flex: 1 1 0; }
+.page-tools { display: flex; align-items: center; gap: 8px; padding: 2px 0 4px; }
+.page-tools .btn { flex: none; }
+.strip { display: flex; flex: 1 1 auto; min-width: 0; gap: 8px; padding: 5px 2px 8px; margin-left: -2px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }      /* 一列放不下就左右滑，「寫好了」永遠看得到 */
+.strip::-webkit-scrollbar { display: none; }
+@media (max-width: 420px) { .strip { gap: 6px; } .strip .btn { padding-left: 10px; padding-right: 10px; } }
 .page-tools .ico { display: none; }
 .table-acts .say { margin: 0; font-size: 13px; }
 [data-look="gem"] .editor { padding-left: var(--pad); }
@@ -1030,7 +1033,10 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .tidy-row[data-k="h"] .tidy-text { font-weight: 600; }
 .tidy-row[data-k="x"] .tidy-text { color: var(--ink-2); text-decoration: line-through; }
 .guess { display: inline-block; margin-left: 8px; padding: 0 6px; border: 1px solid var(--rule); border-radius: 8px; font-size: 12px; color: var(--ink-2); }
-.tidy-more { padding: 0 0 8px 92px; }
+.tidy-row .grip { width: 28px; padding: 13px 4px; border: 0; background: none; box-shadow: none; border-radius: 8px; }
+.tidy-row .grip.none { cursor: default; }
+.tidy-row.drag { background: var(--wash); box-shadow: 0 2px 10px rgba(16, 22, 26, .18); position: relative; z-index: 1; }
+.tidy-more { padding: 0 0 8px 120px; }
 .tidy-turn { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 4px 0 10px; font-size: 14px; }
 .tidy-raw { white-space: pre-wrap; padding: 10px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .dialog .tidy + .acts { margin-top: 0; }

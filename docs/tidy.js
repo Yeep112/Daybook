@@ -8,6 +8,8 @@
  *   change(lines, i, k, all)   把第 i 行（all：連同一段一樣的）改成 k
  *   fromHtml(root)    網頁、Word、Notion 複製來的內容（DOMParser 讀好的 body）→ 字
  *   fromFile(name, text)       .txt .md .csv .tsv .enex .html → [{ title, text }]（一個檔可能有好幾頁）
+ *   readDocx(name, buf)        Word 的 .docx → Promise [{ title, text }]
+ *   move(lines, i, to)         換順序（步驟連同底下的補充一起搬）
  */
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make(require("./core.js"));
@@ -215,6 +217,22 @@
     });
   }
 
+  /** 第 i 行連同底下的補充，有幾行（搬的時候一起走）。 */
+  function span(lines, i) { var n = 1; if (lines[i].k === "s") while (lines[i + n] && lines[i + n].k === "c") n++; return n; }
+  /** 把第 i 行（連同補充）搬到原本第 to 行的前面。空行、「另一串從 1 開始」跟著位置，不跟著那一行。 */
+  function move(lines, i, to) {
+    var n = span(lines, i);
+    if (to >= i && to <= i + n) return lines;
+    var out = lines.slice(), part = out.splice(i, n), at = to > i ? to - n : to, flags = lines.map(function (l) { return [l.gap, l.one]; });
+    out.splice.apply(out, [at, 0].concat(part));
+    return out.map(function (l, j) {
+      var r = {}, k; for (k in l) r[k] = l[k];
+      r.gap = flags[j][0]; delete r.one;
+      if (flags[j][1] && r.k === "s") r.one = true;
+      return r;
+    });
+  }
+
   // ------------------------------------------------------------------------------------------ 從哪裡來
   var BLOCK = /^(p|div|section|article|header|footer|blockquote|pre|address|figure|dl|dt|dd|center|en-note|details|summary)$/;
   function fromHtml(body) {
@@ -257,6 +275,101 @@
   }
   function hasShape(html) { return /<(ol|ul|table|h[1-6])[\s>]/i.test(html || ""); }
 
+  // Word 檔（.docx）是一個 zip，裡面的 word/document.xml 是字。只讀字、清單、標題、表格；圖片、巨集、連到外面的東西都不碰
+  /** 從 zip 拿出幾個檔的字 → Promise {名字: 字}。大小寫在檔案裡的不能信，解開時自己數，超過 max 就不讀。 */
+  function unzip(buf, names, max) {
+    var root = typeof self !== "undefined" ? self : globalThis, v = new DataView(buf), end = -1, i, n, at, todo = [], bad = function (m) { return Promise.reject(new Error(m)); };
+    max = max || 40 * 1048576;
+    for (i = buf.byteLength - 22; i >= 0 && i >= buf.byteLength - 65558; i--) if (v.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    if (end < 0) return bad("不是 zip");
+    try {
+      n = v.getUint16(end + 10, true); at = v.getUint32(end + 16, true);
+      for (i = 0; i < n && v.getUint32(at, true) === 0x02014b50; i++) {
+        var ln = v.getUint16(at + 28, true), name = new root.TextDecoder().decode(new Uint8Array(buf, at + 46, ln));
+        if (names.indexOf(name) >= 0) {
+          var local = v.getUint32(at + 42, true), from = local + 30 + v.getUint16(local + 26, true) + v.getUint16(local + 28, true);
+          if (v.getUint16(at + 8, true) & 1) return bad("有密碼");
+          todo.push({ name: name, how: v.getUint16(at + 10, true), data: new Uint8Array(buf, from, v.getUint32(at + 20, true)) });
+        }
+        at += 46 + ln + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
+      }
+    } catch (e) { return bad("檔案壞了"); }
+    if (todo.some(function (x) { return x.how !== 0 && x.how !== 8; })) return bad("看不懂的壓縮");
+    if (todo.some(function (x) { return x.how === 8; }) && !root.DecompressionStream) return bad("這個瀏覽器太舊");
+    return Promise.all(todo.map(function (x) {
+      if (!x.how) return [x.name, new root.TextDecoder().decode(x.data)];
+      var rd = new root.Response(x.data).body.pipeThrough(new root.DecompressionStream("deflate-raw")).getReader(), got = [], size = 0;
+      function next() {
+        return rd.read().then(function (r) {
+          if (r.done) { var all = new Uint8Array(size), p = 0; got.forEach(function (c) { all.set(c, p); p += c.length; }); return [x.name, new root.TextDecoder().decode(all)]; }
+          size += r.value.length;
+          if (size > max) { rd.cancel(); throw new Error("太大了"); }
+          got.push(r.value);
+          return next();
+        });
+      }
+      return next();
+    })).then(function (l) { var o = {}; l.forEach(function (x) { o[x[0]] = x[1]; }); return o; });
+  }
+  var DOCX = ["word/document.xml", "word/numbering.xml", "word/styles.xml"];
+  function fromDocx(files, parse) {
+    function kids(el, name) { return [].filter.call(el ? el.childNodes : [], function (n) { return n.nodeType === 1 && n.localName === name; }); }
+    function kid(el, name) { return kids(el, name)[0] || null; }
+    function val(el) { if (!el) return ""; var a = [].filter.call(el.attributes, function (x) { return x.localName === "val"; })[0]; return a ? a.value : ""; }
+    function attr(el, name) { var a = [].filter.call(el.attributes, function (x) { return x.localName === name; })[0]; return a ? a.value : ""; }
+    var doc = parse(files[DOCX[0]] || "", "text/xml").documentElement, body = doc && kid(doc, "body"), out = [], fmt = {}, abs = {}, styles = {}, count = {};
+    if (!body) return "";
+    if (files[DOCX[1]]) {
+      var nums = parse(files[DOCX[1]], "text/xml").documentElement;
+      kids(nums, "abstractNum").forEach(function (a) { var l = abs[attr(a, "abstractNumId")] = {}; kids(a, "lvl").forEach(function (x) { l[attr(x, "ilvl")] = val(kid(x, "numFmt")); }); });
+      kids(nums, "num").forEach(function (x) { fmt[attr(x, "numId")] = abs[val(kid(x, "abstractNumId"))] || {}; });
+    }
+    if (files[DOCX[2]]) kids(parse(files[DOCX[2]], "text/xml").documentElement, "style").forEach(function (s) { styles[attr(s, "styleId")] = { name: val(kid(s, "name")).toLowerCase(), num: kid(kid(s, "pPr"), "numPr") }; });
+    function words(el) {
+      var t = "";
+      [].forEach.call(el.childNodes, function (n) {
+        if (n.nodeType !== 1) return;
+        var k = n.localName;
+        if (k === "t") t += n.textContent; else if (k === "tab") t += "\t"; else if (k === "br" || k === "cr") t += "\n"; else if (k === "noBreakHyphen") t += "-";
+        else if (!/^(del|moveFrom|instrText|delText|pPr|rPr|drawing|pict|object|txbxContent|Fallback)$/.test(k)) t += words(n);      // 刪掉的（追蹤修訂）、圖、功能變數的代碼不算
+      });
+      return t;
+    }
+    function para(p) {
+      var pr = kid(p, "pPr"), st = styles[val(kid(pr, "pStyle"))] || {}, num = kid(pr, "numPr") || st.num, t = words(p).replace(/[ \t]+$/g, ""), id, lv, kind;
+      if (!t.trim()) { if (out.length && out[out.length - 1]) out.push(""); return; }
+      if (/^(heading \d|title|標題)/.test(st.name || "")) { out.push("", "# " + t.replace(/\s+/g, " ").trim(), ""); return; }
+      id = num ? val(kid(num, "numId")) : ""; lv = num ? +val(kid(num, "ilvl")) || 0 : 0;
+      if (id && id !== "0") {
+        kind = (fmt[id] || {})[lv] || "bullet";
+        var pad = new Array(lv + 1).join("   "), c = count[id] = (count[id] || []).slice(0, lv + 1);
+        c[lv] = (c[lv] || 0) + 1;
+        t = t.split("\n").map(function (x, i) { return i ? pad + "   " + x.trim() : x.trim(); }).join("\n");
+        out.push(pad + (kind === "bullet" || kind === "none" ? "- " : c[lv] + ". ") + t);
+      } else out.push.apply(out, t.split("\n"));
+    }
+    function walk(el) {
+      [].forEach.call(el.childNodes, function (n) {
+        if (n.nodeType !== 1) return;
+        if (n.localName === "p") para(n);
+        else if (n.localName === "tbl") {
+          out.push("");
+          kids(n, "tr").forEach(function (tr) {
+            var cells = kids(tr, "tc").map(function (tc) { return words(tc).replace(/\s+/g, " ").replace(/\|/g, "／").trim(); });
+            if (cells.some(Boolean)) out.push(cells.length > 1 ? "| " + cells.join(" | ") + " |" : cells[0]);
+          });
+          out.push("");
+        } else if (/^(sdt|sdtContent|ins|moveTo|customXml|smartTag)$/.test(n.localName)) walk(n);
+      });
+    }
+    walk(body);
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").replace(/^\n+|\n+$/g, "");
+  }
+  /** 一個 .docx（ArrayBuffer）→ Promise [{ title, text }]。 */
+  function readDocx(name, buf, parse) {
+    return unzip(buf, DOCX).then(function (f) { var t = fromDocx(f, parse); return t ? [{ title: String(name).replace(/\.docx$/i, ""), text: t, own: true }] : []; });
+  }
+
   function csv(text, sep) {
     var rows = [[]], cur = "", q = false, i, c;
     for (i = 0; i < text.length; i++) {
@@ -284,5 +397,5 @@
     return text.trim() ? [{ title: base, text: text, own: true }] : [];
   }
 
-  return { read: read, write: write, count: count, numbers: numbers, mates: mates, change: change, fromHtml: fromHtml, hasShape: hasShape, fromFile: fromFile, csv: csv };
+  return { read: read, write: write, count: count, numbers: numbers, mates: mates, change: change, fromHtml: fromHtml, hasShape: hasShape, fromFile: fromFile, readDocx: readDocx, unzip: unzip, csv: csv, move: move, span: span };
 });
