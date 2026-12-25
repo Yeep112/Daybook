@@ -77,12 +77,13 @@ function paper(doc) {
   } else wrap(doc.abstract, 98).forEach((t) => { page.push({ x: LEFT + 30, y, size: 9, text: t }); y -= 11; });
   if (doc.doi) { y -= 4; page.push({ x: LEFT + 30, y, size: 8, text: "DOI: " + doc.doi }); y -= 10; }
   y -= 16; top = y;
-  const x0 = () => LEFT + col * (COLW + GAP);
+  const NC = doc.cols || 2, CW = (W - LEFT * 2 - GAP * (NC - 1)) / NC, wPara = Math.floor(48 * CW / COLW), wCap = Math.floor(54 * CW / COLW);      // cols：一頁幾欄（預設兩欄）
+  const x0 = () => LEFT + col * (CW + GAP);
   const floor = () => (pages.length === 1 && col === 0 && doc.foot ? 70 + doc.foot.length * 10 : 60);          // 第一頁左欄下面留給註腳
   (doc.foot || []).forEach((t, i) => page.push({ x: LEFT, y: 60 + (doc.foot.length - 1 - i) * 10, size: 8, text: t }));
   function need(h) {
     if (y - h >= floor()) return;
-    if (col === 0) { col = 1; y = top - (doc.skew || 0); return; }                // skew：右欄的基線和左欄差一點（真的論文常常這樣）
+    if (col < NC - 1) { col++; y = top - (doc.skew || 0); return; }                // skew：右欄的基線和左欄差一點（真的論文常常這樣）
     page = []; pages.push(page); col = 0; top = H - 70; y = top;
     page.push(headLine(pages.length) || { x: LEFT, y: H - 40, size: 8, text: "A. Tester et al., made-up test document" });
     page.push({ x: W / 2, y: 30, size: 8, text: String(pages.length) });
@@ -92,12 +93,12 @@ function paper(doc) {
     if (b.lines) { b.lines.forEach((t, i) => { need(12); page.push({ x: x0() + (i === 0 ? 10 : 0), y, size: 10, text: t }); y -= 12; }); return; }                                  // 自己指定怎麼折行的一段
     if (b.head) { need(40); y -= 6; page.push({ x: x0(), y, size: 10, text: b.head, bold: true }); y -= 16; return; }
     if (b.fig) {
-      const cap = wrap((doc.capStyle === "bar" ? "Fig. " + b.fig + " | " : "FIG. " + b.fig + ". ") + b.cap, 54);
+      const cap = wrap((doc.capStyle === "bar" ? "Fig. " + b.fig + " | " : "FIG. " + b.fig + ". ") + b.cap, wCap);
       need(cap.length * 10 + 30); y -= 10;
       cap.forEach((t) => { page.push({ x: x0(), y, size: 9, text: t }); y -= 10; });
       y -= 12; return;
     }
-    const lines = wrap(b.para || b.ref, 48);
+    const lines = wrap(b.para || b.ref, wPara);
     lines.forEach((t, i) => { need(12); page.push({ x: x0() + (i === 0 && b.para ? 10 : 0), y, size: 10, text: t }); y -= 12; });
   });
   return pages;
@@ -204,4 +205,12 @@ function nature() {
   return s;
 }
 
-module.exports = { pdf, paper, sample, sop, letter, nature, LETTER, wrap, KEY, ABSTRACT, CAPS };
+/** 一頁三欄的版面（v0.29.0，照公開論文的版面編的，內容是編的）：標題、作者、摘要整頁寬，下面三欄；頁尾「某某 et al., 期刊 卷, 頁 (年)」；圖說有分圖。 */
+function three() {
+  const s = sample(false), d = s.doc;
+  d.cols = 3; d.head = "Tester et al., Made-up Science 368, 534-537 (2036) 1 May 2036";
+  d.body.forEach((b) => { if (b.fig === 2) b.cap = "Area scaling of the made-up junctions. vs. the made-up field. (a) Variation of the area. (b) The increase saturates."; });
+  return s;
+}
+
+module.exports = { pdf, paper, sample, sop, letter, nature, three, LETTER, wrap, KEY, ABSTRACT, CAPS };

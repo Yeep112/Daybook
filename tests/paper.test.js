@@ -399,3 +399,14 @@ test("Nature 式的版面：期刊和年份從頁首讀、作者接得起來、�
   // 別的版面不能變
   assert.deepEqual([read(M.pdf(M.paper(M.letter().doc), { deflate: true })).card.journal, read(M.pdf(M.paper(M.sample(true).doc), { deflate: true })).card.outline.length], ["", 4]);
 });
+
+// ---- v0.29.0：一頁三欄；圖說有分圖的拿整段標題 ----
+test("一頁三欄：三欄的句子不混、標題作者摘要（整頁寬）讀得到、頁尾的期刊認得；圖說的標題中間有句點也不切", () => {
+  const T = M.three(), c = read(M.pdf(M.paper(T.doc), { deflate: true }), true).card, all = c.sents.map((x) => norm(x.text));
+  T.sentences.forEach((x) => assert.ok(all.includes(norm(x)), "這一句和別欄混在一起了：" + x));
+  assert.deepEqual([c.twoCol, c.title, c.authors, c.journal, c.year], [true, T.doc.title, "A. Tester, B. Sample, C. Fake", "Made-up Science 368, 534", "2036"]);
+  M.ABSTRACT.forEach((x) => assert.ok(norm(c.abstract).includes(norm(x)), "摘要少了：" + x));
+  assert.deepEqual(c.figs.map((f) => [f.num, f.first]), [["1", "Device and basic characterization."], ["2", "Area scaling of the made-up junctions. vs. the made-up field."], ["3", "Subgap structure at temperatures from 30 mK to 1.5 K."]]);
+  // 兩欄的幾種版面照舊
+  for (const s of [M.sample(true), M.sample(false), M.letter(), M.nature()]) { const d = read(M.pdf(M.paper(s.doc), { deflate: true }), true).card, got = d.sents.map((x) => norm(x.text)); s.sentences.forEach((x) => assert.ok(got.includes(norm(x)), x)); assert.equal(d.twoCol, true); }
+});

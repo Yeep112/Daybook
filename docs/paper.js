@@ -503,22 +503,32 @@
         r.both = !r.cross && r.items.some(function (c) { return c.x1 < force; }) && r.items.some(function (c) { return c.x > force; });
       }
     });
-    var L = 0, R = nb - 1, need = Math.max(3, rows.length * 0.08);
+    var L = 0, R = nb - 1, need = Math.max(3, rows.length * 0.08), gxs = [];
     while (L < nb && cov[L] < need) L++;
     while (R > L && cov[R] < need) R--;
+    /** 在文字寬度的 from～to 之間找最長的一段空白（每一行都沒有字的地方）→ 中間的 x；沒有 → null */
+    function gutter(from, to, thr) {
+      var run = 0, bestRun = 0, bestEnd = -1, span = R - L;
+      for (var q = L + Math.round(span * from); q <= L + Math.round(span * to); q++) { if (cov[q] <= thr) { run++; if (run > bestRun) { bestRun = run; bestEnd = q; } } else run = 0; }
+      return bestRun >= 3 ? (bestEnd - bestRun / 2 + 0.5) * bin : null;
+    }
+    function band(from, to) { var span = R - L; return median(Array.prototype.slice.call(cov, L + Math.round(span * from), L + Math.round(span * to))); }
     if (R - L > 60) {
-      var span = R - L, mL = median(Array.prototype.slice.call(cov, L + Math.round(span * 0.08), L + Math.round(span * 0.36))), mR = median(Array.prototype.slice.call(cov, L + Math.round(span * 0.64), L + Math.round(span * 0.92)));
-      var thr = 0.45 * Math.min(mL, mR), run = 0, bestRun = 0, bestEnd = -1;
-      if (Math.min(mL, mR) >= 6) {
-        for (i = L + Math.round(span * 0.36); i <= L + Math.round(span * 0.64); i++) {
-          if (cov[i] <= thr) { run++; if (run > bestRun) { bestRun = run; bestEnd = i; } } else run = 0;
-        }
-        if (bestRun >= 3) gx = (bestEnd - bestRun / 2 + 0.5) * bin;
+      var mL = band(0.08, 0.36), mR = band(0.64, 0.92);
+      if (Math.min(mL, mR) >= 6) gx = gutter(0.36, 0.64, 0.45 * Math.min(mL, mR));
+      var rel = gx === null ? 0.5 : (gx / bin - L) / (R - L);
+      if (gx === null || rel < 0.43 || rel > 0.57) {                         // 中間沒有欄間，或找到的偏一邊（其實是三欄裡的其中一條）：看是不是一頁三欄（v0.29.0）
+        var was = gx;
+        gx = null;
+        var lo = Math.min(band(0.05, 0.28), band(0.40, 0.60), band(0.72, 0.95));
+        if (lo >= 6) { var g1 = gutter(0.27, 0.42, 0.45 * lo), g2 = gutter(0.58, 0.73, 0.45 * lo); if (g1 !== null && g2 !== null) gxs = [g1, g2]; }
+        if (!gxs.length) gx = was;
       }
     }
     // 字很少的一頁（最後一頁、參考文獻）自己看不出有兩欄：別頁的欄在這裡也分得開，就照別頁的分
     // 第一頁常常上半是整頁寬（標題、單位、摘要）、下半才分兩欄：整頁看不出欄間，但有夠多列是「兩邊都有字、中間空著」，也照別頁的分
-    if (gx === null && force && rows.length && (cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2 || rows.filter(function (r) { return r.both; }).length >= 8)) gx = force;
+    if (gx === null && !gxs.length && force && rows.length && (cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2 || rows.filter(function (r) { return r.both; }).length >= 8)) gx = force;
+    if (gx !== null) gxs = [gx];
     function group(list) {
       var rs = [];
       list.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
@@ -543,49 +553,56 @@
       r.y = median(r.items.filter(function (c) { return Math.abs(c.size - r.size) < 0.3; }).map(function (c) { return c.y; }));
       r.x0 = Math.min.apply(null, r.items.map(function (c) { return c.x; })); r.x1 = Math.max.apply(null, r.items.map(function (c) { return c.x1; }));
     }
-    var out = [], left = [], right = [], all = [];
+    var out = [], all = [], names = gxs.length === 1 ? ["L", "R"] : gxs.length ? ["L", "M", "R"] : [], pend = names.map(function () { return []; });
     function piece(r, col) {
       var j2 = joinRow(r.items, r.size, r.y);
       if (!j2.text) return null;
       return { p: pno, col: col, x: r.x0, x1: r.x1, y: r.y, size: r.size, text: j2.text, bold: j2.bold, lead: j2.lead, h: page.h, w: W };
     }
-    function flush() { out = out.concat(left, right); left = []; right = []; }
-    if (gx === null) group(cs).forEach(function (r) { r.col = "F"; all.push(r); });
+    function flush() { pend.forEach(function (l) { out = out.concat(l); }); pend = names.map(function () { return []; }); }
+    if (!gxs.length) group(cs).forEach(function (r) { r.col = "F"; all.push(r); });
     else {
-      var Lc = [], Rc = [], Xc = [];
-      cs.forEach(function (c) { if (c.x < gx - 3 && c.x1 > gx + 3) Xc.push(c); else if ((c.x + c.x1) / 2 < gx) Lc.push(c); else Rc.push(c); });
-      var rl = group(Lc), rr = group(Rc), rx = group(Xc);
+      var buckets = names.map(function () { return []; }), Xc = [];
+      cs.forEach(function (c) {
+        if (gxs.some(function (g) { return c.x < g - 3 && c.x1 > g + 3; })) { Xc.push(c); return; }          // 跨過欄間的：整頁寬
+        var mid = (c.x + c.x1) / 2, k = 0;
+        while (k < gxs.length && mid > gxs[k]) k++;
+        buckets[k].push(c);
+      });
+      var rx = group(Xc), cols = buckets.map(group);
       rx.forEach(function (x) { x.col = "F"; });
-      rl.forEach(function (a) {
-        var hit = null;
-        rx.forEach(function (x) { if (!hit && Math.abs(x.y - a.y) <= 0.3 * Math.max(x.size, a.size)) hit = x; });
-        if (hit) { hit.items = hit.items.concat(a.items); a.gone = true; return; }
-        rr.forEach(function (b) {
+      function hitX(r) { for (var q = 0; q < rx.length; q++) if (Math.abs(rx[q].y - r.y) <= 0.3 * Math.max(rx[q].size, r.size)) return rx[q]; return null; }
+      cols[0].forEach(function (a) { var hit = hitX(a); if (hit) { hit.items = hit.items.concat(a.items); a.gone = true; } });
+      // 同一行、隔著欄間幾乎連著的（整頁寬的一行被切成一個字一塊）：接成整頁寬的一行，往右一欄一欄接下去
+      for (var k = 0; k + 1 < cols.length; k++) cols[k].forEach(function (a) {
+        if (a.gone) return;
+        var ax1 = Math.max.apply(null, a.items.map(function (c) { return c.x1; }));
+        cols[k + 1].forEach(function (b) {
           if (a.gone || b.gone) return;
-          if (Math.abs(a.y - b.y) <= 0.25 * a.size && Math.abs(a.size - b.size) < 0.6 && b.x0 - a.x1 < 0.9 * a.size && b.x0 - a.x1 > -a.size) { a.items = a.items.concat(b.items); a.col = "F"; b.gone = true; }
+          if (Math.abs(a.y - b.y) <= 0.25 * a.size && Math.abs(a.size - b.size) < 0.6 && b.x0 - ax1 < 0.9 * a.size && b.x0 - ax1 > -a.size) { b.items = a.items.concat(b.items); b.col = "F"; a.gone = true; }
         });
-        if (!a.col) a.col = "L";
       });
-      rr.forEach(function (b) {
-        if (b.gone) return;
-        var hit = null;
-        rx.forEach(function (x) { if (!hit && Math.abs(x.y - b.y) <= 0.3 * Math.max(x.size, b.size)) hit = x; });
-        if (hit) { hit.items = hit.items.concat(b.items); b.gone = true; } else b.col = "R";
+      cols.forEach(function (list, k) {
+        list.forEach(function (r) {
+          if (r.gone) return;
+          var hit = k ? hitX(r) : null;
+          if (hit) { hit.items = hit.items.concat(r.items); r.gone = true; return; }
+          if (!r.col) r.col = names[k];
+        });
       });
-      all = rx.concat(rl.filter(function (r) { return !r.gone; }), rr.filter(function (r) { return !r.gone; }));
+      all = rx.slice();
+      cols.forEach(function (list) { all = all.concat(list.filter(function (r) { return !r.gone; })); });
       all.forEach(function (r) { if (r.col === "F") fit(r); });
     }
     all.sort(function (a, b) { return b.y - a.y; });
     all.forEach(function (r) {
       var pc = piece(r, r.col);
       if (!pc) return;
-      if (r.col === "F" && gx !== null) { flush(); out.push(pc); }
-      else if (r.col === "L") left.push(pc);
-      else if (r.col === "R") right.push(pc);
-      else out.push(pc);
+      if (r.col === "F") { if (gxs.length) flush(); out.push(pc); }
+      else pend[names.indexOf(r.col)].push(pc);
     });
     flush();
-    return { lines: out, gx: gx };
+    return { lines: out, gx: gxs.length === 1 ? gxs[0] : null, n: gxs.length };
   }
 
   function layout(doc) {
@@ -594,7 +611,7 @@
     doc.pages.forEach(function (pg, i) {
       var r = first[i];
       if (r.gx === null && usual && Math.abs(pg.w - doc.pages[0].w) < 2) r = pageLines(pg, i + 1, usual);
-      if (r.gx !== null) cols++;
+      if (r.gx !== null || r.n > 1) cols++;
       lines = lines.concat(r.lines);
       if (i < 2) pg.chunks.forEach(function (c) { if (c.rot) side += c.text; });
     });
@@ -642,8 +659,15 @@
   };
   var UNIT = /(?:^|[\s(~\u2248<>=\u2264\u2265\u00B1])([+\-\u2212]?\d+(?:[.,]\d+)?(?:\s?[\u00D7x]\s?10[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+)?)\s?(m?K|mT|T|[m\u00B5\u03BC]?eV|[n\u00B5\u03BCm]m|\u00C5|[GMk]?Hz|[kM]?\u03A9|[m\u00B5\u03BCn]?V|[m\u00B5\u03BCnp]?A|%|cm[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+|\u00B0C|[m\u00B5\u03BCnp]?s|[kmM]?W|[nm]?F|GPa|mbar|Torr|K\/min|V\/nm)(?![A-Za-z])/g;
 
+  /** 圖說的標題：「標題。a, 說明… b, 說明…」→ 分圖以前的整段（中間有句點也不切）；一開始就是 (a) 的 → 第一句。 */
+  function capTitle(t) {
+    var m = /\s\(?[aA]\)?[,.:)]\s/.exec(" " + t), head = m && m.index > 15 ? t.slice(0, m.index).trim() : "";
+    return head && head.length <= 320 ? head : splitSentences(t)[0] || "";
+  }
   function card(lay, debug) {
-    var lines = lay.lines, i, bySize = {}, body = 0, bestN = 0;
+    // 圖說那一行前面黏著圖上的標籤（「AB70 Fig. 2. …」）：拿掉標籤，圖說才認得出來（只在這裡拿掉，lay.lines 不動）
+    var PRE = /^(?:[A-Z0-9]{1,6}\s+){1,3}(?=(?:Fig(?:ure)?\.|FIG\.)\s*S?\d{1,3}\s*[.|:]\s)/;
+    var lines = lay.lines.map(function (l) { var pm = PRE.exec(l.text); if (!pm) return l; var c2 = {}, k2; for (k2 in l) c2[k2] = l[k2]; c2.text = l.text.slice(pm[0].length); return c2; }), i, bySize = {}, body = 0, bestN = 0;
     lines.forEach(function (l) { var k = Math.round(l.size * 2) / 2; bySize[k] = (bySize[k] || 0) + l.text.length; });
     Object.keys(bySize).forEach(function (k) { if (bySize[k] > bestN) { bestN = bySize[k]; body = +k; } });
     // 每一頁每一欄的左邊界、右邊界、行距
@@ -669,8 +693,9 @@
         var sameCol = p.p === l.p && p.col === l.col, dy = p.y - l.y, pg = geo[p.p + p.col] || { right: 1e9 };
         var indent = l.x - g.left > 0.6 * l.size && l.x - g.left < 4.5 * l.size;
         var pShort = p.x1 < pg.right - 1.5 * p.size;
-        if (Math.abs(l.size - cur.size) > 0.6) brk = true;
-        else if (l.bold !== cur.bold && (l.bold || cur.bold) && (l.text.length < 90 || cur.text.length < 90)) brk = true;
+        var capOn = cur.kindHint && sameCol && Math.abs(l.size - cur.size) <= 2.5;      // 圖說的第一行常是粗體的標題、或黏著圖上的標籤：字級、粗細不一樣也還是同一段圖說
+        if (Math.abs(l.size - cur.size) > 0.6 && !capOn) brk = true;
+        else if (l.bold !== cur.bold && (l.bold || cur.bold) && (l.text.length < 90 || cur.text.length < 90) && !capOn) brk = true;
         else if (sameCol && (dy > 1.45 * Math.max(lead, l.size * 1.05) || dy < -2)) brk = true;
         else if (indent && Math.abs(l.size - body) < 0.8) brk = true;
         else if (pShort && Math.abs(l.size - body) < 0.8 && /[.!?:]["'\u201D)]?$/.test(p.text)) brk = true;
@@ -705,7 +730,13 @@
     });
     var p1 = blocks.filter(function (b) { return b.p === 1 && b.y > b.w * 0 && /[A-Za-z]{4}/.test(b.text) && b.text.length > 8; });
     var big = p1.slice().sort(function (a, b) { return b.size - a.size || b.y - a.y; })[0];
-    if (big && big.size >= body * 1.25) { title = big.text; big.kind = "title"; }
+    if (big && big.size >= body * 1.25) {
+      title = big.text; big.kind = "title";
+      // 標題被切成兩段（第二行有下標，字級算起來差一點）：前後一樣大的那一段接回來
+      var bi = blocks.indexOf(big), prev = blocks[bi - 1], next = blocks[bi + 1];
+      if (prev && prev.p === 1 && prev.kind !== "fig" && Math.abs(prev.size - big.size) <= 1.2 && prev.size >= body * 1.25 && prev.text.length < 160) { title = prev.text + " " + title; prev.kind = "title"; }
+      if (next && next.p === 1 && next.kind !== "fig" && Math.abs(next.size - big.size) <= 1.2 && next.size >= body * 1.25 && next.text.length < 160) { title = title + " " + next.text; next.kind = "title"; }
+    }
     else {
       var top1 = blocks.filter(function (b) { return b.p === 1 && (b.kind === "head" || b.kind === "big") && b.text.split(/\s+/).length >= 4 && !SECTION.test(b.text) && b.y > b.w * 0.6; })[0];
       if (top1) { title = top1.text; top1.kind = "title"; }
@@ -782,7 +813,7 @@
     var section = "", sents = [], paras = 0, figs = [], tables = [];
     blocks.forEach(function (b, idx) {
       if (b.kind === "head") { section = b.name; return; }
-      if (b.kind === "fig") { figs.push({ num: b.num, p: b.p, text: b.text.replace(CAPTION, "").trim(), first: splitSentences(b.text.replace(CAPTION, "").trim())[0] || "" }); return; }
+      if (b.kind === "fig") { figs.push({ num: b.num, p: b.p, text: b.text.replace(CAPTION, "").trim(), first: capTitle(b.text.replace(CAPTION, "").trim()) }); return; }
       if (b.kind === "table") { tables.push({ num: b.num, p: b.p, text: b.text.replace(TABLE, "").trim() }); return; }
       if (refsAt >= 0 && idx > refsAt && !/^(appendix|supplementary)/i.test(section)) return;
       if (!(b.kind === "body" || b.abs)) return;
