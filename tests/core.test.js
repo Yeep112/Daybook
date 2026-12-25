@@ -751,3 +751,4 @@ test("Word 檔解得開；壞的、太大的不會卡住", { skip: typeof Decomp
   const cut = zip({ a: "x".repeat(5000) }, 8); cut.writeUInt32LE(0x7fffffff, cut.length - 6);
   await assert.rejects(T.unzip(ab(cut), ["a"]));
 });
+require("./paper.test.js");                                 // 文獻（讀 PDF、引用資料）：收更新和雲端跑這個檔時一起跑

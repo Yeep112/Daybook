@@ -1,0 +1,138 @@
+// 測試用：自己排一份「論文」PDF（內容全部是編的）。不放真的論文進 repo；tests/paper.test.js 和 tests/e2e.js 都用這個。
+// 字型用 PDF 內建的 Times（每個字都當 0.5 em 寬，排版和量寬度用同一個數字），所以不用帶字型檔。
+"use strict";
+const zlib = require("zlib");
+
+const W = 612, H = 792, LEFT = 54, GAP = 18, COLW = (W - LEFT * 2 - GAP) / 2;
+
+/** pages：[[{ x, y, size, text, bold }]] → Buffer。opt.deflate：內容壓起來；opt.encrypt：假裝上鎖；opt.objstm：字型放進物件串流。 */
+function pdf(pages, opt) {
+  opt = opt || {};
+  const objs = [];
+  const add = (body) => { objs.push(body); return objs.length; };
+  const widths = "[" + new Array(95).fill(500).join(" ") + "]";
+  const f1 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths " + widths + " >>");
+  const f2 = add("<< /Type /Font /Subtype /Type1 /BaseFont /Times-Bold /Encoding /WinAnsiEncoding /FirstChar 32 /LastChar 126 /Widths " + widths + " >>");
+  const pagesId = add("");
+  const kids = [];
+  pages.forEach((lines) => {
+    let s = "";
+    lines.forEach((l) => {
+      const t = l.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+      s += "BT /" + (l.bold ? "F2" : "F1") + " " + l.size + " Tf 1 0 0 1 " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm (" + t + ") Tj ET\n";
+    });
+    let stream = Buffer.from(s, "latin1"), filter = "";
+    if (opt.deflate) { stream = zlib.deflateSync(stream); filter = " /Filter /FlateDecode"; }
+    const c = add({ dict: "<< /Length " + stream.length + filter + " >>", stream });
+    kids.push(add("<< /Type /Page /Parent " + pagesId + " 0 R /MediaBox [0 0 " + W + " " + H + "] /Resources << /Font << /F1 " + f1 + " 0 R /F2 " + f2 + " 0 R >> >> /Contents " + c + " 0 R >>"));
+  });
+  objs[pagesId - 1] = "<< /Type /Pages /Count " + kids.length + " /Kids [" + kids.map((k) => k + " 0 R").join(" ") + "] >>";
+  const cat = add("<< /Type /Catalog /Pages " + pagesId + " 0 R >>");
+  const parts = [Buffer.from("%PDF-1.5\n%\xff\xff\xff\xff\n", "latin1")], offs = [];
+  let pos = parts[0].length;
+  const put = (b) => { parts.push(b); pos += b.length; };
+  if (opt.objstm) {                                            // 兩個字型改放在物件串流裡（新的 PDF 都這樣）
+    const a = objs[f1 - 1], b = objs[f2 - 1], head = f1 + " 0 " + f2 + " " + (a.length + 1) + " ", body = zlib.deflateSync(Buffer.from(head + a + " " + b, "latin1"));
+    objs[f1 - 1] = objs[f2 - 1] = null;
+    objs.push({ dict: "<< /Type /ObjStm /N 2 /First " + head.length + " /Length " + body.length + " /Filter /FlateDecode >>", stream: body });
+  }
+  objs.forEach((o, i) => {
+    if (o === null) return;
+    offs[i] = pos;
+    if (typeof o === "string") put(Buffer.from((i + 1) + " 0 obj\n" + o + "\nendobj\n", "latin1"));
+    else { put(Buffer.from((i + 1) + " 0 obj\n" + o.dict + "\nstream\n", "latin1")); put(o.stream); put(Buffer.from("\nendstream\nendobj\n", "latin1")); }
+  });
+  const xref = pos;
+  let x = "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+  objs.forEach((o, i) => { x += o === null ? "0000000000 00000 f \n" : ("0000000000" + offs[i]).slice(-10) + " 00000 n \n"; });
+  x += "trailer\n<< /Size " + (objs.length + 1) + " /Root " + cat + " 0 R" + (opt.encrypt ? " /Encrypt << /Filter /Standard /V 1 /R 2 /O (x) /U (x) /P -44 >>" : "") + " >>\nstartxref\n" + xref + "\n%%EOF\n";
+  put(Buffer.from(x, "latin1"));
+  return Buffer.concat(parts);
+}
+
+function wrap(text, n) {
+  const out = [];
+  let cur = "";
+  text.split(/\s+/).forEach((w) => { if (cur && (cur + " " + w).length > n) { out.push(cur); cur = w; } else cur = cur ? cur + " " + w : w; });
+  if (cur) out.push(cur);
+  return out;
+}
+
+/** 一篇雙欄的論文：{ title, authors, abstract, body: [{ head } | { para } | { fig: n, cap }], refs, doi, label: "Abstract"（空的 = 像快報那樣不寫） } → 每一頁的行。 */
+function paper(doc) {
+  const pages = [[]];
+  let page = pages[0], y = H - 70, col = 0, top;
+  wrap(doc.title, 52).forEach((t) => { page.push({ x: LEFT + (W - LEFT * 2 - t.length * 8) / 2, y, size: 16, text: t, bold: true }); y -= 20; });
+  y -= 4;
+  page.push({ x: LEFT + (W - LEFT * 2 - doc.authors.length * 5) / 2, y, size: 10, text: doc.authors }); y -= 22;
+  if (doc.label) { page.push({ x: LEFT + 30, y, size: 9, text: doc.label, bold: true }); y -= 12; }
+  wrap(doc.abstract, 98).forEach((t) => { page.push({ x: LEFT + 30, y, size: 9, text: t }); y -= 11; });
+  if (doc.doi) { y -= 4; page.push({ x: LEFT + 30, y, size: 8, text: "DOI: " + doc.doi }); y -= 10; }
+  y -= 16; top = y;
+  const x0 = () => LEFT + col * (COLW + GAP);
+  function need(h) {
+    if (y - h >= 60) return;
+    if (col === 0) { col = 1; y = top; return; }
+    page = []; pages.push(page); col = 0; top = H - 70; y = top;
+    page.push({ x: LEFT, y: H - 40, size: 8, text: "A. Tester et al., made-up test document" });
+    page.push({ x: W / 2, y: 30, size: 8, text: String(pages.length) });
+  }
+  doc.body.concat(doc.refs ? [{ head: "REFERENCES" }].concat(doc.refs.map((r, i) => ({ ref: "[" + (i + 1) + "] " + r }))) : []).forEach((b) => {
+    if (b.head) { need(40); y -= 6; page.push({ x: x0(), y, size: 10, text: b.head, bold: true }); y -= 16; return; }
+    if (b.fig) {
+      const cap = wrap("FIG. " + b.fig + ". " + b.cap, 54);
+      need(cap.length * 10 + 30); y -= 10;
+      cap.forEach((t) => { page.push({ x: x0(), y, size: 9, text: t }); y -= 10; });
+      y -= 12; return;
+    }
+    const lines = wrap(b.para || b.ref, 48);
+    lines.forEach((t, i) => { need(12); page.push({ x: x0() + (i === 0 && b.para ? 10 : 0), y, size: 10, text: t }); y -= 12; });
+  });
+  return pages;
+}
+
+// 編的內容（和使用者的研究無關，數字是亂寫的）
+const SUBJ = ["The switching current", "The zero-bias conductance", "The differential resistance", "The contact transparency", "The subgap structure", "The interlayer coupling"];
+const VERB = ["decreases monotonically with", "is only weakly affected by", "scales linearly with", "oscillates periodically with", "saturates at low values of"];
+const OBJ = ["the bath temperature", "the back-gate voltage", "the perpendicular magnetic field", "the dc bias current", "the junction length"];
+const TAIL = ["over the entire measured range", "in all three devices", "below the transition temperature", "for both field orientations", "within our experimental resolution"];
+function filler(n, seed) {
+  const out = [];
+  let s = seed || 7;
+  const pick = (a) => { s = (s * 1103515245 + 12345) % 2147483648; return a[s % a.length]; };
+  for (let i = 0; i < n; i++) out.push(pick(SUBJ) + " " + pick(VERB) + " " + pick(OBJ) + " " + pick(TAIL) + ".");
+  return out;
+}
+const KEY = {
+  goal: "Here we report the fabrication and low-temperature characterization of five made-up junctions with lengths between 150 nm and 600 nm.",
+  method: ["The stacks were assembled by a dry-transfer technique and annealed at 350 C for 3 hours.", "We measured the differential resistance with a lock-in amplifier using an excitation of 2 nA at 17 Hz."],
+  result: ["We find that the critical current reaches 420 nA at 30 mK and vanishes above 1.8 K.", "We observe peaks in the differential resistance, from which we obtain a gap of 0.31 meV."],
+  open: "However, the origin of the excess resistance above 1.2 K remains unclear.",
+  concl: "In summary, we have demonstrated gate-tunable supercurrents in made-up bilayer junctions."
+};
+const ABSTRACT = ["We report transport measurements on made-up bilayer junctions with layered contacts.", "The junctions carry a supercurrent up to 1.8 K and show a clear subgap structure.", "Our results establish a simple platform for testing a paper reader."];
+const CAPS = ["Device and basic characterization. The scale bar is 5 um and the transition is at 1.8 K.", "Current-voltage characteristics at 30 mK for several gate voltages.", "Subgap structure at temperatures from 30 mK to 1.5 K."];
+
+/** 有小標的那一篇（heads：true）或像快報那樣沒有小標的（false）。回傳 { doc, sentences: 內文每一句 }。 */
+function sample(heads) {
+  const f = filler(44, heads ? 7 : 11), body = [], sentences = [];
+  const P = (list) => { body.push({ para: list.join(" ") }); list.forEach((s) => sentences.push(s)); };
+  if (heads) body.push({ head: "I. INTRODUCTION" });
+  P(f.slice(0, 4)); P(f.slice(4, 7).concat([KEY.goal]));
+  body.push({ fig: 1, cap: CAPS[0] });
+  if (heads) body.push({ head: "II. METHODS" });
+  P([KEY.method[0]].concat(f.slice(7, 11))); P([KEY.method[1]].concat(f.slice(11, 15)));
+  if (heads) body.push({ head: "III. RESULTS" });
+  P([KEY.result[0]].concat(f.slice(15, 20)));
+  body.push({ fig: 2, cap: CAPS[1] });
+  P([KEY.result[1]].concat(f.slice(20, 26)));
+  body.push({ fig: 3, cap: CAPS[2] });
+  P(f.slice(26, 31).concat([KEY.open])); P(f.slice(31, 38));
+  if (heads) body.push({ head: "IV. CONCLUSION" });
+  P([KEY.concl].concat(f.slice(38, 41)));
+  const refs = [];
+  for (let i = 1; i <= 12; i++) refs.push("A. Author and B. Writer, Made-up J. Phys. " + (10 + i) + ", " + (1000 + 37 * i) + " (20" + ("0" + i).slice(-2) + ").");
+  return { doc: { title: "Gate-tunable supercurrent in made-up bilayer junctions (test document)", authors: "A. Tester, B. Sample, and C. Fake", label: heads ? "Abstract" : "", abstract: ABSTRACT.join(" "), doi: heads ? "10.5555/madeup.2036.001" : "", body, refs }, sentences };
+}
+
+module.exports = { pdf, paper, sample, wrap, KEY, ABSTRACT, CAPS };

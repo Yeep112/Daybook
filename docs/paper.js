@@ -1,0 +1,824 @@
+/* Daybook 文獻：把論文 PDF 的字讀出來，認出標題、摘要、小標、圖說，再挑出「可能是重點」的句子給人勾（v0.22.0）。
+ * 全部在這台裝置上用規則做：不連網、不用 AI、不用套件。這是「挑句子」，不是理解；勾哪幾句由人決定。
+ * 讀不了的：掃描的（沒有字）、上鎖的 PDF。表格和公式會變成零碎的字。
+ *
+ *   read(bytes, inflate)        → { card } 或 { encrypted: true } 或 { scanned: true }（node 測試用，inflate 是同步的）
+ *   readFile(file)              → Promise 同上（瀏覽器；解壓縮用 DecompressionStream）
+ *   card：{ title, doi, arxiv, pages, twoCol, abstract, outline: [{ level, name, p }], topics: [{ text, p }], figs: [{ num, p, text, first }], tables,
+ *           goal, method, result, concl, open, numbers: [{ text, p, nums }] }      p = 第幾頁
+ *   改規則以前先加「不該變」的例子（tests/paper.test.js）；使用者的論文不能拿來當例子，自己編。
+ */
+(function (root, make) {
+  if (typeof module === "object" && module.exports) module.exports = make(root);
+  else root.DaybookPaper = make(root);
+})(typeof self !== "undefined" ? self : this, function (root) {
+  "use strict";
+
+  var DELIM = {};
+  "\x00\t\n\f\r ()<>[]{}/%".split("").forEach(function (c) { DELIM[c.charCodeAt(0)] = 1; });
+  var NUM = /[+-]?(?:\d+\.?\d*|\.\d+)/y, REF = /[\x00\t\n\f\r ]+(\d+)[\x00\t\n\f\r ]+R(?![A-Za-z0-9])/y, WORD = /[^\x00\t\n\f\r ()<>\[\]{}\/%]+/y;
+
+  function skipWs(s, i) {
+    for (;;) {
+      var c = s.charCodeAt(i);
+      if (c === 37) { while (i < s.length && s.charCodeAt(i) !== 10 && s.charCodeAt(i) !== 13) i++; }
+      else if (c === 0 || c === 9 || c === 10 || c === 12 || c === 13 || c === 32) i++;
+      else return i;
+    }
+  }
+
+  function litString(s, i) {
+    var out = "", depth = 1, n = s.length;
+    i++;
+    while (i < n) {
+      var c = s[i];
+      if (c === "\\") {
+        var e = s[i + 1];
+        if (e === "n") out += "\n"; else if (e === "r") out += "\r"; else if (e === "t") out += "\t"; else if (e === "b") out += "\b"; else if (e === "f") out += "\f";
+        else if (e >= "0" && e <= "7") {
+          var j = i + 1, v = 0, k = 0;
+          while (k < 3 && s[j] >= "0" && s[j] <= "7") { v = v * 8 + (s.charCodeAt(j) - 48); j++; k++; }
+          out += String.fromCharCode(v & 255); i = j; continue;
+        } else if (e === "\r") { i += s[i + 2] === "\n" ? 3 : 2; continue; } else if (e === "\n") { i += 2; continue; }
+        else out += e;
+        i += 2; continue;
+      }
+      if (c === "(") depth++;
+      else if (c === ")") { depth--; if (!depth) return [{ s: out }, i + 1]; }
+      out += c; i++;
+    }
+    return [{ s: out }, n];
+  }
+
+  function parseValue(s, i, depth, noRef) {
+    i = skipWs(s, i);
+    var c = s[i], m, r;
+    if (c === undefined) return [null, s.length];
+    if (depth > 60) throw new Error("too deep");
+    if (c === "/") {
+      var j = i + 1;
+      while (j < s.length && !DELIM[s.charCodeAt(j)]) j++;
+      var nm = s.slice(i + 1, j);
+      if (nm.indexOf("#") >= 0) nm = nm.replace(/#([0-9a-fA-F]{2})/g, function (_, h) { return String.fromCharCode(parseInt(h, 16)); });
+      return [{ n: nm }, j];
+    }
+    if (c === "(") return litString(s, i);
+    if (c === "<") {
+      if (s[i + 1] === "<") {
+        var d = {};
+        i += 2;
+        for (;;) {
+          i = skipWs(s, i);
+          if (i >= s.length) break;
+          if (s[i] === ">" && s[i + 1] === ">") { i += 2; break; }
+          r = parseValue(s, i, depth + 1, noRef);
+          if (r[1] <= i) { i++; continue; }
+          i = r[1];
+          if (!r[0] || r[0].n === undefined) continue;
+          var key = r[0].n;
+          r = parseValue(s, i, depth + 1, noRef);
+          d[key] = r[0]; i = Math.max(r[1], i);
+        }
+        return [{ d: d }, i];
+      }
+      var e = s.indexOf(">", i);
+      if (e < 0) e = s.length;
+      var hex = s.slice(i + 1, e).replace(/[^0-9a-fA-F]/g, ""), out = "";
+      if (hex.length % 2) hex += "0";
+      for (var k = 0; k < hex.length; k += 2) out += String.fromCharCode(parseInt(hex.substr(k, 2), 16));
+      return [{ s: out }, e + 1];
+    }
+    if (c === "[") {
+      var arr = [];
+      i++;
+      for (;;) {
+        i = skipWs(s, i);
+        if (i >= s.length) break;
+        if (s[i] === "]") { i++; break; }
+        r = parseValue(s, i, depth + 1, noRef);
+        if (r[1] <= i) { i++; continue; }
+        arr.push(r[0]); i = r[1];
+      }
+      return [arr, i];
+    }
+    NUM.lastIndex = i; m = NUM.exec(s);
+    if (m) {
+      var end = NUM.lastIndex;
+      if (!noRef && /^\d+$/.test(m[0])) { REF.lastIndex = end; var rm = REF.exec(s); if (rm) return [{ ref: +m[0] }, REF.lastIndex]; }
+      if (end >= s.length || DELIM[s.charCodeAt(end)]) return [parseFloat(m[0]), end];
+    }
+    WORD.lastIndex = i; m = WORD.exec(s);
+    if (!m) return [{ op: c }, i + 1];
+    if (m[0] === "true") return [true, WORD.lastIndex];
+    if (m[0] === "false") return [false, WORD.lastIndex];
+    if (m[0] === "null") return [null, WORD.lastIndex];
+    return [{ op: m[0] }, WORD.lastIndex];
+  }
+
+  function toBytes(str) { var b = new Uint8Array(str.length); for (var i = 0; i < str.length; i++) b[i] = str.charCodeAt(i) & 255; return b; }
+  function toStr(b) { var out = "", n = b.length; for (var i = 0; i < n; i += 8192) out += String.fromCharCode.apply(null, b.subarray(i, Math.min(n, i + 8192))); return out; }
+
+  function PDF(bytes, inflate) {
+    this.s = toStr(bytes); this.inflate = inflate; this.objs = {}; this.problems = []; this.encrypted = false; this.cache = {};
+    this.scan();
+    if (inflate && !this.encrypted) this.expand();
+  }
+  PDF.prototype.res = function (v) { var n = 0; while (v && v.ref !== undefined && n++ < 20) v = this.objs[v.ref]; return v; };
+  PDF.prototype.scan = function () {
+    var s = this.s, re = /(\d+)[ \t\r\n]+(\d+)[ \t\r\n]+obj(?![a-z])/g, m, pos = 0, self = this;
+    for (;;) {
+      re.lastIndex = pos; m = re.exec(s);
+      if (!m) break;
+      var r;
+      try { r = parseValue(s, re.lastIndex, 0); } catch (e) { pos = re.lastIndex; continue; }
+      var val = r[0], i = skipWs(s, r[1]);
+      if (val && val.d && s.substr(i, 6) === "stream") {
+        i += 6; if (s[i] === "\r") i++; if (s[i] === "\n") i++;
+        val.start = i;
+        var len = val.d.Length, end = -1;
+        if (typeof len === "number" && /^[\r\n ]*endstream/.test(s.substr(i + len, 14))) end = i + len;
+        if (end < 0) { end = s.indexOf("endstream", i); if (end < 0) end = s.length; val.guess = end; }
+        else val.end = end;
+        i = end + 9;
+      }
+      this.objs[+m[1]] = val; pos = Math.max(i, re.lastIndex);
+    }
+    var tr = /trailer[\x00\t\n\f\r ]*<</g;
+    while ((m = tr.exec(s))) { try { var t = parseValue(s, m.index + 7, 0)[0]; if (t && t.d && t.d.Encrypt) this.encrypted = true; } catch (e) { /* 壞掉的就算了 */ } }
+    Object.keys(this.objs).forEach(function (k) { var o = self.objs[k]; if (o && o.d && o.d.Type && o.d.Type.n === "XRef" && o.d.Encrypt) self.encrypted = true; });
+  };
+  /** 壓在「物件串流」裡的物件拿出來（新一點的 PDF 大部分的物件都在這裡面）。 */
+  PDF.prototype.expand = function () {
+    var self = this;
+    Object.keys(this.objs).forEach(function (k) {
+      var o = self.objs[k];
+      if (!(o && o.d && o.d.Type && o.d.Type.n === "ObjStm" && o.start !== undefined)) return;
+      var data = self.data(o);
+      if (data === null) return;
+      var first = self.res(o.d.First) || 0, n = self.res(o.d.N) || 0, head = data.slice(0, first).trim().split(/\s+/);
+      for (var j = 0; j + 1 < head.length && j < n * 2; j += 2) {
+        var num = +head[j];
+        if (self.objs[num] !== undefined) continue;
+        try { self.objs[num] = parseValue(data, first + (+head[j + 1]), 0)[0]; } catch (e) { /* 跳過 */ }
+      }
+    });
+  };
+  /** 一個 stream 解開以後的內容（字串，一個字一個 byte）；解不開 → null。 */
+  PDF.prototype.raw = function (o) {
+    var end = o.end;
+    if (end === undefined) {
+      var len = this.res(o.d.Length);
+      if (typeof len === "number" && o.start + len <= this.s.length) end = o.start + len;
+      else { end = o.guess; if (this.s[end - 1] === "\n") end--; if (this.s[end - 1] === "\r") end--; }
+    }
+    return this.s.slice(o.start, end);
+  };
+  PDF.prototype.filters = function (o) { var f = this.res(o.d.Filter); return !f ? [] : f.n !== undefined ? [f.n] : f.map(function (x) { return x && x.n; }); };
+  /** 瀏覽器：要用到的串流先一個一個解開（圖片、字型檔不解）。only："ObjStm" → 只解物件串流。 */
+  PDF.prototype.fill = function (inflateAsync, only) {
+    var self = this, skip = {}, todo = [];
+    Object.keys(this.objs).forEach(function (k) { var d = self.objs[k] && self.objs[k].d; if (d) ["FontFile2", "FontFile3"].forEach(function (n) { if (d[n] && d[n].ref !== undefined) skip[d[n].ref] = 1; }); });
+    Object.keys(this.objs).forEach(function (k) {
+      var o = self.objs[k], d = o && o.d;
+      if (!d || o.start === undefined || o.pre !== undefined || o.text !== undefined || skip[k]) return;
+      var type = d.Type && d.Type.n, subt = d.Subtype && d.Subtype.n, fs = self.filters(o);
+      if (fs[0] !== "FlateDecode" && fs[0] !== "Fl") return;
+      if (only ? type !== only : (type === "ObjStm" || type === "XRef" || type === "Metadata" || type === "EmbeddedFile" || subt === "Image")) return;
+      todo.push(o);
+    });
+    return todo.reduce(function (before, o) {
+      return before.then(function () {
+        var raw = self.raw(o);
+        if (raw.length > 12e6) return null;
+        return inflateAsync(toBytes(raw)).then(function (out) { o.pre = toStr(out); }, function () { self.problems.push("inflate"); });
+      });
+    }, Promise.resolve());
+  };
+  PDF.prototype.data = function (o) {
+    if (!o || o.start === undefined) return null;
+    if (o.text !== undefined) return o.text;
+    var raw = this.raw(o), fs = this.filters(o);
+    try {
+      for (var i = 0; i < fs.length; i++) {
+        if ((fs[i] === "FlateDecode" || fs[i] === "Fl") && i === 0 && o.pre !== undefined) raw = o.pre;
+        else if (fs[i] === "FlateDecode" || fs[i] === "Fl") raw = toStr(this.inflate(toBytes(raw)));
+        else if (fs[i] === "ASCII85Decode" || fs[i] === "A85") raw = a85(raw);
+        else if (fs[i] === "ASCIIHexDecode") raw = parseValue("<" + raw.replace(/>[\s\S]*$/, "") + ">", 0, 0)[0].s;
+        else { this.problems.push("filter " + fs[i]); raw = null; break; }
+      }
+    } catch (e) { this.problems.push("inflate"); raw = null; }
+    o.text = raw;
+    return raw;
+  };
+  function a85(s) {
+    var out = "", grp = [], i, c;
+    s = s.replace(/\s/g, "").replace(/^<~/, "").replace(/~>[\s\S]*$/, "");
+    for (i = 0; i < s.length; i++) {
+      c = s.charCodeAt(i);
+      if (c === 122 && !grp.length) { out += "\0\0\0\0"; continue; }
+      grp.push(c - 33);
+      if (grp.length === 5) { var v = ((((grp[0] * 85 + grp[1]) * 85 + grp[2]) * 85 + grp[3]) * 85 + grp[4]); out += String.fromCharCode((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); grp = []; }
+    }
+    if (grp.length > 1) { var n = grp.length; while (grp.length < 5) grp.push(84); var w = ((((grp[0] * 85 + grp[1]) * 85 + grp[2]) * 85 + grp[3]) * 85 + grp[4]); out += String.fromCharCode((w >>> 24) & 255, (w >>> 16) & 255, (w >>> 8) & 255, w & 255).slice(0, n - 1); }
+    return out;
+  }
+  PDF.prototype.pageList = function () {
+    var out = [], self = this, cat = null, seen = {};
+    Object.keys(this.objs).forEach(function (k) { var o = self.objs[k]; if (o && o.d && o.d.Type && o.d.Type.n === "Catalog" && o.d.Pages) cat = o; });
+    function walk(node, inh, depth) {
+      if (node && node.ref !== undefined) { if (seen[node.ref]) return; seen[node.ref] = 1; }
+      node = self.res(node);
+      if (!node || !node.d || depth > 60) return;
+      var d = node.d, cur = { Resources: d.Resources || inh.Resources, MediaBox: d.MediaBox || inh.MediaBox, Rotate: d.Rotate !== undefined ? d.Rotate : inh.Rotate };
+      var kids = self.res(d.Kids);
+      if (kids && kids.length !== undefined && !(d.Type && d.Type.n === "Page")) kids.forEach(function (k) { walk(k, cur, depth + 1); });
+      else out.push({ d: d, Resources: cur.Resources, MediaBox: cur.MediaBox, Rotate: cur.Rotate });
+    }
+    if (cat) walk(cat.d.Pages, {}, 0);
+    if (!out.length) Object.keys(this.objs).map(Number).sort(function (a, b) { return a - b; }).forEach(function (k) { var o = self.objs[k]; if (o && o.d && o.d.Type && o.d.Type.n === "Page") out.push({ d: o.d, Resources: o.d.Resources, MediaBox: o.d.MediaBox }); });
+    return out;
+  };
+
+  // ------------------------------------------------------------------ 字型：這個碼是哪個字、多寬
+  var GLYPH = (function () {
+    var g = {}, i, ascii = "space exclam quotedbl numbersign dollar percent ampersand quotesingle parenleft parenright asterisk plus comma hyphen period slash zero one two three four five six seven eight nine colon semicolon less equal greater question at".split(" ");
+    for (i = 0; i < ascii.length; i++) g[ascii[i]] = String.fromCharCode(32 + i);
+    "bracketleft backslash bracketright asciicircum underscore grave".split(" ").forEach(function (n, k) { g[n] = String.fromCharCode(91 + k); });
+    "braceleft bar braceright asciitilde".split(" ").forEach(function (n, k) { g[n] = String.fromCharCode(123 + k); });
+    for (i = 0; i < 26; i++) { g[String.fromCharCode(65 + i)] = String.fromCharCode(65 + i); g[String.fromCharCode(97 + i)] = String.fromCharCode(97 + i); }
+    var more = "quoteright 2019 quoteleft 2018 quotedblleft 201C quotedblright 201D quotedblbase 201E quotesinglbase 201A endash 2013 emdash 2014 bullet 2022 ellipsis 2026 dagger 2020 daggerdbl 2021 minus 2212 multiply D7 divide F7 plusminus B1 minusplus 2213 degree B0 mu 3BC periodcentered B7 dotaccent 2D9 section A7 paragraph B6 copyright A9 registered AE trademark 2122 germandbls DF ae E6 oe 153 oslash F8 AE C6 OE 152 Oslash D8 dotlessi 131 dotlessj 237 acute B4 dieresis A8 circumflex 2C6 tilde 2DC macron AF breve 2D8 caron 2C7 ring 2DA cedilla B8 hungarumlaut 2DD ogonek 2DB lessequal 2264 greaterequal 2265 notequal 2260 approxequal 2248 similar 223C similarequal 2243 equivalence 2261 proportional 221D infinity 221E partialdiff 2202 nabla 2207 gradient 2207 integral 222B summation 2211 product 220F radical 221A element 2208 arrowright 2192 arrowleft 2190 arrowup 2191 arrowdown 2193 arrowboth 2194 arrowdblright 21D2 arrowdblleft 21D0 arrowdblboth 21D4 mapsto 21A6 prime 2032 asteriskmath 2217 angbracketleft 27E8 angbracketright 27E9 angleleft 27E8 angleright 27E9 bardbl 2016 lessmuch 226A greatermuch 226B circlemultiply 2297 circleplus 2295 circledot 2299 universal 2200 existential 2203 logicalnot AC logicaland 2227 logicalor 2228 emptyset 2205 union 222A intersection 2229 propersubset 2282 propersuperset 2283 reflexsubset 2286 reflexsuperset 2287 perpendicular 22A5 star 22C6 openbullet 25E6 exclamdown A1 questiondown BF guillemotleft AB guillemotright BB guilsinglleft 2039 guilsinglright 203A sterling A3 yen A5 Euro 20AC cent A2 currency A4 brokenbar A6 ordfeminine AA ordmasculine BA onesuperior B9 twosuperior B2 threesuperior B3 onequarter BC onehalf BD threequarters BE fraction 2044 florin 192 perthousand 2030 lozenge 25CA Lslash 141 lslash 142 Scaron 160 scaron 161 Zcaron 17D zcaron 17E Ydieresis 178 thorn FE Thorn DE eth F0 Eth D0 nbspace A0 sfthyphen AD aleph 2135 Rfractur 211C Ifractur 2111 weierstrass 2118 triangle 25B3 angle 2220 therefore 2234 dotmath 22C5 congruent 2245 notelement 2209 suchthat 220B alpha 3B1 beta 3B2 gamma 3B3 delta 3B4 epsilon 3B5 zeta 3B6 eta 3B7 theta 3B8 iota 3B9 kappa 3BA lambda 3BB nu 3BD xi 3BE omicron 3BF pi 3C0 rho 3C1 sigma 3C3 tau 3C4 upsilon 3C5 phi 3C6 chi 3C7 psi 3C8 omega 3C9 epsilon1 3B5 theta1 3D1 pi1 3D6 omega1 3D6 rho1 3F1 sigma1 3C2 phi1 3D5 Alpha 391 Beta 392 Gamma 393 Delta 394 Epsilon 395 Zeta 396 Eta 397 Theta 398 Iota 399 Kappa 39A Lambda 39B Mu 39C Nu 39D Xi 39E Omicron 39F Pi 3A0 Rho 3A1 Sigma 3A3 Tau 3A4 Upsilon 3A5 Phi 3A6 Chi 3A7 Psi 3A8 Omega 3A9".split(" ");
+    for (i = 0; i + 1 < more.length; i += 2) g[more[i]] = String.fromCharCode(parseInt(more[i + 1], 16));
+    g.fi = "fi"; g.fl = "fl"; g.ff = "ff"; g.ffi = "ffi"; g.ffl = "ffl"; g.suppress = ""; g[".notdef"] = "";
+    var acc = { acute: "\u0301", grave: "\u0300", circumflex: "\u0302", dieresis: "\u0308", tilde: "\u0303", ring: "\u030a", cedilla: "\u0327", caron: "\u030c", macron: "\u0304", breve: "\u0306" };
+    "AEIOUYCNSZaeiouycnsz".split("").forEach(function (b) { Object.keys(acc).forEach(function (a) { if (!g[b + a]) g[b + a] = (b + acc[a]).normalize("NFC"); }); });
+    return g;
+  })();
+  function glyph(name) {
+    if (GLYPH[name] !== undefined) return GLYPH[name];
+    var m = /^uni([0-9A-Fa-f]{4})/.exec(name) || /^u([0-9A-Fa-f]{4,6})$/.exec(name);
+    if (m) return String.fromCodePoint(parseInt(m[1], 16));
+    var base = name.replace(/\.[a-z0-9]+$/i, "").replace(/(small|oldstyle|inferior|superior)$/, "");
+    if (base !== name && base) return glyph(base);
+    m = /^[a-zA-Z](\d+)$/.exec(name);                                     // g23、c45：沒有意義的名字
+    return m ? null : null;
+  }
+  var WIN = "\u20AC\u0081\u201A\u0192\u201E\u2026\u2020\u2021\u02C6\u2030\u0160\u2039\u0152\u008D\u017D\u008F\u0090\u2018\u2019\u201C\u201D\u2022\u2013\u2014\u02DC\u2122\u0161\u203A\u0153\u009D\u017E\u0178";
+  var MAC = "\u00C4\u00C5\u00C7\u00C9\u00D1\u00D6\u00DC\u00E1\u00E0\u00E2\u00E4\u00E3\u00E5\u00E7\u00E9\u00E8\u00EA\u00EB\u00ED\u00EC\u00EE\u00EF\u00F1\u00F3\u00F2\u00F4\u00F6\u00F5\u00FA\u00F9\u00FB\u00FC\u2020\u00B0\u00A2\u00A3\u00A7\u2022\u00B6\u00DF\u00AE\u00A9\u2122\u00B4\u00A8\u2260\u00C6\u00D8\u221E\u00B1\u2264\u2265\u00A5\u00B5\u2202\u2211\u220F\u03C0\u222B\u00AA\u00BA\u03A9\u00E6\u00F8\u00BF\u00A1\u00AC\u221A\u0192\u2248\u2206\u00AB\u00BB\u2026\u00A0\u00C0\u00C3\u00D5\u0152\u0153\u2013\u2014\u201C\u201D\u2018\u2019\u00F7\u25CA\u00FF\u0178\u2044\u20AC\u2039\u203A\uFB01\uFB02\u2021\u00B7\u201A\u201E\u2030\u00C2\u00CA\u00C1\u00CB\u00C8\u00CD\u00CE\u00CF\u00CC\u00D3\u00D4\uF8FF\u00D2\u00DA\u00DB\u00D9\u0131\u02C6\u02DC\u00AF\u02D8\u02D9\u02DA\u00B8\u02DD\u02DB\u02C7";
+  var STD = { 39: "\u2019", 96: "\u2018", 161: "\u00A1", 162: "\u00A2", 163: "\u00A3", 164: "\u2044", 165: "\u00A5", 166: "\u0192", 167: "\u00A7", 168: "\u00A4", 169: "'", 170: "\u201C", 171: "\u00AB", 172: "\u2039", 173: "\u203A", 174: "fi", 175: "fl", 177: "\u2013", 178: "\u2020", 179: "\u2021", 180: "\u00B7", 182: "\u00B6", 183: "\u2022", 184: "\u201A", 185: "\u201E", 186: "\u201D", 187: "\u00BB", 188: "\u2026", 189: "\u2030", 191: "\u00BF", 208: "\u2014", 225: "\u00C6", 241: "\u00E6", 245: "\u0131", 248: "\u0142", 249: "\u00F8", 250: "\u0153", 251: "\u00DF" };
+  function baseEnc(name) {
+    var t = [], i;
+    for (i = 0; i < 256; i++) t[i] = i >= 32 && i < 127 ? String.fromCharCode(i) : i >= 160 ? String.fromCharCode(i) : "";
+    if (name === "MacRomanEncoding") for (i = 128; i < 256; i++) t[i] = MAC[i - 128] || "";
+    else if (name === "StandardEncoding" || name === "std") { for (i = 128; i < 256; i++) t[i] = ""; Object.keys(STD).forEach(function (k) { t[+k] = STD[k]; }); }
+    else for (i = 128; i < 160; i++) t[i] = WIN[i - 128];
+    return t;
+  }
+  function utf16(hex) {
+    var o = "", i;
+    hex = hex.replace(/\s/g, "");
+    if (hex.length <= 2) return String.fromCharCode(parseInt(hex || "0", 16));
+    for (i = 0; i + 3 < hex.length; i += 4) o += String.fromCharCode(parseInt(hex.substr(i, 4), 16));
+    return o;
+  }
+  function parseCMap(str) {
+    var map = {}, two = false, m, mm, re;
+    re = /begincodespacerange([\s\S]*?)endcodespacerange/g;
+    while ((m = re.exec(str))) { mm = /<([0-9a-fA-F]+)>/.exec(m[1]); if (mm && mm[1].length > 2) two = true; }
+    re = /beginbfchar([\s\S]*?)endbfchar/g;
+    while ((m = re.exec(str))) { var p = /<([0-9a-fA-F\s]+)>\s*<([0-9a-fA-F\s]*)>/g; while ((mm = p.exec(m[1]))) map[parseInt(mm[1].replace(/\s/g, ""), 16)] = utf16(mm[2]); }
+    re = /beginbfrange([\s\S]*?)endbfrange/g;
+    while ((m = re.exec(str))) {
+      var q = /<([0-9a-fA-F]+)>\s*<([0-9a-fA-F]+)>\s*(?:<([0-9a-fA-F\s]*)>|\[([^\]]*)\])/g;
+      while ((mm = q.exec(m[1]))) {
+        var a = parseInt(mm[1], 16), b = parseInt(mm[2], 16), k;
+        if (b - a > 70000) continue;
+        if (mm[4] !== undefined) { var items = mm[4].match(/<[0-9a-fA-F\s]*>/g) || []; for (k = 0; k < items.length && a + k <= b; k++) map[a + k] = utf16(items[k].slice(1, -1)); }
+        else { var base = utf16(mm[3]), head = base.slice(0, -1), last = base.charCodeAt(base.length - 1); for (k = 0; a + k <= b; k++) map[a + k] = head + String.fromCharCode(last + k); }
+      }
+    }
+    return { map: map, two: two };
+  }
+  function Font(pdf, fo) {
+    var d = (fo && fo.d) || {}, self = this, sub = d.Subtype && d.Subtype.n, i, w;
+    this.name = ((pdf.res(d.BaseFont) || {}).n || "").replace(/^[A-Z]{6}\+/, "");
+    this.two = false; this.map = null; this.enc = null; this.widths = {}; this.dw = 0.5; this.unknown = 0;
+    var fd = pdf.res(d.FontDescriptor);
+    if (sub === "Type0") {
+      this.two = true;
+      var desc = pdf.res((pdf.res(d.DescendantFonts) || [])[0]);
+      if (desc && desc.d) {
+        fd = pdf.res(desc.d.FontDescriptor);
+        var dwv = pdf.res(desc.d.DW); this.dw = (typeof dwv === "number" ? dwv : 1000) / 1000;
+        var W = pdf.res(desc.d.W) || [];
+        for (i = 0; i < W.length;) {
+          var c0 = pdf.res(W[i]), nx = pdf.res(W[i + 1]);
+          if (nx && nx.length !== undefined) { for (w = 0; w < nx.length; w++) this.widths[c0 + w] = pdf.res(nx[w]) / 1000; i += 2; }
+          else { var wv = pdf.res(W[i + 2]) / 1000; if (nx - c0 < 70000) for (w = c0; w <= nx; w++) this.widths[w] = wv; i += 3; }
+        }
+      }
+    } else {
+      var fc = pdf.res(d.FirstChar) || 0, ws = pdf.res(d.Widths) || [], scale = 0.001;
+      if (sub === "Type3") { var fm = pdf.res(d.FontMatrix); scale = fm && fm.length ? Math.abs(pdf.res(fm[0])) : 0.001; }
+      for (i = 0; i < ws.length; i++) { w = pdf.res(ws[i]); if (typeof w === "number") this.widths[fc + i] = w * scale; }
+    }
+    var flags = fd && fd.d ? pdf.res(fd.d.Flags) || 0 : 0, fw = fd && fd.d ? pdf.res(fd.d.FontWeight) || 0 : 0;
+    var stem = fd && fd.d ? pdf.res(fd.d.StemV) || 0 : 0;
+    this.bold = /Bold|Bd(?![a-z])|CMBX|CMSSBX|SFBX|SFSX|Black|Heavy|Semibold|Demi|Medi|-B$|\.B$|TB$/i.test(this.name) || fw >= 600 || !!(flags & 262144) || stem >= 125;
+    this.italic = /Ital|Obli|-It$|CMTI|CMSL|SFTI|RegularItalic|-I$/i.test(this.name);
+    var tu = pdf.res(d.ToUnicode);
+    if (tu && tu.start !== undefined) { var cm = parseCMap(pdf.data(tu) || ""); this.map = cm.map; if (cm.two && sub === "Type0") this.two = true; if (sub !== "Type0") this.two = false; }
+    if (sub !== "Type0") {
+      var enc = pdf.res(d.Encoding), table = null;
+      if (enc && enc.n) table = baseEnc(enc.n);
+      else if (enc && enc.d) {
+        var be = pdf.res(enc.d.BaseEncoding);
+        table = baseEnc(be && be.n ? be.n : (flags & 4) ? "none" : "std");
+        var diff = pdf.res(enc.d.Differences) || [], code = 0;
+        diff.forEach(function (x) { x = pdf.res(x); if (typeof x === "number") code = x; else if (x && x.n !== undefined) { var g = glyph(x.n); if (g !== null) table[code] = g; else if (!self.map) table[code] = "\uFFFD"; code++; } });
+      }
+      if (!table && fd && fd.d && fd.d.FontFile && !this.map) {                 // Type 1 字型自己帶的編碼（TeX 的數學字）
+        var ff = pdf.res(fd.d.FontFile), src = pdf.data(ff), l1 = ff && pdf.res(ff.d.Length1);
+        if (src) {
+          table = []; for (i = 0; i < 256; i++) table[i] = "";
+          var head = src.slice(0, typeof l1 === "number" ? l1 : 6000), re = /dup\s+(\d+)\s*\/([^\s\/]+)\s+put/g, mm, got = 0;
+          while ((mm = re.exec(head))) { var gg = glyph(mm[2]); table[+mm[1]] = gg === null ? "\uFFFD" : gg; got++; }
+          if (!got) table = /StandardEncoding\s+def/.test(head) ? baseEnc("std") : null;
+        }
+      }
+      this.enc = table || baseEnc(/Symbol|ZapfDingbats/.test(this.name) ? "none" : "std");
+      if (/^Symbol/.test(this.name) && !this.map && !table) this.symbol = true;
+    }
+  }
+  Font.prototype.each = function (raw, fn) {
+    var i, code, ch, n = raw.length, step = this.two ? 2 : 1;
+    for (i = 0; i + step <= n; i += step) {
+      code = step === 2 ? (raw.charCodeAt(i) << 8) | raw.charCodeAt(i + 1) : raw.charCodeAt(i);
+      ch = this.map && this.map[code] !== undefined ? this.map[code] : this.enc ? this.enc[code] : undefined;
+      if (ch === undefined) { ch = "\uFFFD"; }
+      var w = this.widths[code];
+      fn(ch, w === undefined ? this.dw : w, step === 1 && code === 32);
+    }
+  };
+
+  // ------------------------------------------------------------------ 一頁的內容：每一段字在哪裡
+  function mul(m, n) { return [m[0] * n[0] + m[1] * n[2], m[0] * n[1] + m[1] * n[3], m[2] * n[0] + m[3] * n[2], m[2] * n[1] + m[3] * n[3], m[4] * n[0] + m[5] * n[2] + n[4], m[4] * n[1] + m[5] * n[3] + n[5]]; }
+  function num(v) { return typeof v === "number" ? v : 0; }
+  function runContent(pdf, str, resources, ctm0, out, depth, limit) {
+    var res = pdf.res(resources), rd = (res && res.d) || {}, fontDict = pdf.res(rd.Font), xo = pdf.res(rd.XObject);
+    var gs = { ctm: ctm0, font: null, size: 0, tc: 0, tw: 0, th: 1, tl: 0, rise: 0 }, stack = [], ops = [], i = 0, n = str.length, tm = [1, 0, 0, 1, 0, 0], tlm = tm, r, t0 = Date.now();
+    function font(name) {
+      var ref = fontDict && fontDict.d ? fontDict.d[name] : null, key = ref && ref.ref !== undefined ? "f" + ref.ref : null;
+      if (key && pdf.cache[key]) return pdf.cache[key];
+      var f = new Font(pdf, pdf.res(ref));
+      if (key) pdf.cache[key] = f;
+      return f;
+    }
+    function show(raw) {
+      if (!gs.font || raw === undefined) return;
+      var M = mul(tm, gs.ctm), sx = Math.sqrt(M[0] * M[0] + M[1] * M[1]), sy = Math.sqrt(M[2] * M[2] + M[3] * M[3]), text = "", adv = 0;
+      gs.font.each(raw, function (ch, w, sp) { text += ch; adv += (w * gs.size + gs.tc + (sp ? gs.tw : 0)) * gs.th; });
+      if (text) out.push({ x: M[4] + gs.rise * M[2], y: M[5] + gs.rise * M[3], x1: M[4] + adv * M[0], y1: M[5] + adv * M[1], size: Math.abs(gs.size) * sy, text: text, bold: gs.font.bold, it: gs.font.italic, rot: Math.abs(M[1]) > Math.abs(M[0]) * 0.3, f: gs.font.name });
+      tm = mul([1, 0, 0, 1, adv, 0], tm);
+    }
+    while (i < n) {
+      i = skipWs(str, i);
+      if (i >= n) break;
+      try { r = parseValue(str, i, 0, true); } catch (e) { break; }
+      if (r[1] <= i) { i++; continue; }
+      i = r[1];
+      var v = r[0];
+      if (!v || v.op === undefined) { ops.push(v); if (ops.length > 400) ops.shift(); continue; }
+      var a = ops, o = v.op;
+      ops = [];
+      if (o === "Tj") show(a[0] && a[0].s);
+      else if (o === "TJ") { (a[0] || []).forEach(function (x) { if (typeof x === "number") tm = mul([1, 0, 0, 1, -x / 1000 * gs.size * gs.th, 0], tm); else if (x && x.s !== undefined) show(x.s); }); }
+      else if (o === "Td") { tlm = mul([1, 0, 0, 1, num(a[0]), num(a[1])], tlm); tm = tlm; }
+      else if (o === "TD") { gs.tl = -num(a[1]); tlm = mul([1, 0, 0, 1, num(a[0]), num(a[1])], tlm); tm = tlm; }
+      else if (o === "Tm") { tm = tlm = [num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5])]; }
+      else if (o === "T*") { tlm = mul([1, 0, 0, 1, 0, -gs.tl], tlm); tm = tlm; }
+      else if (o === "'") { tlm = mul([1, 0, 0, 1, 0, -gs.tl], tlm); tm = tlm; show(a[0] && a[0].s); }
+      else if (o === "\"") { gs.tw = num(a[0]); gs.tc = num(a[1]); tlm = mul([1, 0, 0, 1, 0, -gs.tl], tlm); tm = tlm; show(a[2] && a[2].s); }
+      else if (o === "Tf") { gs.font = a[0] && a[0].n !== undefined ? font(a[0].n) : gs.font; gs.size = num(a[1]); }
+      else if (o === "BT") { tm = tlm = [1, 0, 0, 1, 0, 0]; }
+      else if (o === "TL") gs.tl = num(a[0]);
+      else if (o === "Tc") gs.tc = num(a[0]);
+      else if (o === "Tw") gs.tw = num(a[0]);
+      else if (o === "Tz") gs.th = num(a[0]) / 100;
+      else if (o === "Ts") gs.rise = num(a[0]);
+      else if (o === "q") stack.push({ ctm: gs.ctm, font: gs.font, size: gs.size, tc: gs.tc, tw: gs.tw, th: gs.th, tl: gs.tl, rise: gs.rise });
+      else if (o === "Q") { if (stack.length) gs = stack.pop(); }
+      else if (o === "cm") gs.ctm = mul([num(a[0]), num(a[1]), num(a[2]), num(a[3]), num(a[4]), num(a[5])], gs.ctm);
+      else if (o === "Do" && depth < 4 && a[0] && a[0].n !== undefined && xo && xo.d) {
+        var x = pdf.res(xo.d[a[0].n]);
+        if (x && x.d && x.d.Subtype && x.d.Subtype.n === "Form") {
+          var body = pdf.data(x), mx = pdf.res(x.d.Matrix);
+          if (body) runContent(pdf, body, x.d.Resources || resources, mx && mx.length === 6 ? mul(mx.map(function (q) { return num(pdf.res(q)); }), gs.ctm) : gs.ctm, out, depth + 1, limit);
+        }
+      } else if (o === "BI") { var e = /[\x00\t\n\f\r ]EI(?=[\x00\t\n\f\r ]|$)/g; e.lastIndex = i; var mm = e.exec(str); i = mm ? e.lastIndex : n; }
+      if (out.length > limit || Date.now() - t0 > 8000) break;
+    }
+  }
+
+  function pagesOf(pdf) {
+    var out = { encrypted: pdf.encrypted, pages: [], problems: pdf.problems };
+    if (pdf.encrypted) return out;
+    pdf.pageList().forEach(function (pg) {
+      var box = (pdf.res(pg.MediaBox) || [0, 0, 612, 792]).map(function (v) { return num(pdf.res(v)); }), chunks = [];
+      var c = pdf.res(pg.d.Contents), parts = !c ? [] : c.length !== undefined ? c : [pg.d.Contents], str = "";
+      parts.forEach(function (p) { var t = pdf.data(pdf.res(p)); if (t) str += t + "\n"; });
+      try { runContent(pdf, str, pg.Resources, [1, 0, 0, 1, -box[0], -box[1]], chunks, 0, 60000); } catch (e) { pdf.problems.push("content " + e.message); }
+      out.pages.push({ w: box[2] - box[0], h: box[3] - box[1], chunks: chunks });
+    });
+    return out;
+  }
+
+  function tidy(t) {
+    return t.replace(/\uFB01/g, "fi").replace(/\uFB02/g, "fl").replace(/\uFB00/g, "ff").replace(/\uFB03/g, "ffi").replace(/\uFB04/g, "ffl")
+      .replace(/[\u00A0\u2002-\u200A]/g, " ").replace(/\u00AD/g, "").replace(/[\u25E6\u2218]\s?C\b/g, "\u00B0C").replace(/\u2206/g, "\u0394").replace(/[\u0000-\u0008\u000B-\u001F]/g, "");
+  }
+  var SUP = { "0": "\u2070", "1": "\u00B9", "2": "\u00B2", "3": "\u00B3", "4": "\u2074", "5": "\u2075", "6": "\u2076", "7": "\u2077", "8": "\u2078", "9": "\u2079", "-": "\u207B", "\u2212": "\u207B", "+": "\u207A" };
+  function median(a) { if (!a.length) return 0; var b = a.slice().sort(function (x, y) { return x - y; }); return b[b.length >> 1]; }
+
+  /** 一列裡的字接起來：隔得夠開才加空白；上標的引用編號拿掉、次方換成上標字。 */
+  function joinRow(items, size, baseY) {
+    var text = "", prev = null, lead = "", leadOpen = true, allBold = true, chars = 0, boldChars = 0;
+    items.sort(function (a, b) { return a.x - b.x; });
+    items.forEach(function (c) {
+      var t = tidy(c.text), gap = prev === null ? 0 : c.x - prev;
+      if (!t) return;
+      var sup = c.size < size * 0.82 && c.y > baseY + size * 0.18;
+      if (sup && /^[\d,\u2013\u2212\-+\s\[\]]+$/.test(t)) {
+        var before = /(\S*)\s*$/.exec(text)[1];
+        if (/^[\u2212\-+]?\d+$/.test(t.trim()) && (/\d$/.test(before) || /^[A-Za-z\u00B5\u03BC\u03A9]{1,3}$/.test(before.replace(/^.*[\s\/(]/, "")))) t = t.trim().split("").map(function (d) { return SUP[d] || d; }).join("");
+        else { prev = Math.max(prev === null ? c.x1 : prev, c.x1); return; }                     // 引用編號
+      }
+      if (text && gap > 0.15 * Math.min(size, c.size || size) && !/\s$/.test(text) && !/^\s/.test(t)) text += " ";
+      text += t;
+      prev = prev === null ? c.x1 : Math.max(prev, c.x1);
+      var n = t.replace(/\s/g, "").length;
+      chars += n; if (c.bold) boldChars += n; else allBold = false;
+      if (leadOpen) { if (c.bold) lead = text; else leadOpen = false; }
+    });
+    text = text.replace(/\s+/g, " ").trim();
+    return { text: text, bold: chars > 0 && boldChars >= chars * 0.9, lead: allBold ? "" : lead.replace(/\s+/g, " ").trim() };
+  }
+
+  function pageLines(page, pno, force) {
+    var W = page.w, cs = page.chunks.filter(function (c) { return !c.rot && c.size > 2 && c.text.replace(/[\s\uFFFD]/g, "") !== "" && c.x1 > -20 && c.x < W + 20 && c.y > -20 && c.y < page.h + 20; });
+    cs.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+    var rows = [], i, j;
+    cs.forEach(function (c) {
+      var best = null, bd = 1e9;
+      for (j = rows.length - 1; j >= 0 && j >= rows.length - 12; j--) {
+        var r = rows[j], dy = Math.abs(r.y - c.y);
+        if (dy <= 0.45 * Math.max(r.size, c.size) && dy < bd) { best = r; bd = dy; }
+      }
+      if (!best) { rows.push({ y: c.y, size: c.size, items: [c] }); return; }
+      best.items.push(c);
+      if (c.size > best.size * 1.05 && c.text.trim().length > 1) { best.size = c.size; best.y = c.y; }
+    });
+    rows.forEach(function (r) {                                              // 這一列主要的字級和基線
+      var by = {}, bestK = null;
+      r.items.forEach(function (c) { var k = Math.round(c.size * 4) / 4; by[k] = (by[k] || 0) + c.text.length; });
+      Object.keys(by).forEach(function (k) { if (bestK === null || by[k] > by[bestK]) bestK = k; });
+      r.size = +bestK;
+      r.y = median(r.items.filter(function (c) { return Math.abs(c.size - r.size) < 0.3; }).map(function (c) { return c.y; }));
+      r.items.sort(function (a, b) { return a.x - b.x; });
+    });
+    rows.sort(function (a, b) { return b.y - a.y; });
+    // 欄和欄中間的空白在哪
+    var bin = 2, nb = Math.ceil(W / bin) + 2, cov = new Uint16Array(nb), gx = null;
+    rows.forEach(function (r) {
+      var mark = new Uint8Array(nb), prevEnd = null;
+      r.items.forEach(function (c) {
+        var a = Math.max(0, Math.floor(c.x / bin)), b = Math.min(nb - 1, Math.floor(c.x1 / bin));
+        if (prevEnd !== null && c.x - prevEnd < 1.0 * r.size && c.x > prevEnd) a = Math.max(0, Math.floor(prevEnd / bin));
+        for (var k = a; k <= b; k++) mark[k] = 1;
+        prevEnd = prevEnd === null ? c.x1 : Math.max(prevEnd, c.x1);
+      });
+      for (var k = 0; k < nb; k++) cov[k] += mark[k];
+    });
+    var L = 0, R = nb - 1, need = Math.max(3, rows.length * 0.08);
+    while (L < nb && cov[L] < need) L++;
+    while (R > L && cov[R] < need) R--;
+    if (R - L > 60) {
+      var span = R - L, mL = median(Array.prototype.slice.call(cov, L + Math.round(span * 0.08), L + Math.round(span * 0.36))), mR = median(Array.prototype.slice.call(cov, L + Math.round(span * 0.64), L + Math.round(span * 0.92)));
+      var thr = 0.45 * Math.min(mL, mR), run = 0, bestRun = 0, bestEnd = -1;
+      if (Math.min(mL, mR) >= 6) {
+        for (i = L + Math.round(span * 0.36); i <= L + Math.round(span * 0.64); i++) {
+          if (cov[i] <= thr) { run++; if (run > bestRun) { bestRun = run; bestEnd = i; } } else run = 0;
+        }
+        if (bestRun >= 3) gx = (bestEnd - bestRun / 2 + 0.5) * bin;
+      }
+    }
+    // 字很少的一頁（最後一頁、參考文獻）自己看不出有兩欄：別頁的欄在這裡也分得開，就照別頁的分
+    if (gx === null && force && rows.length && cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2) gx = force;
+    function group(list) {
+      var rs = [];
+      list.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
+      list.forEach(function (c) {
+        var best = null, bd = 1e9;
+        for (var q = rs.length - 1; q >= 0 && q >= rs.length - 10; q--) {
+          var r = rs[q], dy = Math.abs(r.y - c.y);
+          if (dy <= 0.45 * Math.max(r.size, c.size) && dy < bd) { best = r; bd = dy; }
+        }
+        if (!best) { rs.push({ y: c.y, size: c.size, items: [c] }); return; }
+        best.items.push(c);
+        if (c.size > best.size * 1.05 && c.text.trim().length > 1) { best.size = c.size; best.y = c.y; }
+      });
+      rs.forEach(fit);
+      return rs;
+    }
+    function fit(r) {
+      var by = {}, bestK = null;
+      r.items.forEach(function (c) { var k = Math.round(c.size * 4) / 4; by[k] = (by[k] || 0) + c.text.replace(/\s/g, "").length; });
+      Object.keys(by).forEach(function (k) { if (bestK === null || by[k] > by[bestK]) bestK = k; });
+      r.size = +bestK;
+      r.y = median(r.items.filter(function (c) { return Math.abs(c.size - r.size) < 0.3; }).map(function (c) { return c.y; }));
+      r.x0 = Math.min.apply(null, r.items.map(function (c) { return c.x; })); r.x1 = Math.max.apply(null, r.items.map(function (c) { return c.x1; }));
+    }
+    var out = [], left = [], right = [], all = [];
+    function piece(r, col) {
+      var j2 = joinRow(r.items, r.size, r.y);
+      if (!j2.text) return null;
+      return { p: pno, col: col, x: r.x0, x1: r.x1, y: r.y, size: r.size, text: j2.text, bold: j2.bold, lead: j2.lead, h: page.h, w: W };
+    }
+    function flush() { out = out.concat(left, right); left = []; right = []; }
+    if (gx === null) group(cs).forEach(function (r) { r.col = "F"; all.push(r); });
+    else {
+      var Lc = [], Rc = [], Xc = [];
+      cs.forEach(function (c) { if (c.x < gx - 3 && c.x1 > gx + 3) Xc.push(c); else if ((c.x + c.x1) / 2 < gx) Lc.push(c); else Rc.push(c); });
+      var rl = group(Lc), rr = group(Rc), rx = group(Xc);
+      rx.forEach(function (x) { x.col = "F"; });
+      rl.forEach(function (a) {
+        var hit = null;
+        rx.forEach(function (x) { if (!hit && Math.abs(x.y - a.y) <= 0.3 * Math.max(x.size, a.size)) hit = x; });
+        if (hit) { hit.items = hit.items.concat(a.items); a.gone = true; return; }
+        rr.forEach(function (b) {
+          if (a.gone || b.gone) return;
+          if (Math.abs(a.y - b.y) <= 0.25 * a.size && Math.abs(a.size - b.size) < 0.6 && b.x0 - a.x1 < 0.9 * a.size && b.x0 - a.x1 > -a.size) { a.items = a.items.concat(b.items); a.col = "F"; b.gone = true; }
+        });
+        if (!a.col) a.col = "L";
+      });
+      rr.forEach(function (b) {
+        if (b.gone) return;
+        var hit = null;
+        rx.forEach(function (x) { if (!hit && Math.abs(x.y - b.y) <= 0.3 * Math.max(x.size, b.size)) hit = x; });
+        if (hit) { hit.items = hit.items.concat(b.items); b.gone = true; } else b.col = "R";
+      });
+      all = rx.concat(rl.filter(function (r) { return !r.gone; }), rr.filter(function (r) { return !r.gone; }));
+      all.forEach(function (r) { if (r.col === "F") fit(r); });
+    }
+    all.sort(function (a, b) { return b.y - a.y; });
+    all.forEach(function (r) {
+      var pc = piece(r, r.col);
+      if (!pc) return;
+      if (r.col === "F" && gx !== null) { flush(); out.push(pc); }
+      else if (r.col === "L") left.push(pc);
+      else if (r.col === "R") right.push(pc);
+      else out.push(pc);
+    });
+    flush();
+    return { lines: out, gx: gx };
+  }
+
+  function layout(doc) {
+    var lines = [], side = "", cols = 0;
+    var first = doc.pages.map(function (pg, i) { return pageLines(pg, i + 1); }), usual = median(first.filter(function (r) { return r.gx !== null; }).map(function (r) { return r.gx; }));
+    doc.pages.forEach(function (pg, i) {
+      var r = first[i];
+      if (r.gx === null && usual && Math.abs(pg.w - doc.pages[0].w) < 2) r = pageLines(pg, i + 1, usual);
+      if (r.gx !== null) cols++;
+      lines = lines.concat(r.lines);
+      if (i < 2) pg.chunks.forEach(function (c) { if (c.rot) side += c.text; });
+    });
+    // 每頁都一樣的頁首、頁尾、頁碼
+    var seen = {};
+    lines.forEach(function (l) { l.edge = l.y > l.h * 0.925 || l.y < l.h * 0.075; if (l.edge) { var k = l.text.replace(/\d+/g, "#"); seen[k] = (seen[k] || 0) + 1; } });
+    var np = doc.pages.length;
+    lines = lines.filter(function (l) { return !(l.edge && (/^[\d\s\-\u2013|]+$/.test(l.text) || /^(page\s+)?\d+(\s*(of|\/)\s*\d+)?$/i.test(l.text) || seen[l.text.replace(/\d+/g, "#")] >= Math.max(2, np * 0.4))); });
+    return { lines: lines, side: side, twoCol: cols >= Math.max(1, np * 0.4), pages: np };
+  }
+
+  // ------------------------------------------------------------------ 架構卡
+  var SECTION = /^((?:\d{1,2}(?:\.\d{1,2})*|[IVX]{1,4}|[A-Z])[.)]?\s+)?(abstract|introduction|background|related works?|preliminaries|methods?|methodology|materials and methods|experimental(?: section| details| methods| setup| results)?|experiments?|results?(?: and discussions?)?|discussions?|conclusions?(?: and outlook)?|concluding remarks|summary(?: and outlook)?|outlook|limitations|acknowledge?ments?|references|bibliography|appendix|supplementary (?:information|material)|data availability|code availability|author contributions?|competing interests|funding)\b[\s:.]*$/i;
+  var NUMBERED = /^(\d{1,2}(?:\.\d{1,2}){0,3}|[IVX]{1,4}|[A-Z])[.)]?\s+\S/;
+  var CAPTION = /^(?:fig(?:ure)?s?\.?|extended data fig(?:ure)?\.?|supplementary fig(?:ure)?\.?|scheme)\s*(S?\d{1,3}|[IVX]{1,4})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
+  var TABLE = /^table\s+(S?\d{1,3}|[IVX]{1,5})\s*[.:|\u2014\u2013-]?\s*(?=\S)/i;
+  var ABBR = /(?:\b(?:Fig|Figs|Eq|Eqs|Ref|Refs|Sec|Secs|Tab|No|Nos|vs|cf|ca|approx|Dr|Prof|Mr|Ms|St|et al|i\.e|e\.g|resp|viz|Phys|Rev|Lett|Nat|Sci|Appl|Chem|Soc|Proc|Natl|Acad|Mater|Commun|Vol|pp|al)|\b[A-Z])\.$/;
+
+  function splitSentences(text) {
+    var out = [], start = 0, re = /[.?!]["'\u201D\u2019)\]]*\s+(?=[A-Z\u0391-\u03A9"'\u201C\u2018(\[\d])/g, m;
+    while ((m = re.exec(text))) {
+      var end = m.index + 1, head = text.slice(start, end);
+      if (ABBR.test(head) && !/\d\s?[A-Z]\.$/.test(head) || /\d\.$/.test(head) && /^\s*\d/.test(text.slice(end))) continue;
+      if (head.trim().length < 25) continue;
+      out.push(text.slice(start, m.index + m[0].length).trim());
+      start = m.index + m[0].length;
+    }
+    var rest = text.slice(start).trim();
+    if (rest) out.push(rest);
+    return out;
+  }
+
+  var FACETS = {
+    goal: /\b(?:here,? we|in this (?:work|letter|paper|article|study|report|contribution|communication),? we|we (?:report|present|propose|introduce|demonstrate|investigate|study|address|describe|develop|explore|examine|aim)\b|the (?:aim|goal|purpose|objective) of (?:this|our|the present|the current)|(?:this|the present|the current) (?:study|work|paper) (?:aims|aimed|was designed|sought|seeks)|we hypothesi[sz]ed?|this (?:paper|work|letter|article|study) (?:presents|reports|proposes|introduces|describes|investigates|studies|explores|examines|addresses))/i,
+    method: /\b(?:we (?:use|used|employ|employed|measure|measured|fabricate|fabricated|perform|performed|apply|applied|adopt|adopted|train|trained|collect|collected|implement|implemented|simulate|simulated|calculate|calculated|compute|computed|prepare|prepared|grow|grew|deposit|deposited|anneal|annealed|construct|constructed|evaluate|evaluated|fit|fitted|model|modeled|modelled)\b|(?:was|were) (?:measured|fabricated|grown|prepared|performed|obtained|carried out|trained|collected|annealed|deposited|etched|patterned|transferred|exfoliated|recorded|acquired|synthesi[sz]ed|characteri[sz]ed|calculated|computed|estimated|determined|conducted|implemented|sampled|annotated)\b|\b(?:was|were) (?:then |first |subsequently |also )?[a-z]+ed (?:by|using|with|via|in a|in an|at|on a|onto|from|through)\b|\b(?:samples?|devices?|measurements?|experiments?|simulations?|calculations?|datasets?|data) (?:was|were|are|is) )/i,
+    result: /\b(?:we (?:find|found|observe|observed|show|showed|obtain|obtained|achieve|achieved|see|identify|identified|confirm|confirmed|discover|discovered|demonstrate that|note that)\b|(?:our|these|the) (?:results?|findings?|data|measurements?|experiments?|analysis|observations?) (?:show|shows|suggest|suggests|indicate|indicates|demonstrate|demonstrates|reveal|reveals|confirm|confirms|imply|implies|establish)\b|\b(?:outperforms?|significantly|reveals?|exhibits?|is consistent with|are consistent with|in (?:good |excellent )?agreement with|(?:increases?|decreases?|improves?|reduces?|enhances?|suppresse?s?) (?:by|with|to|from|the)))/i,
+    concl: /\b(?:in (?:summary|conclusion)|to (?:summari[sz]e|conclude)|we (?:conclude|have (?:shown|demonstrated|presented|reported|introduced|proposed|studied|investigated))|taken together|overall,)/i,
+    open: /\b(?:however|limitations?|remains? (?:unclear|open|elusive|unknown|to be|an open|a challenge|challenging)|future (?:work|studies|research|experiments)|further (?:study|studies|work|investigation|experiments)|not (?:yet |fully |well )?(?:understood|clear|known|established)|beyond the scope|cannot (?:rule out|exclude)|we leave)\b/i
+  };
+  var UNIT = /(?:^|[\s(~\u2248<>=\u2264\u2265\u00B1])([+\-\u2212]?\d+(?:[.,]\d+)?(?:\s?[\u00D7x]\s?10[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+)?)\s?(m?K|mT|T|[m\u00B5\u03BC]?eV|[n\u00B5\u03BCm]m|\u00C5|[GMk]?Hz|[kM]?\u03A9|[m\u00B5\u03BCn]?V|[m\u00B5\u03BCnp]?A|%|cm[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+|\u00B0C|[m\u00B5\u03BCnp]?s|[kmM]?W|[nm]?F|GPa|mbar|Torr|K\/min|V\/nm)(?![A-Za-z])/g;
+
+  function card(lay, debug) {
+    var lines = lay.lines, i, bySize = {}, body = 0, bestN = 0;
+    lines.forEach(function (l) { var k = Math.round(l.size * 2) / 2; bySize[k] = (bySize[k] || 0) + l.text.length; });
+    Object.keys(bySize).forEach(function (k) { if (bySize[k] > bestN) { bestN = bySize[k]; body = +k; } });
+    // 每一頁每一欄的左邊界、右邊界、行距
+    var geo = {};
+    lines.forEach(function (l) { var k = l.p + l.col; (geo[k] = geo[k] || { xs: [], x1s: [] }); if (Math.abs(l.size - body) < 0.8) { geo[k].xs.push(Math.round(l.x)); geo[k].x1s.push(l.x1); } });
+    Object.keys(geo).forEach(function (k) {
+      var g = geo[k], cnt = {}, best = null;
+      g.xs.forEach(function (x) { cnt[x] = (cnt[x] || 0) + 1; });
+      Object.keys(cnt).forEach(function (x) { if (best === null || cnt[x] > cnt[best] || (cnt[x] === cnt[best] && +x < +best)) best = x; });
+      g.left = best === null ? 0 : +best; g.right = g.x1s.length ? g.x1s.slice().sort(function (a, b) { return a - b; })[Math.floor(g.x1s.length * 0.9)] : 1e9;
+    });
+    var dys = [];
+    for (i = 1; i < lines.length; i++) { var a = lines[i - 1], b = lines[i]; if (a.p === b.p && a.col === b.col && Math.abs(a.size - body) < 0.8 && Math.abs(b.size - body) < 0.8 && a.y - b.y > 0) dys.push(a.y - b.y); }
+    var lead = median(dys) || body * 1.2;
+    var vocab = {};
+    lines.forEach(function (l) { (l.text.match(/[A-Za-z]+-[A-Za-z]+(?=[\s.,;:)]|$)/g) || []).forEach(function (w) { vocab[w.toLowerCase()] = 1; }); });
+    // 行 → 段
+    var blocks = [], cur = null;
+    function close() { if (cur) { blocks.push(cur); cur = null; } }
+    lines.forEach(function (l, idx) {
+      var p = idx ? lines[idx - 1] : null, g = geo[l.p + l.col] || { left: 0, right: 1e9 }, brk = !cur;
+      if (!brk) {
+        var sameCol = p.p === l.p && p.col === l.col, dy = p.y - l.y, pg = geo[p.p + p.col] || { right: 1e9 };
+        var indent = l.x - g.left > 0.6 * l.size && l.x - g.left < 4.5 * l.size;
+        var pShort = p.x1 < pg.right - 1.5 * p.size;
+        if (Math.abs(l.size - cur.size) > 0.6) brk = true;
+        else if (l.bold !== cur.bold && (l.bold || cur.bold) && (l.text.length < 90 || cur.text.length < 90)) brk = true;
+        else if (sameCol && (dy > 1.45 * Math.max(lead, l.size * 1.05) || dy < -2)) brk = true;
+        else if (indent && Math.abs(l.size - body) < 0.8) brk = true;
+        else if (pShort && Math.abs(l.size - body) < 0.8 && /[.!?:]["'\u201D)]?$/.test(p.text)) brk = true;
+        else if (!sameCol && cur.kindHint) brk = true;
+        else if (CAPTION.test(l.text) || TABLE.test(l.text)) brk = true;
+      }
+      if (brk) { close(); cur = { p: l.p, size: l.size, bold: l.bold, text: "", lines: 0, lead: l.lead, col: l.col, y: l.y, x: l.x, x1: l.x1, w: l.w, kindHint: CAPTION.test(l.text) || TABLE.test(l.text) }; }
+      if (cur.text && /[A-Za-z\u00C0-\u024F]-$/.test(cur.text) && /^[a-z]/.test(l.text)) {
+        var w1 = /([A-Za-z]+)-$/.exec(cur.text), w2 = /^[a-z]+/.exec(l.text);
+        cur.text = (w1 && w2 && vocab[(w1[1] + "-" + w2[0]).toLowerCase()] ? cur.text : cur.text.slice(0, -1)) + l.text;
+      }
+      else cur.text += (cur.text ? " " : "") + l.text;
+      cur.lines++; cur.x1 = Math.max(cur.x1, l.x1); cur.endP = l.p;
+    });
+    close();
+    // 每一段是什麼
+    var title = null, refsAt = -1, firstHeading = -1;
+    blocks.forEach(function (b, k) {
+      var t = b.text, m;
+      b.kind = "body";
+      if ((m = CAPTION.exec(t))) { b.kind = "fig"; b.num = m[1]; return; }
+      if ((m = TABLE.exec(t))) { b.kind = "table"; b.num = m[1]; return; }
+      var caps = t.length >= 4 && t === t.toUpperCase() && /[A-Z]{3}/.test(t);
+      var short = t.length <= 110 && b.lines <= 3;
+      if (short && SECTION.test(t)) { b.kind = "head"; return; }
+      if (short && !/[.,;]$/.test(t) && /[A-Za-z]{3}/.test(t) && (b.size >= body + 0.9 || b.bold || caps) && (NUMBERED.test(t) || b.size >= body + 0.9 || (b.bold && t.length <= 70) || (caps && t.length <= 60)) && !/^(?:\(|\[|\d+$)/.test(t) && !/@|https?:|\buniversity\b|\binstitute\b|\bdepartment\b/i.test(t) && !/(?:\b[A-Z]\.\s*){1,3}[A-Z][a-z]+\S*\s*(?:,|&|\band\b)/.test(t)) { b.kind = "head"; return; }
+      if (b.size < body - 0.7) b.kind = "small";
+      else if (b.size > body + 0.9) b.kind = "big";
+    });
+    var p1 = blocks.filter(function (b) { return b.p === 1 && b.y > b.w * 0 && /[A-Za-z]{4}/.test(b.text) && b.text.length > 8; });
+    var big = p1.slice().sort(function (a, b) { return b.size - a.size || b.y - a.y; })[0];
+    if (big && big.size >= body * 1.25) { title = big.text; big.kind = "title"; }
+    else {
+      var top1 = blocks.filter(function (b) { return b.p === 1 && (b.kind === "head" || b.kind === "big") && b.text.split(/\s+/).length >= 4 && !SECTION.test(b.text) && b.y > b.w * 0.6; })[0];
+      if (top1) { title = top1.text; top1.kind = "title"; }
+    }
+    blocks.forEach(function (b) { if (b.kind === "head" && /^(research( article)?|article|letter|review|open access|original (article|research|paper)|research open access|short communication)$/i.test(b.text.replace(/\s+/g, " ").trim())) b.kind = "small"; });
+    // 小標題的層級
+    var heads = blocks.filter(function (b) { return b.kind === "head"; });
+    heads.forEach(function (h) {
+      var m = /^(\d{1,2}(?:\.\d{1,2})*)/.exec(h.text);
+      h.level = m ? m[1].split(".").length : (h.size >= body + 0.9 || /^[IVX]{1,4}[.)]?\s/.test(h.text) || SECTION.test(h.text)) ? 1 : 2;
+      h.name = h.text.replace(/^((?:\d{1,2}(?:\.\d{1,2})*|[IVX]{1,4}|[A-Z])[.)]?\s+)/, "").replace(/[\s:.]+$/, "");
+    });
+    // 摘要
+    var abstract = "", absFrom = -1, k;
+    for (k = 0; k < blocks.length && blocks[k].p <= 3; k++) {
+      var bt = blocks[k].text, inner = /(?:^|[\s.])Abstract\s*[.:\u2014\u2013-]\s*(?=[A-Z])/.exec(bt);
+      if (inner && inner.index > 0 && bt.length - inner.index > 300) { abstract = bt.slice(inner.index + inner[0].length); blocks[k].abs = true; absFrom = k; break; }
+      if (blocks[k].kind === "head" && /^abstract/i.test(blocks[k].name || "")) {
+        var parts = [];
+        for (i = k + 1; i < blocks.length && blocks[i].kind !== "head" && parts.join(" ").length < 3500; i++) if (blocks[i].kind === "body" || blocks[i].kind === "small") { if (blocks[i].text.length > 80) parts.push(blocks[i].text); blocks[i].abs = true; }
+        abstract = parts.join(" "); absFrom = k; break;
+      }
+      if (/^abstract\s*[.:\u2014\u2013-]?\s*\S/i.test(bt) && bt.length > 200) { abstract = bt.replace(/^abstract\s*[.:\u2014\u2013-]?\s*/i, ""); blocks[k].abs = true; absFrom = k; break; }
+    }
+    if (!abstract) {                                                         // 沒有寫「Abstract」：第一頁、正文開始前最長的一段
+      var firstBodyHead = -1;
+      for (k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && !/^abstract/i.test(blocks[k].name)) { firstBodyHead = k; break; }
+      var cand = blocks.filter(function (b, idx) { return b.p === 1 && (firstBodyHead < 0 || idx < firstBodyHead) && (b.kind === "body" || b.kind === "small") && b.text.length >= (b.col === "F" && lay.twoCol ? 150 : 300) && !/@/.test(b.text.slice(0, 200)); });
+      var pick = cand.filter(function (b) { return b.col === "F"; })[0] || cand.filter(function (b) { return b.bold; })[0] || cand[0];
+      if (pick) { abstract = pick.text; pick.abs = true; pick.guess = true; }
+    }
+    // 參考文獻從哪裡開始
+    for (k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && /^(references|bibliography)/i.test(blocks[k].name || "")) refsAt = k;
+    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.5); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }
+    // 一段話被圖說、註腳、頁首切成兩半（前半沒有句點、後半小寫開頭）：接回去
+    for (k = 0; k < blocks.length; k++) {
+      var b1 = blocks[k];
+      if (b1.kind !== "body" || b1.abs || b1.gone || /[.!?:]["'\u201D)\]]*$/.test(b1.text)) continue;
+      for (i = k + 1; i < blocks.length && i <= k + 8; i++) {
+        var b2 = blocks[i];
+        if (b2.kind === "small" || b2.kind === "fig" || b2.kind === "table" || b2.gone) continue;
+        if (b2.kind === "body" && !b2.abs && /^[a-z(\d]/.test(b2.text) && Math.abs(b2.size - b1.size) < 0.6) {
+          var w1 = /([A-Za-z]+)-$/.exec(b1.text), w2 = /^[a-z]+/.exec(b2.text);
+          b1.text = /[A-Za-z]-$/.test(b1.text) && w2 ? (w1 && vocab[(w1[1] + "-" + w2[0]).toLowerCase()] ? b1.text : b1.text.slice(0, -1)) + b2.text : b1.text + " " + b2.text;
+          b2.gone = true; k--;
+        }
+        break;
+      }
+    }
+    blocks = blocks.filter(function (b) { return !b.gone; });
+    for (refsAt = -1, k = 0; k < blocks.length; k++) if (blocks[k].kind === "head" && /^(references|bibliography)/i.test(blocks[k].name || "")) refsAt = k;
+    if (refsAt < 0) for (k = Math.floor(blocks.length * 0.5); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }
+    // 句子
+    var section = "", sents = [], paras = 0, figs = [], tables = [];
+    blocks.forEach(function (b, idx) {
+      if (b.kind === "head") { section = b.name; return; }
+      if (b.kind === "fig") { figs.push({ num: b.num, p: b.p, text: b.text.replace(CAPTION, "").trim(), first: splitSentences(b.text.replace(CAPTION, "").trim())[0] || "" }); return; }
+      if (b.kind === "table") { tables.push({ num: b.num, p: b.p, text: b.text.replace(TABLE, "").trim() }); return; }
+      if (refsAt >= 0 && idx > refsAt && !/^(appendix|supplementary)/i.test(section)) return;
+      if (!(b.kind === "body" || b.abs)) return;
+      if (b.text.length < 60) return;
+      var ss = splitSentences(b.text);
+      paras++;
+      ss.forEach(function (s, j) { sents.push({ text: s, p: b.p, sec: b.abs ? "Abstract" : section, para: paras, first: j === 0, last: j === ss.length - 1, abs: !!b.abs, pos: idx / blocks.length, plen: b.text.length }); });
+    });
+    // 每一句像哪一種
+    var good = function (s) { return s.text.length >= 40 && s.text.length <= 700 && /^[A-Z\u201C"(]/.test(s.text) && /[.?!]["'\u201D)]?$/.test(s.text) && (s.text.match(/\uFFFD/g) || []).length === 0 && (s.text.match(/[A-Za-z]{2,}/g) || []).length >= 6; };
+    sents.forEach(function (s) {
+      s.ok = good(s); s.facets = [];
+      Object.keys(FACETS).forEach(function (f) { if (FACETS[f].test(s.text)) s.facets.push(f); });
+      UNIT.lastIndex = 0; s.nums = [];
+      var m; while ((m = UNIT.exec(s.text))) s.nums.push(m[1] + " " + m[2]);
+      var concl = /conclusion|summary|outlook|concluding/i.test(s.sec), intro = /introduction/i.test(s.sec) || (!s.sec && s.pos < 0.2);
+      s.score = (s.abs ? 1.5 : 0) + (concl ? 1.5 : 0) + (s.facets.length ? 2 : 0) + (s.facets.indexOf("goal") >= 0 && (intro || s.abs) ? 1.5 : 0) + (s.nums.length ? 1 : 0) + (s.first ? 0.5 : 0) + (s.facets.indexOf("concl") >= 0 ? 1.5 : 0);
+    });
+    function top(f, n, where) {
+      var pool = sents.filter(function (s) { return s.ok && s.facets.indexOf(f) >= 0 && (!where || where(s)); }).sort(function (a, b) { return b.score - a.score || a.pos - b.pos; }), out = [], used = {};
+      pool.forEach(function (s) { if (out.length < n && !used[s.para]) { out.push(s); used[s.para] = 1; } });
+      return out.sort(function (a, b) { return a.pos - b.pos; });
+    }
+    var outline = heads.filter(function (h) { return !/^(abstract|acknowledge?ments?|references|bibliography|author contributions?|competing interests|funding|data availability|code availability)/i.test(h.name); }).map(function (h) { return { level: h.level, name: h.name, p: h.p }; });
+    var topics = [];
+    if (outline.length < 3) { var seenP = {}; sents.forEach(function (s) { if (s.first && s.ok && !s.abs && s.plen >= 250 && !seenP[s.para]) { seenP[s.para] = 1; topics.push({ text: s.text, p: s.p }); } }); }
+    var all = lines.map(function (l) { return l.text; }).join("\n"), doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(all), arx = /arXiv:\s?(\d{4}\.\d{4,5}(?:v\d+)?)/i.exec(lay.side + "\n" + all);
+    return {
+      title: title, doi: doi ? doi[1] : "", arxiv: arx ? arx[1] : "", pages: lay.pages, twoCol: lay.twoCol, body: body, abstract: abstract, outline: outline, topics: topics, figs: figs, tables: tables,
+      goal: top("goal", 3, function (s) { return s.pos < 0.35 || s.abs; }), method: top("method", 5, function (s) { return s.facets.indexOf("open") < 0; }),
+      result: top("result", 6, function (s) { return s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),
+      concl: (function () { var c = top("concl", 3); if (c.length) return c; return sents.filter(function (s) { return s.ok && /conclusion|summary|concluding/i.test(s.sec); }).slice(0, 3); })(), open: top("open", 4, function (s) { return !s.abs; }),
+      numbers: sents.filter(function (s) { return s.ok && s.nums.length; }).sort(function (a, b) { return b.nums.length - a.nums.length || b.score - a.score; }).slice(0, 8).sort(function (a, b) { return a.pos - b.pos; }),
+      stats: { sents: sents.length, ok: sents.filter(function (s) { return s.ok; }).length, blocks: blocks.length, heads: heads.length, refsAt: refsAt >= 0, chars: lines.reduce(function (n, l) { return n + l.text.length; }, 0) },
+      sents: debug ? sents : undefined, blocks: debug ? blocks : undefined
+    };
+  }
+
+  function finish(pdf, debug) {
+    var doc = pagesOf(pdf);
+    if (doc.encrypted) return { encrypted: true };
+    var lay = layout(doc), c = card(lay, debug);
+    if (c.stats.chars < 150 * Math.max(1, c.pages)) return { scanned: true, pages: c.pages };
+    return { card: c, problems: doc.problems };
+  }
+  function read(bytes, inflate, debug) { return finish(new PDF(bytes, inflate), debug); }
+  function browserInflate(bytes) {
+    var rd = new root.Response(bytes).body.pipeThrough(new root.DecompressionStream("deflate")).getReader(), got = [], size = 0;
+    function all() { var out = new Uint8Array(size), p = 0; got.forEach(function (c) { out.set(c, p); p += c.length; }); return out; }
+    function next() {
+      return rd.read().then(function (r) {
+        if (r.done) return all();
+        size += r.value.length;
+        if (size > 60e6) { rd.cancel(); return all(); }
+        got.push(r.value);
+        return next();
+      }, function (e) { if (size) return all(); throw e; });          // 壓縮資料後面多了幾個字會報錯：已經解出來的照用
+    }
+    return next();
+  }
+  function readBytes(bytes, inflateAsync) {
+    var pdf = new PDF(bytes, null);
+    if (pdf.encrypted) return Promise.resolve({ encrypted: true });
+    return pdf.fill(inflateAsync, "ObjStm").then(function () { pdf.expand(); return pdf.fill(inflateAsync); }).then(function () { return finish(pdf); });
+  }
+  var MAX = 60e6;
+  function readFile(file) {
+    if (!root.DecompressionStream) return Promise.reject(new Error("這個瀏覽器太舊，讀不了 PDF 的字"));
+    if (file.size > MAX) return Promise.reject(new Error("這個 PDF 太大了（超過 " + Math.round(MAX / 1e6) + " MB），先不讀裡面的字"));
+    return file.arrayBuffer().then(function (buf) { return readBytes(new Uint8Array(buf), browserInflate); });
+  }
+
+  return { read: read, readBytes: readBytes, readFile: readFile, splitSentences: splitSentences, MAX: MAX };
+});

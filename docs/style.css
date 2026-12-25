@@ -1041,3 +1041,41 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .tidy-raw { white-space: pre-wrap; padding: 10px 0; font-size: 15px; line-height: 1.6; overflow-wrap: anywhere; }
 .dialog .tidy + .acts { margin-top: 0; }
 .dialog .box-input + p.say, .tidy-turn + p.say { margin: 8px 0; }
+
+/* ---- 文獻（v0.22.0） ---- */
+.pair { display: flex; gap: 6px; padding: 10px 16px 0; }
+.pair-tab { display: inline-flex; align-items: center; min-height: 40px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--rule); color: var(--ink-2); font-size: 15px; text-decoration: none; background: var(--sheet); }
+.pair-tab[aria-current="page"] { background: var(--ink); border-color: var(--ink); color: var(--sheet); font-weight: 600; }
+.lit-head .back { margin-bottom: 8px; }
+.title.paper { font-size: 21px; line-height: 1.3; overflow-wrap: anywhere; }
+.subtitle.ids { font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; user-select: all; }
+.passes { display: flex; gap: 6px; margin-bottom: 6px; }
+.pass { flex: 1 1 0; min-width: 0; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 6px; border-radius: 10px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink-2); font: inherit; font-size: 15px; cursor: pointer; }
+.pass .n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--wash); font-size: 12px; font-weight: 600; }
+.pass[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--sheet); font-weight: 600; }
+.pass[aria-pressed="true"] .n { background: var(--sheet); color: var(--ink); }
+.field { display: block; }
+.lit-label { display: block; font-size: 13px; font-weight: 600; color: var(--ink-2); margin-bottom: 4px; }
+.lit-field { width: 100%; min-height: 44px; resize: none; overflow: hidden; }
+.lit-row .body { padding-top: 6px; padding-bottom: 6px; }
+.lit-text { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ink-2); font-size: 14px; line-height: 1.55; }
+.pass-n { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; background: var(--wash); color: var(--ink-2); font-size: 12px; font-weight: 600; }
+.kind[data-status="0"] { background: var(--wash); color: var(--ink-2); }
+.kind[data-status="3"] { background: var(--ok-wash); color: var(--ok); }
+.card-dlg .cand { display: flex; gap: 10px; align-items: flex-start; padding: 10px 0; border-top: 1px solid var(--rule); cursor: pointer; }
+.card-dlg .cand input { flex: none; width: 22px; height: 22px; margin: 1px 0 0; accent-color: var(--ink); }
+.card-dlg .cand .t { min-width: 0; font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.card-dlg .pg { color: var(--ink-3); font-size: 12px; white-space: nowrap; }
+.card-dlg .outline { margin: 0 0 6px 32px; padding: 8px 10px; border-radius: 8px; background: var(--wash); color: var(--ink-2); font: 13px/1.5 var(--font); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 180px; overflow-y: auto; }
+.card-dlg .abs { margin: 8px 0; font-size: 14px; color: var(--ink-2); }
+.card-dlg .abs summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-weight: 600; }
+.card-dlg .abs p { line-height: 1.6; overflow-wrap: anywhere; }
+.facet { display: inline-block; font-size: 12px; line-height: 1.5; padding: 0 8px; border-radius: 999px; background: var(--wash); color: var(--ink-2); font-weight: 600; }
+.facet[data-f="goal"], .facet[data-f="concl"] { background: #ebe8fb; color: #3d3489; }
+.facet[data-f="result"], .facet[data-f="numbers"] { background: #e0f3ec; color: #0a5a45; }
+.facet[data-f="method"] { background: #e3eefa; color: #154a80; }
+.facet[data-f="open"] { background: #fae9e2; color: #7a2e12; }
+:root[data-theme="dark"] .facet[data-f="goal"], :root[data-theme="dark"] .facet[data-f="concl"] { background: #2d2944; color: #cfc8f5; }
+:root[data-theme="dark"] .facet[data-f="result"], :root[data-theme="dark"] .facet[data-f="numbers"] { background: #173830; color: #a6e3cf; }
+:root[data-theme="dark"] .facet[data-f="method"] { background: #1a3146; color: #b5d4f4; }
+:root[data-theme="dark"] .facet[data-f="open"] { background: #40291f; color: #f5c4b3; }

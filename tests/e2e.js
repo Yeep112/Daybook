@@ -1404,6 +1404,114 @@ function zip(files) {
   return Buffer.concat([...parts, cd, e]);
 }
 
+/** 文獻：貼引用加入、重複的不會加第二次、分三遍填、放 PDF 讀出架構和重點（真的用瀏覽器解壓縮）；待辦和日誌在選單上是同一格。內容全部是編的。 */
+async function litFlow(kind, browser, base) {
+  const M = require("./pdfmake.js");
+  for (const v of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " " + v.name + " 文獻";
+    console.log(label);
+    const problems = [];
+    const ctx = await browser.newContext({ viewport: { width: v.w, height: v.h }, deviceScaleFactor: v.touch ? 2 : 1, hasTouch: v.touch, isMobile: v.touch && kind !== "firefox", locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    const lit = () => page.evaluate(() => DaybookStore.items().filter((i) => DaybookCore.isLit(i.id) && !i.x).map((i) => DaybookCore.litRead(i)));
+    const tapOn = (sel) => v.touch ? page.tap(sel) : page.click(sel);
+
+    // 選單：待辦和日誌同一格，頁面最上面切換；回來時是上次看的那一邊
+    eq(label + "：選單有六格、有文獻", await page.locator("#nav a .nav-txt").allTextContents(), ["今天", "待辦・日誌", "文獻", "樣品", "記事本", "設定"]);
+    await goto(page, base, "#/todos");
+    eq(label + "：待辦頁上面可以切到日誌", await page.locator(".pair-tab").allTextContents(), ["待辦", "日誌"]);
+    await tapOn('.pair-tab[data-pair="journal"]');
+    await until(page, () => location.hash === "#/journal");
+    eq(label + "：在日誌時，選單亮的是同一格", await page.locator('#nav a[aria-current="page"]').getAttribute("data-nav"), "todos");
+    await goto(page, base, "#/day");
+    eq(label + "：選單那一格回到上次看的日誌", await page.locator('#nav a[data-nav="todos"]').getAttribute("href"), "#/journal");
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-選單");
+
+    // 空的 → 貼 BibTeX 加入
+    await goto(page, base, "#/lit");
+    ok(label + "：空的時候教人怎麼開始", await page.locator(".blank").count() === 1);
+    await page.click(".blank .btn.primary");
+    await page.fill("[data-lit-cite]", "@article{k1, title={Gate-tunable supercurrent in made-up bilayer junctions (test document)}, author={Tester, Ann and Sample, Bo}, journal={Made-up J. Phys.}, volume=12, pages={345}, year=2036, doi={10.5555/madeup.2036.001}}");
+    ok(label + "：貼上就說認得哪一篇", /認得 1 篇/.test(await page.locator(".dialog .say.small").textContent()));
+    await page.click('.dialog .btn.primary:has-text("加入")');
+    await page.waitForSelector(".passes");
+    eq(label + "：加入後打開那一篇", (await lit()).map((d) => [d.title, d.authors, d.year, d.doi, d.status]), [["Gate-tunable supercurrent in made-up bilayer junctions (test document)", "Ann Tester, Bo Sample", "2036", "10.5555/madeup.2036.001", 0]]);
+    eq(label + "：第一遍只有第一遍的格子", await page.locator(".lit-field").evaluateAll((l) => l.map((e) => e.getAttribute("data-field"))), ["gist", "read", "outline", "figs"]);
+
+    // 打字會自己存，游標不會跑掉；讀完這一遍 → 狀態、換下一遍
+    await page.click('[data-field="gist"]');
+    await page.keyboard.type("made-up junctions carry a supercurrent #A012");
+    await until(page, () => /#A012/.test((DaybookStore.items().find((i) => DaybookCore.isLit(i.id)) || {}).text || ""));
+    await page.evaluate(() => document.querySelector('[data-field="gist"]').setSelectionRange(0, 0));          // 存過一次以後回到最前面接著打
+    await page.keyboard.type("Short: ");
+    await page.locator('[data-field="gist"]').blur();
+    await until(page, () => /Short: made-up/.test((DaybookStore.items().find((i) => DaybookCore.isLit(i.id)) || {}).text || ""));
+    eq(label + "：存檔以後游標沒有被搬走", (await lit())[0].fields.gist, "Short: made-up junctions carry a supercurrent #A012");
+    await page.click("[data-done]");
+    await until(page, () => document.querySelector('.pass[aria-pressed="true"]').getAttribute("data-pass") === "2");
+    eq(label + "：讀完第一遍 → 掃過，接著第二遍的格子", [(await lit())[0].status, await page.locator(".lit-field").evaluateAll((l) => l.map((e) => e.getAttribute("data-field")))], [1, ["sample", "cond", "method", "nums"]]);
+    ok(label + "：別遍寫的看得到", await page.locator(".lit-other").count() === 1);
+
+    // 放 PDF：在瀏覽器裡讀字 → 架構卡 → 勾兩句 → 填進筆記
+    const buf = M.pdf(M.paper(M.sample(true).doc), { deflate: true, objstm: true });
+    await page.setInputFiles(".rows [data-lit-pdf]", { name: "made-up-paper.pdf", mimeType: "application/pdf", buffer: buf });
+    await page.waitForSelector(".card-dlg .cand");
+    eq(label + "：架構卡有架構、圖、各種句子", [await page.locator(".card-dlg .outline").textContent().then((t) => t.split("\n").length), await page.locator('.card-dlg [data-facet="goal"]').count() > 0, await page.locator('.card-dlg [data-facet="result"]').count() > 0, await page.locator('.card-dlg [data-facet="open"]').count() > 0], [4, true, true, true]);
+    await page.waitForTimeout(500);
+    eq(label + "：架構卡沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-架構卡");
+    await page.locator(".card-dlg .cand", { hasText: "We find that the critical current reaches 420 nA" }).locator("input").check();
+    await page.locator(".card-dlg .cand", { hasText: "the origin of the excess resistance" }).locator("input").check();
+    ok(label + "：數得出勾了幾句", /勾了 2 句/.test(await page.locator(".card-dlg .acts .say").textContent()));
+    await page.click('.card-dlg .btn.primary:has-text("填進筆記")');
+    await until(page, () => !document.querySelector(".card-dlg"));
+    const d = (await lit())[0];
+    eq(label + "：勾的句子進了對的格子，帶頁碼", [/^- We find that the critical current reaches 420 nA at 30 mK and vanishes above 1\.8 K\. 〔p\.\d〕$/.test(d.fields.nums), /^- However, the origin of the excess resistance above 1\.2 K remains unclear\. 〔p\.\d〕$/.test(d.fields.doubt), d.fields.outline.split("\n").length, d.fields.figs.split("\n").length, d.fields.gist], [true, true, 4, 3, "Short: made-up junctions carry a supercurrent #A012"]);
+    ok(label + "：PDF 附在這一篇", await page.evaluate(() => (DaybookStore.items().find((i) => DaybookCore.isLit(i.id)).files || []).map((f) => f.n).join()) === "made-up-paper.pdf");
+    await page.waitForTimeout(400);
+    eq(label + "：論文那一頁沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-一篇");
+
+    // 同一篇再加一次（這次用 DOI 的網址）：不會變兩篇
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.fill("[data-lit-cite]", "A. Tester and B. Sample. Something else entirely. Made-up J. Phys. 12, 345 (2036). https://doi.org/10.5555/MADEUP.2036.001");
+    await page.click('.dialog .btn.primary:has-text("加入")');
+    await page.waitForSelector(".passes");
+    ok(label + "：重複的會說已經有了", /已經有了/.test(await page.locator("#toast").textContent()));
+    eq(label + "：還是只有一篇", (await lit()).length, 1);
+
+    // 清單：狀態、找得到、樣品頁看得到；記事本不列
+    await goto(page, base, "#/lit");
+    eq(label + "：清單上有狀態和標籤", [await page.locator(".row.lit .kind").textContent(), await page.locator(".row.lit .tag").allTextContents()], ["掃過", ["#A012"]]);
+    await page.fill('[data-keep="lit-q"]', "找不到的字");
+    await until(page, () => !document.querySelector(".row.lit"));
+    await page.fill('[data-keep="lit-q"]', "tester");
+    await until(page, () => !!document.querySelector(".row.lit"));
+    await page.waitForTimeout(400);
+    eq(label + "：清單沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻");
+    await goto(page, base, "#/book");
+    ok(label + "：記事本裡不列文獻", await page.locator(".row.page").count() === 0);
+    await goto(page, base, "#/tag/A012");
+    ok(label + "：樣品頁看得到這一篇", await page.locator(".row.page", { hasText: "Gate-tunable supercurrent" }).count() === 1);
+    await page.locator(".row.page", { hasText: "Gate-tunable supercurrent" }).click();
+    await page.waitForSelector(".passes");
+    ok(label + "：從樣品頁點進去是文獻那一頁", /^#\/(lit|book)\/lit/.test(await page.evaluate(() => location.hash)));
+
+    // 讀不了的 PDF：照樣收下檔案，老實說原因
+    await page.setInputFiles(".rows [data-lit-pdf]", { name: "locked.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(M.sample(true).doc), { encrypt: true }) });
+    await until(page, () => /上了鎖/.test(document.getElementById("toast").textContent));
+    ok(label + "：上鎖的 PDF 也放得進來", await page.evaluate(() => (DaybookStore.items().find((i) => DaybookCore.isLit(i.id)).files || []).length) === 2);
+    eq(label + "：沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 /** 從別的記事本貼上、匯入：自動認步驟，認錯的改得掉。內容全部是編的。 */
 async function tidyFlow(kind, browser, base) {
   const label = kind + " 匯入、自動整理";
@@ -1577,7 +1685,7 @@ async function newcomerFlow(kind, browser, base) {
   eq(label + "：先問想記什麼", await texts(page, ".uses b"), ["每天的生活", "工作、上課", "實驗"]);
   ok(label + "：沒有研究背景也看得懂（主選單、第一步沒有「樣品」以外的行話）", !/組會|A012|降溫|逾期/.test((await page.textContent("#nav")) + (await page.textContent(".starter h2"))));
   eq(label + "：第一步沒有超出畫面", await overflow(page), []);
-  eq(label + "：手機下面的選單只有五個", await page.$$eval("#nav a", (l) => l.filter((a) => a.offsetWidth).map((a) => a.textContent)), ["今天", "待辦", "日誌", "主題", "記事本"]);
+  eq(label + "：手機下面的選單只有五個", await page.$$eval("#nav a", (l) => l.filter((a) => a.offsetWidth).map((a) => a.textContent)), ["今天", "待辦・日誌", "閱讀", "主題", "記事本"]);
   await shot(page, kind + "-第一次用-1");
   await page.click('.uses [data-use="life"]');
   await step(1);
@@ -2396,6 +2504,7 @@ else: open(f, "w").write(a[-1])
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "tidy") { await tidyFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "lit") { await litFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "new") { await newcomerFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "sample") { await sampleFlow(kind, browser, base); await pickFlow(kind, browser, base); continue; }
         await pwaFlow(kind, browser, base, { name: "手機", w: 390, h: 844, touch: true });
@@ -2409,6 +2518,7 @@ else: open(f, "w").write(a[-1])
         await sampleFlow(kind, browser, base);
         await monthlyFlow(kind, browser, base);
         await tidyFlow(kind, browser, base);
+        await litFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
         await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);

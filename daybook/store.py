@@ -48,7 +48,7 @@ DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
 _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VER = re.compile(r"^\d+\|")
-_WEEK = re.compile(r"^(week\d{8}|done[0-9a-z]{16})$")   # 每週回顧自己寫的那一頁、樣品的結案（core.js 的 closeId）：id 是算出來的，兩台會各自建一頁
+_WEEK = re.compile(r"^(week\d{8}|done[0-9a-z]{16}|lit[0-9a-z]{16})$")   # 每週回顧自己寫的那一頁、樣品的結案（core.js 的 closeId）、一篇文獻（litId）：id 是算出來的，兩台會各自建一頁
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
 

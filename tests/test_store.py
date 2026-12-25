@@ -157,6 +157,18 @@ class TwoComputersTest(unittest.TestCase):
         self.b.refresh()
         self.assertEqual(len(self.b.all()), 2)
 
+    def test_both_added_the_same_paper(self):
+        """兩台各自加同一篇文獻（編號是從 DOI 算的，所以一樣）：兩邊寫的都要留著（core.js 的 litId）。"""
+        def page(store, text, u):
+            store.put([{"id": "lit00aam92401tk7jpo", "t": "page", "u": u, "c": u, "by": store.device, "title": "Made-up paper", "text": text}])
+        page(self.a, "DOI：10.5555/madeup.1\n\n# 一句話結論\n甲", 1000)
+        page(self.b, "DOI：10.5555/madeup.1\n\n# 一句話結論\n乙", 2000)
+        self.carry()
+        self.a.refresh()
+        self.b.refresh()
+        for s in (self.a, self.b):
+            self.assertEqual(sorted(i["text"][-1] for i in s.all()), ["乙", "甲"])
+
     def test_only_a_caption_differs(self):
         self.start()
         self.write(self.a, "原本", 2000, pics=["abcdefgh01"], caps={"abcdefgh01": "左"})

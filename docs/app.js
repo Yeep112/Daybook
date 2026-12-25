@@ -7,9 +7,9 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
-  var state = { view: "day", day: "", pageId: "", jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
+  var state = { view: "day", day: "", pageId: "", litId: "", lq: "", lst: null, jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [] };
   var composingNow = false, waiting = false;       // 中文輸入法選字中：這時候同步進來的先不重畫，選完再畫
   var sel = null;                       // 多選中：{ 待辦的 id: 1 }；null = 沒有在選
@@ -56,6 +56,7 @@
     life: ["M4 11l8-7 8 7v9H4z", "M10 20v-5h4v5"],
     work: ["M4 8h16v11H4z", "M9 8V5h6v3", "M4 13h16"],
     book: ["M5 5a2 2 0 0 1 2-2h12v15H7a2 2 0 0 0-2 2z", "M5 20a2 2 0 0 0 2 2h12v-4"],
+    lit: ["M12 7v13", "M12 7c-1.500-1.600-4-2.200-8-2v13c4-.2 6.500.4 8 2", "M12 7c1.500-1.600 4-2.200 8-2v13c-4-.2-6.500.4-8 2"],
     gear: ["M4 7h9", "M19 7h1", "M4 17h3", "M13 17h7", "c16,7,2.4", "c10,17,2.4"],
     plus: ["M12 5v14", "M5 12h14"],
     left: ["M15 5l-7 7 7 7"],
@@ -2740,7 +2741,7 @@
       var fixed = [
         ["plus", "新的待辦", function () { openQuick("todo"); }], ["plus", "新的日誌", function () { openQuick("note"); }], ["plus", "新的一頁記事", function () { go("#/book/new"); }],
         ["day", "今天", function () { go("#/day"); }], ["todos", "待辦", function () { go("#/todos"); }], ["monthly", "每月固定", function () { go("#/monthly"); }], ["journal", "日誌", function () { go("#/journal"); }],
-        ["journal", "每週回顧", function () { go("#/week"); }], [W.ico, W.unit, function () { go("#/samples"); }], ["book", "記事本", function () { go("#/book"); }], ["gear", "設定、備份", function () { go("#/settings"); }], ["gear", "這版有哪些新功能", openNews]];
+        ["journal", "每週回顧", function () { go("#/week"); }], [W.ico, W.unit, function () { go("#/samples"); }], ["lit", W.lit.name, function () { go("#/lit"); }], ["book", "記事本", function () { go("#/book"); }], ["gear", "設定、備份", function () { go("#/settings"); }], ["gear", "這版有哪些新功能", openNews]];
       function results(text) {
         var s = text.trim(), today = S.today(), out = [], d = C.readDate(s, today);
         if (d) out.push(["cal", C.fmtLong(d), function () { go("#/day/" + d); }]);
@@ -3225,10 +3226,297 @@
   }
 
   // ------------------------------------------------------------ 畫出來
+  // ------------------------------------------------------------ 文獻（v0.22.0）：一篇一頁、分三遍讀；PDF 的字在這台裝置上讀（paper.js），挑句子給人勾
+  var FACETS = [["goal", "目標", "gist"], ["concl", "結論", "gist"], ["open", "存疑", "doubt"], ["method", "方法", "method"], ["result", "結果", "nums"], ["numbers", "數字", "nums"]];      // 同一句只出現一次：排前面的先拿
+  var litPass = {}, litEdit = null, cardNext = null;                             // 每一篇現在看第幾遍（只在這次打開）；litEdit：正在打字的那一篇（存檔時不重畫，游標才不會跑掉）
+  function litName(f) { return (W.lit.fields && W.lit.fields[f.id]) || f.head; }
+  function cut(s, n) { s = String(s || ""); return s.length > n ? s.slice(0, n - 1) + "…" : s; }
+
+  /** 改一篇：先讀現在存的那一版再改（別台剛改的別格不會被蓋掉）。 */
+  function litPut(id, change) {
+    var cur = S.map[id];
+    if (!cur || cur.x) return null;
+    var d = C.litRead(cur);
+    change(d);
+    var next = C.edit(cur, { title: String(d.title || "").slice(0, C.MAX.title), text: C.litWrite(d) }, S.ctx());
+    if (!next || (next.title === cur.title && next.text === cur.text)) return cur;
+    save([next]);
+    return next;
+  }
+  function litFlush() {
+    if (!litEdit) return;
+    root.clearTimeout(litEdit.timer);
+    litEdit.timer = 0;
+    if (!litEdit.dirty) return;
+    litEdit.dirty = false;
+    var vals = litEdit.vals;
+    litPut(litEdit.id, function (d) { for (var k in vals) d.fields[k] = vals[k]; });
+    litEdit.vals = {};
+    if (litEdit.say) litEdit.say("已儲存");
+  }
+
+  function litRow(p) {
+    var d = C.litRead(p), gist = C.plain(d.fields.gist || "").trim().split("\n")[0];
+    var who = d.authors ? cut(d.authors.split(/,| and /)[0].trim(), 24) + (/,| and /.test(d.authors) ? " 等" : "") : "";
+    var row = h("div", { class: "row page lit tap", "data-id": p.id },
+      h("div", { class: "gut" }, icon(d.status >= 3 ? "check" : "lit")),
+      h("div", { class: "body" }, h("div", { class: "title-line", text: d.title || "（沒有標題）" }),
+        gist ? h("div", { class: "excerpt", text: cut(gist, 160) }) : null,
+        h("div", { class: "meta" }, h("span", { class: "kind", "data-status": String(d.status), text: C.LIT_STATUS[d.status] || "還沒讀" }),
+          [who, cut(d.journal, 40), d.year].filter(Boolean).map(function (t) { return h("span", { text: t }); }),
+          p.files ? h("span", { text: "PDF" }) : null, (p.tags || []).slice(0, 4).map(function (t) { return h("span", { class: "tag", text: "#" + t }); }))));
+    return tap(row, function () { go("#/lit/" + p.id); });
+  }
+
+  function viewLit() {
+    if (state.litId) return viewPaper();
+    litEdit = null;
+    var all = C.lits(S.items(), ""), counts = [0, 0, 0, 0];
+    all.forEach(function (p) { counts[C.litRead(p).status]++; });
+    var st = state.lst === 0 || state.lst ? state.lst : null;
+    if (st !== null && !counts[st]) st = state.lst = null;
+    var list = C.lits(S.items(), state.lq || "", st);
+    var head = h("header", { class: "sheet-head" },
+      h("div", { class: "head-main" }, h("h1", { class: "title", text: W.lit.name }), h("p", { class: "subtitle", text: all.length ? "一共 " + all.length + " " + W.lit.unit + "・精讀 " + counts[3] : W.lit.say })),
+      all.length ? h("div", { class: "head-tools" }, h("button", { class: "btn primary", type: "button", text: "加入", "aria-label": "加入一" + W.lit.unit, onclick: openLitAdd })) : null);
+    var rows = h("div", { class: "rows" });
+    if (!all.length) { add(rows, blank("lit", "還沒有" + W.lit.name, W.lit.blank, "加入第一" + W.lit.unit, openLitAdd)); add(rows, endRow()); return h("section", { class: "sheet" }, head, rows); }
+    var q = h("input", { class: "line-input", type: "search", "data-keep": "lit-q", placeholder: "找標題、作者、寫的字、#標籤", "aria-label": "搜尋" + W.lit.name, value: state.lq || "" }), qTimer = 0;
+    q.addEventListener("input", function () { state.lq = q.value; root.clearTimeout(qTimer); qTimer = root.setTimeout(function () { render(true); }, 180); });
+    add(rows, h("div", { class: "row add" }, h("div", { class: "gut" }, icon("search")), h("div", { class: "body" }, q)));
+    var tabs = [[null, "全部 " + all.length]].concat([0, 1, 2, 3].filter(function (k) { return counts[k]; }).map(function (k) { return [k, (C.LIT_STATUS[k] || "還沒讀") + " " + counts[k]]; }));
+    add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "chips strip" }, tabs.map(function (t) {
+      return h("button", { class: "chip", type: "button", "aria-pressed": st === t[0] ? "true" : "false", text: t[1], onclick: function () { state.lst = t[0]; render(true); } });
+    })))));
+    var most = state.ln || 60;
+    list.slice(0, most).forEach(function (p) { add(rows, litRow(p)); });
+    if (list.length > most) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("button", { class: "btn small", type: "button", text: "再看 " + Math.min(60, list.length - most) + " " + W.lit.unit, onclick: function () { state.ln = most + 60; render(true); } }))));
+    if (!list.length) add(rows, hint("沒有符合的。"));
+    add(rows, endRow());
+    return h("section", { class: "sheet" }, head, rows);
+  }
+
+  function litAddMany(list, files) {
+    var made = [], dup = [];
+    list.forEach(function (f) {
+      if (!String(f.title || "").trim()) return;
+      var id = C.litId(f), cur = S.map[id];
+      if (cur && !cur.x) { dup.push(cur); return; }
+      if (made.some(function (m) { return m.id === id; })) return;
+      var it = C.makeLit({ title: f.title, authors: f.authors, journal: f.journal, year: f.year, doi: f.doi, arxiv: f.arxiv, status: 0, fields: f.fields || {}, files: files }, S.ctx());
+      if (it) made.push(it);
+    });
+    var work = files && made.length === 1 ? keepAndSave(made[0]) : Promise.resolve(made.length ? save(made) : null);
+    return work.then(function () { return { made: made, dup: dup }; });
+  }
+
+  function openLitAdd() {
+    openDialog("加入" + W.lit.name, function (dlg, api) {
+      var ta = h("textarea", { class: "box-input", rows: "5", "data-first": true, "data-lit-cite": "1", placeholder: "貼上 BibTeX、RIS，或一段引用的字（可以一次貼好幾" + W.lit.unit + "）", "aria-label": "引用資料" });
+      var say = h("p", { class: "say small", role: "status" }), found = [];
+      var pick = h("input", { type: "file", accept: ".pdf,application/pdf", hidden: true, "data-lit-pdf": "1", "aria-label": "選 PDF" });
+      var ok = h("button", { class: "btn primary", type: "button", text: "加入", disabled: true, onclick: function () {
+        var list = found.length ? found : [{ title: ta.value.trim().split("\n")[0].slice(0, 300) }];
+        litAddMany(list).then(function (r) {
+          closeDialog();
+          var one = r.made.length + r.dup.length === 1 ? (r.made[0] || r.dup[0]) : null;
+          if (one) go("#/lit/" + one.id); else render(true);
+          toast(r.dup.length ? (r.made.length ? "加入 " + r.made.length + " " + W.lit.unit + "；" : "") + (r.dup.length === 1 ? "「" + cut(r.dup[0].title, 24) + "」已經有了" : r.dup.length + " " + W.lit.unit + "已經有了，沒有重複加") : "加入了 " + r.made.length + " " + W.lit.unit);
+        });
+      } });
+      function read() {
+        found = C.citeParse(ta.value);
+        ok.disabled = !ta.value.trim();
+        say.textContent = !ta.value.trim() ? "" : !found.length ? "看不出來是哪一" + W.lit.unit + "：會用第一行當標題，加入後可以改。"
+          : "認得 " + found.length + " " + W.lit.unit + "：" + cut(found[0].title, 48) + (found.length > 1 ? " 等" : "") + (found[0].guess ? "（照字面猜的，加入後可以改）" : "");
+      }
+      ta.addEventListener("input", function () { api.dirty(); read(); });
+      pick.addEventListener("change", function () { var f = pick.files[0]; pick.value = ""; if (f) { closeDialog(); litFromPdf(f, null); } });
+      add(dlg, [h("p", { class: "say", text: "兩種加法：貼引用資料，或直接選 PDF（會在這台裝置上讀出標題、架構和可能是重點的句子，不連網、不用 AI）。" }), ta, say,
+        h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "選 PDF", onclick: function () { pick.click(); } }), pick, h("span", { class: "grow" }),
+          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), ok)]);
+    });
+  }
+
+  /** 選了 PDF：讀字（讀不了也照樣把檔案放進來）→ 放進那一篇（p；沒有就新的一篇）→ 打開架構卡。 */
+  function litFromPdf(file, p) {
+    if (!/\.pdf$/i.test(file.name) && file.type !== "application/pdf") { toast("這裡只收 PDF"); return Promise.resolve(); }
+    toast("正在讀 PDF 的字…", "", null, 120000);
+    return A.readFile(file).then(null, function (e) { return { fail: (e && e.message) || "讀不了這個 PDF 的字" }; }).then(function (r) {
+      hideToast();
+      var c = r.card || null, held = null, why = r.encrypted ? "這個 PDF 上了鎖，讀不了裡面的字" : r.scanned ? "這個 PDF 是掃描的，裡面沒有字可以讀" : r.fail || "";
+      try { held = F.hold(file); } catch (e) { toast(e.message); }
+      var cur = p ? S.map[p.id] : null, work;
+      if (!cur) {
+        var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };
+        var same = S.map[C.litId(f)];
+        if (same && !same.x) { cur = same; why = why || ""; toast("這一" + W.lit.unit + "已經有了，PDF 放進原來那一頁"); }
+        else work = litAddMany([f], held ? [held] : undefined).then(function (res) { return res.made[0] || res.dup[0]; });
+      }
+      if (cur) {
+        var next = held && F.real(cur.files || []).length < C.MAX.files ? C.edit(cur, { files: F.real(cur.files || []).concat([held]) }, S.ctx()) : null;
+        work = next ? keepAndSave(next).then(function () { return next; }) : Promise.resolve(cur);
+      }
+      return work.then(function (it) {
+        if (!it) return;
+        litPass[it.id] = litPass[it.id] || 1;
+        if (!c) toast(why + (held ? "；檔案已經放進來了。" : "。"));
+        if (state.litId !== it.id || state.view !== "lit") { cardNext = c ? { id: it.id, c: c } : null; go("#/lit/" + it.id); }
+        else { litEdit = null; render(true); if (c) openCard(it.id, c); }
+      }, function () { /* keepAndSave 自己說過原因了 */ });
+    });
+  }
+
+  function openCard(id, c) {
+    openDialog("架構卡", function (dlg, api) {
+      dlg.classList.add("card-dlg");
+      var picks = [], seen = {};
+      function line(text, page) { return "- " + String(text).replace(/\s+/g, " ").trim() + " 〔p." + page + "〕"; }
+      var outline = c.outline.length ? c.outline.slice(0, 40).map(function (x) { return (x.level > 1 ? "  " : "") + line(x.name, x.p); }) : c.topics.slice(0, 12).map(function (x) { return line(cut(x.text, 160), x.p); });
+      var figs = c.figs.slice(0, 30).map(function (x) { return line("Fig. " + x.num + "：" + cut(x.first || x.text, 200), x.p); });
+      function keepBox(text, on) { var b = h("input", { type: "checkbox" }); b.checked = on; return { box: b, row: h("label", { class: "cand keep" }, b, h("span", { class: "t" }, h("b", { text: text }))) }; }
+      var kOut = keepBox("架構：" + (c.outline.length ? c.outline.length + " 個小標" : outline.length ? "沒有小標，用每段的第一句" : "沒認出來"), outline.length > 0);
+      var kFig = keepBox("圖：" + c.figs.length + " 張的圖說", figs.length > 0);
+      var count = h("span", { class: "say small grow", role: "status" });
+      function tally() { var n = picks.filter(function (x) { return x.box.checked; }).length; count.textContent = "勾了 " + n + " 句"; }
+      add(dlg, h("p", { class: "say small", text: c.pages + " 頁・" + (c.twoCol ? "雙欄" : "單欄") + "。下面是照字面挑出來的句子，不是讀懂以後的摘要：請當成「先看哪裡」，勾要留的。" }));
+      if (c.abstract) add(dlg, h("details", { class: "abs" }, h("summary", { text: "摘要" }), h("p", { text: cut(c.abstract, 2400) })));
+      add(dlg, [kOut.row, outline.length ? h("pre", { class: "outline", text: outline.slice(0, 10).join("\n") + (outline.length > 10 ? "\n…" : "") }) : null, kFig.row]);
+      FACETS.forEach(function (fc) {
+        (c[fc[0]] || []).forEach(function (s) {
+          if (seen[s.text]) return;
+          seen[s.text] = 1;
+          var box = h("input", { type: "checkbox", "data-facet": fc[0] });
+          box.addEventListener("change", function () { api.dirty(); tally(); });
+          picks.push({ box: box, to: fc[2], s: s });
+          add(dlg, h("label", { class: "cand" }, box, h("span", { class: "t" }, h("span", { class: "facet", "data-f": fc[0], text: fc[1] }), " " + s.text + " ", h("span", { class: "pg", text: "p." + s.p }))));
+        });
+      });
+      if (!picks.length) add(dlg, h("p", { class: "say", text: "沒有挑到像重點的句子（可能是版面比較特別）。架構和圖說還是可以留。" }));
+      tally();
+      add(dlg, h("div", { class: "acts" }, count, h("button", { class: "btn", type: "button", text: "先不要", onclick: closeDialog }),
+        h("button", { class: "btn primary", type: "button", text: "填進筆記", onclick: function () {
+          var n = 0;
+          litFlush();
+          litPut(id, function (d) {
+            if (kOut.box.checked && outline.length) d.fields.outline = outline.join("\n");
+            if (kFig.box.checked && figs.length) d.fields.figs = figs.join("\n");
+            picks.forEach(function (x) {
+              if (!x.box.checked) return;
+              var old = d.fields[x.to] || "", l = line(x.s.text, x.s.p);
+              n++;
+              if (old.indexOf(x.s.text.replace(/\s+/g, " ").trim()) < 0) d.fields[x.to] = old ? old.replace(/\s+$/, "") + "\n" + l : l;
+            });
+          });
+          closeDialog();
+          litEdit = null;
+          render(true);
+          toast("填好了" + (n ? "：" + n + " 句" : "") + "。每一句後面有頁碼，可以再改。");
+        } })));
+    });
+  }
+
+  function openLitMeta(p) {
+    var d = C.litRead(p);
+    openDialog("改資料", function (dlg, api) {
+      var keys = [["title", "標題"], ["authors", "作者"], ["journal", "期刊、卷、頁"], ["year", "年份"], ["doi", "DOI"], ["arxiv", "arXiv 編號"]], ins = {};
+      keys.forEach(function (k, i) {
+        var el = h(k[0] === "title" ? "textarea" : "input", { class: "box-input", rows: k[0] === "title" ? "2" : undefined, type: k[0] === "title" ? undefined : "text", value: d[k[0]] || "", "aria-label": k[1], "data-first": i === 0 ? true : undefined, "data-meta": k[0] });
+        el.addEventListener("input", api.dirty);
+        ins[k[0]] = el;
+        add(dlg, h("label", { class: "field" }, h("span", { class: "say small", text: k[1] }), el));
+      });
+      add(dlg, h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
+        h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
+          if (!ins.title.value.trim()) { toast("標題不能空白"); return; }
+          litFlush();
+          litPut(p.id, function (x) { keys.forEach(function (k) { x[k[0]] = ins[k[0]].value.replace(/\s+/g, " ").trim(); }); });
+          closeDialog(); litEdit = null; render(true);
+        } })));
+    });
+  }
+
+  function viewPaper() {
+    var p = S.map[state.litId];
+    if (!p || p.x || !C.isLit(p.id)) { state.litId = ""; return viewLit(); }
+    var d = C.litRead(p), pass = litPass[p.id] || Math.min(3, d.status + 1);
+    var saved = h("span", { class: "saved", "aria-live": "polite", text: "" });
+    if (!litEdit || litEdit.id !== p.id) litEdit = { id: p.id, dirty: false, timer: 0, vals: {} };
+    litEdit.say = function (t) { saved.textContent = t; };
+    var head = h("header", { class: "sheet-head lit-head" },
+      h("div", { class: "head-main" },
+        h("button", { class: "btn small back", type: "button", text: "‹ " + W.lit.name, onclick: function () { litFlush(); go("#/lit"); } }),
+        h("h1", { class: "title paper", text: d.title || "（沒有標題）" }),
+        h("p", { class: "subtitle", text: [d.authors, d.journal, d.year].filter(Boolean).join("・") || "還沒有作者、期刊：按「改資料」補上" }),
+        d.doi || d.arxiv ? h("p", { class: "subtitle small ids", text: [d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("　") }) : null),
+      h("div", { class: "head-tools" }, saved, h("button", { class: "btn small", type: "button", text: "改資料", onclick: function () { openLitMeta(p); } }),
+        iconBtn("trash", "刪除這一" + W.lit.unit, function () {
+          confirmBox("刪除這一" + W.lit.unit + "？", "「" + cut(d.title, 40) + "」和寫的筆記會被刪掉。刪掉後畫面下方可以按「復原」。", "刪除", function () { litEdit = null; removeWithUndo(p, "這一" + W.lit.unit); go("#/lit"); });
+        })));
+    var rows = h("div", { class: "rows" });
+    add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "passes", role: "group", "aria-label": "讀第幾遍" }, [1, 2, 3].map(function (n) {
+      return h("button", { class: "pass", type: "button", "data-pass": String(n), "aria-pressed": pass === n ? "true" : "false", onclick: function () { litFlush(); litPass[p.id] = n; render(true); } },
+        h("span", { class: "n", text: d.status >= n ? "✓" : String(n) }), h("span", { text: C.LIT_STATUS[n] }));
+    })), h("p", { class: "say small", text: W.lit.pass[pass - 1] }))));
+    C.LIT.filter(function (f) { return f.pass === pass; }).forEach(function (f) {
+      var ta = h("textarea", { class: "box-input lit-field", rows: "2", "data-keep": "lit-" + f.id, "data-field": f.id, value: d.fields[f.id] || "", placeholder: (W.lit.ph && W.lit.ph[f.id]) || "", "aria-label": litName(f) });
+      ta.addEventListener("input", function () {
+        grow(ta);
+        litEdit.vals[f.id] = ta.value; litEdit.dirty = true; saved.textContent = "";
+        root.clearTimeout(litEdit.timer);
+        litEdit.timer = root.setTimeout(litFlush, 900);
+      });
+      ta.addEventListener("blur", litFlush);
+      root.setTimeout(function () { if (doc.contains(ta)) grow(ta); }, 0);
+      add(rows, h("div", { class: "row lit-row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("label", { class: "field" }, h("span", { class: "lit-label", text: litName(f) }), ta))));
+    });
+    add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },
+      h("button", { class: "btn" + (d.status >= pass ? "" : " primary"), type: "button", "data-done": "1", "aria-pressed": d.status >= pass ? "true" : "false", text: d.status >= pass ? "✓ 這一遍讀完了" : "這一遍讀完了", onclick: function () {
+        litFlush();
+        var to = d.status >= pass ? pass - 1 : pass;
+        litPut(p.id, function (x) { x.status = to; });
+        if (to === pass && pass < 3) litPass[p.id] = pass + 1;
+        litEdit = null; render(true);
+        toast(to === pass ? (pass < 3 ? "記下來了：" + C.LIT_STATUS[pass] + "。接著是第 " + (pass + 1) + " 遍，要不要讀看你。" : "記下來了：精讀") : "改回「" + (C.LIT_STATUS[to] || "還沒讀") + "」");
+      } })))));
+    // PDF、附檔
+    var pick = h("input", { type: "file", accept: ".pdf,application/pdf", hidden: true, "data-lit-pdf": "1", "aria-label": "選 PDF" });
+    pick.addEventListener("change", function () { var f = pick.files[0]; pick.value = ""; if (f) { litFlush(); litFromPdf(f, p); } });
+    add(rows, label("PDF"));
+    add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" },
+      fileRows(p.files, function (f) { var cur = S.map[p.id]; if (cur) { litFlush(); litEdit = null; save([C.edit(cur, { files: (cur.files || []).filter(function (x) { return x.id !== f.id; }) }, S.ctx())]); } }),
+      h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", text: p.files ? "再選一次 PDF（重新挑重點）" : "放 PDF（挑出架構和重點）", onclick: function () { pick.click(); } }), pick),
+      h("p", { class: "say small", text: "PDF 的字在這台裝置上讀，不連網、不用 AI。" + (S.mode === "pc" ? "" : "原檔會在同步時送到你的電腦。") }))));
+    // 其他幾遍寫的、原本就有的別的小標
+    var others = C.LIT.filter(function (f) { return f.pass !== pass && String(d.fields[f.id] || "").trim(); });
+    if (others.length || d.more.length || d.top) {
+      add(rows, label("其他幾遍寫的"));
+      others.forEach(function (f) {
+        var row = h("div", { class: "row lit-other tap" }, h("div", { class: "gut" }, h("span", { class: "pass-n", text: String(f.pass) })), h("div", { class: "body" }, h("div", { class: "lit-label", text: litName(f) }), h("div", { class: "lit-text", text: cut(d.fields[f.id], 600) })));
+        add(rows, tap(row, function () { litFlush(); litPass[p.id] = f.pass; render(true); }));
+      });
+      d.more.concat(d.top ? [{ head: "其他", text: d.top }] : []).forEach(function (x) {
+        add(rows, h("div", { class: "row lit-other" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "lit-label", text: x.head }), h("div", { class: "lit-text", text: cut(x.text, 600) }))));
+      });
+    }
+    add(rows, endRow());
+    return h("section", { class: "sheet" }, head, rows);
+  }
+
+  /** 待辦和日誌在選單上是同一格（v0.22.0，讓出位置給文獻）：頁面最上面切換。 */
+  function pairTabs() {
+    var on = state.view === "journal" || state.view === "week" ? "journal" : "todos";
+    return h("div", { class: "pair", role: "group", "aria-label": "待辦或日誌" }, [["todos", "待辦"], ["journal", "日誌"]].map(function (t) {
+      return h("a", { class: "pair-tab", href: "#/" + t[0], "data-pair": t[0], "aria-current": on === t[0] ? "page" : undefined, text: t[1] });
+    }));
+  }
+
   function route() {
     var p = (root.location.hash || "").replace(/^#\/?/, "").split("/");
     var v = p[0] || "day";
-    state.pageId = "";
+    state.pageId = ""; state.litId = "";
+    if ((v === "book" || v === "lit") && C.isLit(p[1])) { state.view = "lit"; state.litId = p[1]; state.pageEdit = ""; return; }
+    if (v === "lit") { state.view = "lit"; state.pageEdit = ""; return; }
     if (v !== "book" || p[1] !== state.pageEdit) state.pageEdit = "";
     if (v === "tag" && p[1]) {
       state.view = "tag"; state.jlimit = 60;
@@ -3244,15 +3532,21 @@
   function renderNav() {
     var links = doc.querySelectorAll("#nav a[data-nav]");
     for (var i = 0; i < links.length; i++) {
-      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "week" ? "journal" : state.view === "monthly" ? "todos" : state.view);
+      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "week" || state.view === "journal" || state.view === "monthly" ? "todos" : state.view);
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
+    if (state.view === "todos" || state.view === "journal") {                 // 選單上「待辦・日誌」那一格：回到上次看的那一邊
+      if (S.getPref("pair", "todos") !== state.view) S.setPref("pair", state.view);
+    }
+    var pair = doc.querySelector('#nav a[data-nav="todos"]'), litTxt = doc.getElementById("nav-lit");
+    if (pair) pair.setAttribute("href", "#/" + (S.getPref("pair", "todos") === "journal" ? "journal" : "todos"));
+    if (litTxt && litTxt.textContent !== W.lit.name) litTxt.textContent = W.lit.name;
     if (lens) lens.sync();
     var gear = doc.querySelector('#nav a[data-nav="settings"]'), due = backupDue();
     gear.classList.toggle("due", !!due);
     if ($unit.getAttribute("data-ico") !== W.ico || $unit.textContent !== W.unit) { $unit.textContent = W.unit; $unit.setAttribute("data-ico", W.ico); var ni = $unit.previousElementSibling; ni.textContent = ""; ni.appendChild(svg(W.ico)); }
     if (due) gear.setAttribute("aria-label", "設定（該備份了）"); else gear.removeAttribute("aria-label");
-    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", settings: "設定", tag: "#" + state.tag, week: "每週回顧", samples: W.unit, monthly: "每月固定" };
+    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", lit: W.lit.name, settings: "設定", tag: "#" + state.tag, week: "每週回顧", samples: W.unit, monthly: "每月固定" };
     doc.title = (state.view === "day" ? C.fmtShort(state.day) : names[state.view]) + "｜Daybook";
   }
 
@@ -3265,9 +3559,10 @@
     var y = root.scrollY, key = null, act = doc.activeElement;
     if (keep && act && act.getAttribute) key = act.getAttribute("data-keep");
     useWords();
-    var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "book" ? viewBook()
+    var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "lit" ? viewLit() : state.view === "book" ? viewBook()
       : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "monthly" ? viewMonthly() : state.view === "samples" ? viewSamples() : state.view === "settings" ? viewSettings() : viewDay();
     if (!keep) view.classList.add("enter");
+    if (state.view === "todos" || state.view === "journal") view.insertBefore(pairTabs(), view.firstChild);
     $main.textContent = "";
     $main.appendChild(view);
     fresh = "";
@@ -3275,7 +3570,7 @@
     renderBanner();
     renderSel();
     if (Y.on || S.demo) renderTip();
-    $fab.hidden = !!sel || state.view === "settings" || !!(state.view === "book" && state.pageId);
+    $fab.hidden = !!sel || state.view === "settings" || !!(state.view === "book" && state.pageId) || !!(state.view === "lit" && state.litId);
     watchDeck();
     renderSide();
     if (keep) {
@@ -3302,12 +3597,15 @@
     if (!state.pageId) scrolls[state.view] = root.scrollY;
     flushEditor();
     flushPlan();
+    litFlush();
+    litEdit = null;
     editor = null;
     sel = null;
     closeDialog();
     state.calMonth = "";
     route();
     render(false);
+    if (cardNext) { var cn = cardNext; cardNext = null; if (state.litId === cn.id) openCard(cn.id, cn.c); }        // 架構卡要等換頁做完再開（換頁會關掉小視窗）
   }
 
   function onData(why) {
@@ -3317,6 +3615,7 @@
       var cur = editor.id ? S.map[editor.id] : null;
       if (why === "save" || editor.dirty || !cur || (!cur.x && cur.title === editor.title.trim() && cur.text === editor.text)) { if (cur) editor.paintPics(); renderBanner(); renderSide(); return; }
     }
+    if (state.view === "lit" && state.litId && litEdit && litEdit.id === state.litId && S.map[state.litId] && !S.map[state.litId].x && (why === "save" || litEdit.dirty)) { renderBanner(); renderSide(); return; }      // 正在寫的那一篇不重畫
     if (writingPlan() && (why === "save" || plan.dirty)) { renderBanner(); renderSide(); return; }      // 正在寫每週重點：不重畫，游標才不會跑掉
     if (composingNow && why !== "save") { waiting = true; return; }
     render(true);
@@ -3361,7 +3660,7 @@
     T.scrollAway();
     T.press();
     lens = T.lens(doc.getElementById("nav"));
-    $fab.addEventListener("click", function () { if (state.view === "monthly") { openFixed(null); return; } openQuick(); });
+    $fab.addEventListener("click", function () { if (state.view === "monthly") { openFixed(null); return; } if (state.view === "lit") { openLitAdd(); return; } openQuick(); });
     doc.getElementById("find").addEventListener("click", openFind);
     doc.getElementById("nav").addEventListener("click", function (e) {       // 再點一次現在這一頁：捲回最上面
       var a = e.target.closest && e.target.closest("a[data-nav]");

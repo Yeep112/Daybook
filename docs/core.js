@@ -703,7 +703,7 @@
   }
 
   function pages(items, q) {
-    var out = items.filter(function (it) { return it.t === "page" && !isClose(it.id) && matches(it, q); });
+    var out = items.filter(function (it) { return it.t === "page" && !isClose(it.id) && !isLit(it.id) && matches(it, q); });
     out.sort(function (a, b) { return (b.pin ? 1 : 0) - (a.pin ? 1 : 0) || b.u - a.u; });
     return out;
   }
@@ -923,6 +923,141 @@
   /** 樣品總覽：每個標籤最後一次動它是哪天、還有幾項沒做、幾筆、幾張、最近寫的一句、最近的照片。最近動過的在前。 */
   // ---- 樣品結案：一頁記事，id 由編號算（兩台裝置各自結案也只有一頁）。標題「#A012」，內容第一行「結案 日期」，後面是結論。舊版看到的是一頁普通的記事。
   var CLOSED = /^結案 (\d{4}-\d{2}-\d{2})\s*$/;
+  // ---------------------------------------------------------------- 文獻（v0.22.0）
+  // 一篇論文 = 一頁固定編號的記事（和樣品結案一樣，不是新的資料格式；舊版看到的是普通的一頁）。內容是一般的字：
+  // 最上面幾行「作者：…」，下面每一格是一個小標「# 方法」。同一篇（同一個 DOI，沒有就比標題）編號一樣，所以加第二次會發現已經有了。
+  var LIT = [{ id: "gist", head: "一句話結論", pass: 1 }, { id: "read", head: "要不要細讀", pass: 1 }, { id: "outline", head: "架構", pass: 1 }, { id: "figs", head: "圖", pass: 1 },
+    { id: "sample", head: "對象", pass: 2 }, { id: "cond", head: "條件", pass: 2 }, { id: "method", head: "方法", pass: 2 }, { id: "nums", head: "關鍵數字", pass: 2 },
+    { id: "doubt", head: "存疑", pass: 3 }, { id: "mine", head: "和我的關係", pass: 3 }];
+  var LIT_META = [["title", "標題"], ["authors", "作者"], ["journal", "期刊"], ["year", "年份"], ["doi", "DOI"], ["arxiv", "arXiv"], ["status", "讀到"]];
+  var LIT_STATUS = ["", "掃過", "讀懂", "精讀"];
+  function isLit(id) { return /^lit[0-9a-z]{16}$/.test(id || ""); }
+  function litKey(f) {
+    var doi = String((f && f.doi) || "").trim().toLowerCase().replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+    if (doi) return "doi:" + doi;
+    var ax = String((f && f.arxiv) || "").trim().toLowerCase().replace(/^arxiv:\s*/, "").replace(/v\d+$/, "");
+    if (ax) return "arxiv:" + ax;
+    return "t:" + String((f && f.title) || "").toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]/g, "").slice(0, 100);
+  }
+  function litId(f) { return "lit" + derivedId("lit:" + litKey(f)); }
+  /** 那一頁 → { title, authors, journal, year, doi, arxiv, status: 0～3, fields: { gist: "…" }, more: [{ head, text }], top: 小標以前的字 }。 */
+  function litRead(it) {
+    var out = { title: (it && it.title) || "", authors: "", journal: "", year: "", doi: "", arxiv: "", status: 0, fields: {}, more: [], top: "" };
+    var lines = String((it && it.text) || "").split("\n"), i = 0, m, cur = null, buf = [], k;
+    for (; i < lines.length; i++) {
+      m = /^(標題|作者|期刊|年份|DOI|arXiv|讀到)[：:]\s*(.*)$/.exec(lines[i]);
+      if (!m) break;
+      for (k = 0; k < LIT_META.length; k++) if (LIT_META[k][1] === m[1]) out[LIT_META[k][0]] = m[2].trim();
+    }
+    out.status = Math.max(0, LIT_STATUS.indexOf(String(out.status)));
+    function flush() {
+      var text = buf.join("\n").replace(/^\n+|\s+$/g, "");
+      if (cur === null) out.top = text;
+      else {
+        var f = null;
+        for (k = 0; k < LIT.length; k++) if (LIT[k].head === cur) f = LIT[k];
+        if (f && out.fields[f.id] === undefined) out.fields[f.id] = text; else out.more.push({ head: cur, text: text });
+      }
+      buf = [];
+    }
+    for (; i < lines.length; i++) {
+      m = /^#\s+(.+?)\s*$/.exec(lines[i]);
+      if (m) { flush(); cur = m[1]; } else buf.push(lines[i]);
+    }
+    flush();
+    return out;
+  }
+  /** 反過來：寫成那一頁的字。空的格子不寫。 */
+  function litWrite(f) {
+    var out = [], k, v;
+    for (k = 0; k < LIT_META.length; k++) {
+      v = LIT_META[k][0] === "status" ? LIT_STATUS[f.status] || "" : String(f[LIT_META[k][0]] || "").replace(/\s+/g, " ").trim();
+      if (LIT_META[k][0] === "title" && v.length <= MAX.title) v = "";              // 標題放得進標題那一格就不用再寫一次
+      if (v) out.push(LIT_META[k][1] + "：" + v);
+    }
+    if (f.top && String(f.top).trim()) out.push("", String(f.top).trim());
+    LIT.forEach(function (x) { var t = String((f.fields || {})[x.id] || "").replace(/\s+$/, ""); if (t.trim()) out.push("", "# " + x.head, t); });
+    (f.more || []).forEach(function (x) { if (String(x.text || "").trim()) out.push("", "# " + x.head, String(x.text).replace(/\s+$/, "")); });
+    return out.join("\n");
+  }
+  function makeLit(f, ctx) {
+    return clean(stamp({ id: litId(f), t: "page", c: ctx.now, title: str(f.title || "", MAX.title), text: litWrite(f), files: f.files }, null, ctx));
+  }
+  function lits(items, q, status) {
+    var out = items.filter(function (it) { return it.t === "page" && isLit(it.id) && matches(it, q) && (status === undefined || status === null || litRead(it).status === status); });
+    out.sort(function (a, b) { return b.u - a.u; });
+    return out;
+  }
+  function litPlain(s) {
+    return String(s || "").replace(/\\(['"`^~=.]|[uvHcdbtk])\s*\{?([A-Za-z])\}?/g, "$2").replace(/\\&/g, "&").replace(/\\[a-zA-Z]+\s*/g, "").replace(/[{}]/g, "").replace(/~/g, " ").replace(/--+/g, "\u2013").replace(/\s+/g, " ").trim();
+  }
+  function litNames(list) {
+    return list.map(function (a) { var p = a.split(","); return (p.length > 1 ? p.slice(1).join(" ").trim() + " " + p[0].trim() : a).replace(/\s+/g, " ").trim(); }).filter(Boolean).join(", ");
+  }
+  /** 貼上的 BibTeX、RIS 或引用文字 → [{ title, authors, journal, year, doi, arxiv, guess }]（guess：用字面猜的，請人看一下）。 */
+  function citeParse(text) {
+    text = String(text || "").replace(/\r\n?/g, "\n");
+    var out = [], m, re;
+    if (/@[A-Za-z]+\s*\{/.test(text)) {
+      re = /@([A-Za-z]+)\s*\{/g;
+      while ((m = re.exec(text))) {
+        if (/^(comment|string|preamble)$/i.test(m[1])) continue;
+        var i = re.lastIndex, depth = 1, j = i;
+        while (j < text.length && depth) { if (text[j] === "{") depth++; else if (text[j] === "}") depth--; j++; }
+        var body = text.slice(i, j - 1), f = {}, fr = /([A-Za-z_]+)\s*=\s*/g, fm;
+        while ((fm = fr.exec(body))) {
+          var p = fr.lastIndex, v = "", d = 0;
+          if (body[p] === "{") { for (d = 1, p++; p < body.length && d; p++) { if (body[p] === "{") d++; else if (body[p] === "}") d--; if (d) v += body[p]; } }
+          else if (body[p] === "\"") { for (p++; p < body.length && body[p] !== "\""; p++) v += body[p]; p++; }
+          else { while (p < body.length && body[p] !== "," && body[p] !== "\n") v += body[p++]; }
+          f[fm[1].toLowerCase()] = v; fr.lastIndex = p;
+        }
+        var jn = litPlain(f.journal || f.journaltitle || f.booktitle || f.publisher || "");
+        if (jn && f.volume) jn += " " + litPlain(f.volume) + (f.pages ? ", " + litPlain(f.pages) : "");
+        var one = { title: litPlain(f.title), authors: litNames(litPlain(f.author || "").split(/\s+and\s+/)), journal: jn, year: (/\d{4}/.exec(f.year || f.date || "") || [""])[0],
+          doi: litPlain(f.doi || "").replace(/^https?:\/\/(dx\.)?doi\.org\//, ""), arxiv: /arxiv/i.test(f.archiveprefix || f.eprinttype || f.journal || "") ? litPlain(f.eprint || "") : "" };
+        if (one.title) out.push(one);
+        re.lastIndex = j;
+      }
+      return out;
+    }
+    if (/^TY\s{1,2}-\s/m.test(text)) {
+      var cur = null, vol = "", sp = "";
+      text.split("\n").forEach(function (line) {
+        var r = /^([A-Z][A-Z0-9])\s{1,2}-\s?(.*)$/.exec(line);
+        if (!r) return;
+        var t = r[1], val = r[2].trim();
+        if (t === "TY") { cur = { title: "", authors: [], journal: "", year: "", doi: "", arxiv: "" }; vol = sp = ""; return; }
+        if (!cur) return;
+        if (t === "ER") { if (cur.journal && vol) cur.journal += " " + vol + (sp ? ", " + sp : ""); cur.authors = litNames(cur.authors); if (cur.title) out.push(cur); cur = null; return; }
+        if ((t === "TI" || t === "T1") && !cur.title) cur.title = val;
+        else if (t === "AU" || t === "A1") cur.authors.push(val);
+        else if ((t === "JO" || t === "JF" || t === "T2" || t === "JA") && !cur.journal) cur.journal = val;
+        else if (t === "PY" || t === "Y1" || t === "DA") cur.year = cur.year || (/\d{4}/.exec(val) || [""])[0];
+        else if (t === "VL") vol = val; else if (t === "SP") sp = val;
+        else if (t === "DO") cur.doi = val.replace(/^https?:\/\/(dx\.)?doi\.org\//, "");
+      });
+      if (cur && cur.title) { cur.authors = litNames(cur.authors); out.push(cur); }
+      return out;
+    }
+    text.split(/\n\s*\n|\n(?=\s*(?:\[\d+\]|\d+\.)\s)/).forEach(function (para) {
+      var s = para.replace(/\s+/g, " ").replace(/^\s*(?:\[\d+\]|\d+\.)\s*/, "").trim();
+      if (s.length < 8) return;
+      var doi = /\b(10\.\d{4,9}\/[^\s"<>]+[^\s"<>.,;)])/.exec(s), ax = /arXiv:\s?(\d{4}\.\d{4,5})/i.exec(s), years = s.match(/\b(?:19|20)\d{2}\b/g), q = /[\u201C"]([^\u201D"]{12,})[\u201D"]/.exec(s);
+      var rest = s.replace(doi ? doi[0] : "\u0000", "").replace(/https?:\/\/\S+/g, "").trim(), title = "", authors = "", journal = "";
+      if (q) { title = q[1].replace(/[.,]$/, ""); authors = rest.slice(0, q.index).replace(/[,\s]+$/, ""); journal = rest.slice(q.index + q[0].length).replace(/^[,.\s]+/, ""); }
+      else {
+        var segs = [], hold = "";
+        rest.split(/\.\s+(?=[A-Z\u201C"(])/).forEach(function (x) { hold = hold ? hold + ". " + x : x; if (!/(?:^|[\s,.])[A-Z]$/.test(x) && !/\bet al$/.test(x)) { segs.push(hold); hold = ""; } });
+        if (hold) segs.push(hold);
+        if (segs.length >= 3) { authors = segs[0]; title = segs[1]; journal = segs.slice(2).join(". "); }
+        else title = rest;
+      }
+      out.push({ title: title.replace(/\.$/, "").slice(0, 300), authors: authors, journal: journal.replace(/\.$/, ""), year: years ? years[years.length - 1] : "", doi: doi ? doi[1] : "", arxiv: ax ? ax[1] : "", guess: true });
+    });
+    return out;
+  }
+
   function closeId(tag) { return "done" + derivedId("done:" + String(tag).toLowerCase()); }
   function isClose(id) { return /^done[0-9a-z]{16}$/.test(id || ""); }
   /** 那一頁 → { date, text }；沒有結案 → null。 */
@@ -1250,6 +1385,7 @@
     links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
+    LIT: LIT, LIT_STATUS: LIT_STATUS, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
