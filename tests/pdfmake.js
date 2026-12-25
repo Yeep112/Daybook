@@ -135,4 +135,14 @@ function sample(heads) {
   return { doc: { title: "Gate-tunable supercurrent in made-up bilayer junctions (test document)", authors: "A. Tester, B. Sample, and C. Fake", label: heads ? "Abstract" : "", abstract: ABSTRACT.join(" "), doi: heads ? "10.5555/madeup.2036.001" : "", body, refs }, sentences };
 }
 
-module.exports = { pdf, paper, sample, wrap, KEY, ABSTRACT, CAPS };
+/** 一頁編的操作步驟（記事本匯入用）：有折行的步驟、隔開的一段注意事項。 */
+const SOP = ["1. Open the made-up cooling water valve and wait until the made-up gauge on the wall", "reads below five units.", "2. Load the sample and close the door.",
+  "3. Pump down. Wait for the green light before you slowly raise the made-up current to the", "set point of twenty units.", "", "Note: never open the door while the made-up lamp is on."];
+function sop() {
+  const page = [{ x: 72, y: 730, size: 16, text: "Made-up evaporator SOP", bold: true }];
+  let y = 696;
+  SOP.forEach((t) => { if (!t) { y -= 20; return; } page.push({ x: 72, y, size: 11, text: t }); y -= 14; });
+  return [page];
+}
+
+module.exports = { pdf, paper, sample, sop, wrap, KEY, ABSTRACT, CAPS };

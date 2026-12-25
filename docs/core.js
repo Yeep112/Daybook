@@ -935,6 +935,7 @@
   /** 挑句子的種類：[代號, 畫面上的字, 填進哪一格, 「自動整理」最多拿幾句]。同一句只出現一次：排前面的先拿。 */
   var LIT_FACETS = [["goal", "目標", "gist", 1], ["concl", "結論", "gist", 2], ["open", "存疑", "doubt", 2], ["method", "方法", "method", 2], ["result", "結果", "nums", 2], ["numbers", "數字", "nums", 3]];
   /** 整理方式：[代號, 畫面上的字]。recent、title 不分組。 */
+  var LIT_COLS = ["gist", "method", "nums", "doubt", "mine"];                     // 統整預設排哪幾格
   var LIT_BY = [["recent", "最近改過"], ["added", "加入時間"], ["cat", "類別"], ["year", "年份"], ["status", "讀到哪"], ["title", "標題"]];
   function isLit(id) { return /^lit[0-9a-z]{16}$/.test(id || ""); }
   /** 「實驗、石墨烯」→ ["實驗", "石墨烯"]：一篇可以有好幾個類別（最多 6 個、每個 24 個字）。 */
@@ -1107,17 +1108,50 @@
     return n;
   }
   /** 一組文獻的統整：一段可以貼到別處的字。names：每一格在畫面上叫什麼（{ gist: "一句話結論" }）。 */
-  function litDigest(list, name, names) {
+  function litDigest(list, name, names, keys) {
     var out = ["# " + name + "（" + list.length + "）"];
     list.forEach(function (it) {
       var d = litRead(it), who = String(d.authors || "").split(/,| and /)[0].trim(), more = /,| and /.test(d.authors || "");
       out.push("", "## " + (d.title || "（沒有標題）"), [who ? who + (more ? " 等" : "") : "", d.journal, d.year, LIT_STATUS[d.status] || "還沒讀"].filter(Boolean).join("・"));
-      ["gist", "method", "nums", "doubt", "mine"].forEach(function (k) {
+      (keys || LIT_COLS).forEach(function (k) {
         var t = String(d.fields[k] || "").trim(), head = (names && names[k]) || k;
         if (t) out.push(head + "：" + (t.indexOf("\n") < 0 ? t.replace(/^- /, "") : "\n" + t));
       });
     });
     return out.join("\n");
+  }
+  /** 統整成表格：第一列是欄名，之後一篇一列。keys：要哪幾格。 */
+  function litTable(list, names, keys) {
+    var rows = [["標題", "作者", "年份", "讀到哪", "類別"].concat((keys || LIT_COLS).map(function (k) { return (names && names[k]) || k; }))];
+    list.forEach(function (it) {
+      var d = litRead(it);
+      rows.push([d.title || "", d.authors || "", d.year || "", LIT_STATUS[d.status] || "還沒讀", d.cat || ""].concat((keys || LIT_COLS).map(function (k) { return String(d.fields[k] || "").trim(); })));
+    });
+    return rows;
+  }
+  function litMd(rows) {
+    function cell(s) { return String(s).replace(/\|/g, "\\|").replace(/\s*\n\s*/g, " / ").trim(); }
+    return rows.map(function (r, i) { return "| " + r.map(cell).join(" | ") + " |" + (i ? "" : "\n|" + r.map(function () { return " --- |"; }).join("")); }).join("\n");
+  }
+  /** Excel 打得開的 CSV（前面有 BOM，中文才不會變亂碼）。=、+、@、-（後面不是空白）開頭的前面加 '：不會被當成公式；「- 」開頭的是一般的項目，不動。 */
+  function litCsv(rows) {
+    return "\ufeff" + rows.map(function (r) { return r.map(function (s) { s = String(s); if (/^(?:[=+@]|-(?!\s))/.test(s)) s = "'" + s; return /[",\n\r]/.test(s) ? "\"" + s.replace(/"/g, "\"\"") + "\"" : s; }).join(","); }).join("\r\n") + "\r\n";
+  }
+  /**
+   * 類別改名（to 是別的已經有的類別 = 併過去；to 空的 = 拿掉）：回傳 [{ before, after }]，只有真的有變的那幾篇。
+   */
+  function litRecat(items, from, to, ctx) {
+    var out = [], f = String(from || "").toLowerCase();
+    to = litCats(to)[0] || "";
+    items.forEach(function (it) {
+      if (!it || it.x || it.t !== "page" || !isLit(it.id)) return;
+      var d = litRead(it), cs = litCats(d.cat);
+      if (!cs.some(function (c) { return c.toLowerCase() === f; })) return;
+      d.cat = litCats(cs.map(function (c) { return c.toLowerCase() === f ? to : c; }).join("、")).join("、");
+      var next = edit(it, { text: litWrite(d) }, ctx);
+      if (next && next.text !== it.text) out.push({ before: it, after: next });
+    });
+    return out;
   }
   function litPlain(s) {
     return String(s || "").replace(/\\(['"`^~=.]|[uvHcdbtk])\s*\{?([A-Za-z])\}?/g, "$2").replace(/\\&/g, "&").replace(/\\[a-zA-Z]+\s*/g, "").replace(/[{}]/g, "").replace(/~/g, " ").replace(/--+/g, "\u2013").replace(/\s+/g, " ").trim();
@@ -1516,7 +1550,7 @@
     links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
+    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,

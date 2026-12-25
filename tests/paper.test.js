@@ -217,3 +217,45 @@ test("統整：把一組每一篇寫的字排在一起，照抄不改", () => {
   const text = C.litDigest([a, b], "超導", { gist: "一句話結論", nums: "關鍵數字" });
   assert.equal(text, "# 超導（2）\n\n## Made-up paper one\nAnn Tester 等・Made-up J.・2036・讀懂\n一句話結論：編的結論一\n關鍵數字：\n- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕\n\n## Made-up paper two\n還沒讀");
 });
+
+// ---- v0.24.0：類別改名合併、統整成表格、PDF 匯入記事本 ----
+test("類別改名、合併、拿掉：只動有那個類別的那幾篇，別的字不變", () => {
+  const a = mk({ title: "Made-up A", cat: "實驗、超導", fields: { gist: "甲" } }, 1e12), b = mk({ title: "Made-up B", cat: "超導" }, 1e12), c = mk({ title: "Made-up C", cat: "製程" }, 1e12);
+  const at = { now: 1e12 + 5000, dev: "devtest01", today: "2036-03-12" }, cats = (pairs) => pairs.map((x) => [x.before.title.slice(-1), C.litRead(x.after).cat]);
+  assert.deepEqual(cats(C.litRecat([a, b, c], "超導", "超導體", at)), [["A", "實驗、超導體"], ["B", "超導體"]]);
+  assert.deepEqual(cats(C.litRecat([a, b, c], "實驗", "超導", at)), [["A", "超導"]]);                     // 併過去：不會變成兩個一樣的
+  assert.deepEqual(cats(C.litRecat([a, b, c], "超導", "", at)), [["A", "實驗"], ["B", ""]]);
+  assert.deepEqual(C.litRecat([a, b, c], "沒有的", "x", at), []);
+  assert.deepEqual(C.litRecat([a], "超導", "超導", at), []);
+  const after = C.litRecat([a], "超導", "超導體", at)[0].after;
+  assert.equal(C.litRead(after).fields.gist, "甲");
+  assert.equal(after.text.replace("超導體", "超導"), a.text);
+  assert.ok(after.u > a.u && after.c === a.c);
+});
+
+test("統整可以選欄位；表格：Markdown 和 Excel 打得開的 CSV", () => {
+  const a = mk({ title: "Made-up, paper | one", authors: "Ann Tester", year: "2036", cat: "超導", status: 1, fields: { gist: "編的結論", read: "要", nums: "- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕", doubt: "=不是公式" } }, 1e12);
+  const names = { gist: "一句話結論", read: "要不要細讀", nums: "關鍵數字", doubt: "存疑" };
+  assert.equal(C.litDigest([a], "超導", names, ["read"]), "# 超導（1）\n\n## Made-up, paper | one\nAnn Tester・2036・掃過\n要不要細讀：要");
+  const rows = C.litTable([a], names, ["gist", "nums", "doubt"]);
+  assert.deepEqual(rows, [["標題", "作者", "年份", "讀到哪", "類別", "一句話結論", "關鍵數字", "存疑"], ["Made-up, paper | one", "Ann Tester", "2036", "掃過", "超導", "編的結論", "- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕", "=不是公式"]]);
+  assert.equal(C.litMd(rows).split("\n").length, 3);
+  assert.ok(C.litMd(rows).includes("Made-up, paper \\| one") && C.litMd(rows).includes("- 420 nA 〔p.2〕 / - 1.8 K 〔p.2〕"));
+  const csv = C.litCsv(rows);
+  assert.ok(csv.startsWith("\ufeff標題,作者,") && csv.endsWith("\r\n"));
+  assert.ok(csv.includes('"Made-up, paper | one"') && csv.includes('"- 420 nA 〔p.2〕\n- 1.8 K 〔p.2〕"') && csv.includes(",'=不是公式"), csv);
+  assert.equal(C.litTable([a], names).length, 2);
+});
+
+test("PDF 的字給記事本匯入：折行接回來、每一步一行、一個字都不少；字很少的也拿得到", () => {
+  const R = require("../docs/tidy.js"), r = read(M.pdf(M.sop(), { deflate: true }));
+  assert.deepEqual(r.text.split("\n"), ["Made-up evaporator SOP", "",
+    "1. Open the made-up cooling water valve and wait until the made-up gauge on the wall reads below five units.", "2. Load the sample and close the door.",
+    "3. Pump down. Wait for the green light before you slowly raise the made-up current to the set point of twenty units.", "", "Note: never open the door while the made-up lamp is on."]);
+  const got = R.read(r.text, {});
+  assert.deepEqual(got.lines.filter((l) => l.k === "s").map((l) => l.t.slice(0, 9)), ["Open the ", "Load the ", "Pump down"]);
+  const small = read(M.pdf([[{ x: 72, y: 700, size: 11, text: "1. Only one made-up step" }]], {}));
+  assert.deepEqual([small.scanned, small.text], [true, "1. Only one made-up step"]);
+  const two = read(M.pdf(M.paper(M.sample(true).doc), { deflate: true }));                  // 論文也有：每一句都在
+  M.sample(true).sentences.forEach((x) => assert.ok(norm(two.text).includes(norm(x)), x));
+});

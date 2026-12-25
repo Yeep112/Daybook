@@ -786,12 +786,36 @@
     };
   }
 
+  /**
+   * 整份的字，照閱讀順序（記事本匯入用）：同一段折行的接回一行，新的一項（1.、(2)、・、Step 3）另起一行，段落之間空一行。
+   * 只接行、不刪字：頁首頁尾以外的字一個都不少。
+   */
+  var ITEM = /^(?:\(?\d{1,3}[.)、:：]|\(?[a-zA-Z][.)]\s|[\u2022\u25cf\u25cb\u25a0\u25aa\u2013\u2014*\-]\s|[\u2460-\u2473]|(?:step|步驟)\s*\d|第\s*[\d一二三四五六七八九十]+\s*[步點項]|[一二三四五六七八九十]{1,3}[、.])/i;
+  function plain(lay) {
+    var lines = lay.lines, out = [], gaps = [], right = {}, i;
+    for (i = 1; i < lines.length; i++) if (lines[i].p === lines[i - 1].p && lines[i].col === lines[i - 1].col && lines[i - 1].y - lines[i].y > 0) gaps.push(lines[i - 1].y - lines[i].y);
+    var lead = median(gaps) || 14;
+    lines.forEach(function (l) { var k = l.p + l.col; right[k] = Math.max(right[k] || 0, l.x1 || 0); });
+    lines.forEach(function (l, n) {
+      var t = l.text.replace(/\s+/g, " ").trim(), a = n ? lines[n - 1] : null;
+      if (!t) return;
+      if (!a || !out.length) { out.push(t); return; }
+      var same = a.p === l.p && a.col === l.col, gap = same ? a.y - l.y : 0, prev = out[out.length - 1];
+      var full = (a.x1 || 0) >= (right[a.p + a.col] || 0) - Math.max(24, a.size * 3);                 // 上一行寫到右邊了：是折行
+      var cont = same && gap > 0 && gap < lead * 1.45 && full && Math.abs(a.size - l.size) < 0.8 && !ITEM.test(t) && prev !== "" && !/[.!?。！？：:]$/.test(prev);
+      if (!same && prev !== "" && full && !ITEM.test(t) && !/[.!?。！？：:]$/.test(prev) && Math.abs(a.size - l.size) < 0.8) cont = true;      // 一段跨到下一欄、下一頁
+      if (cont) { out[out.length - 1] = prev + (/[\u2e80-\u9fff\uff00-\uffef]$/.test(prev) && /^[\u2e80-\u9fff\uff00-\uffef]/.test(t) ? "" : " ") + t; return; }
+      if (same && gap > lead * 1.8 && prev !== "") out.push("");
+      out.push(t);
+    });
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+  }
   function finish(pdf, debug) {
     var doc = pagesOf(pdf);
     if (doc.encrypted) return { encrypted: true };
     var lay = layout(doc), c = card(lay, debug);
-    if (c.stats.chars < 150 * Math.max(1, c.pages)) return { scanned: true, pages: c.pages };
-    return { card: c, problems: doc.problems };
+    if (c.stats.chars < 150 * Math.max(1, c.pages)) return { scanned: true, pages: c.pages, text: plain(lay) };          // 字很少：當論文讀不了，但記事本匯入還是拿得到那幾行字
+    return { card: c, text: plain(lay), problems: doc.problems };
   }
   function read(bytes, inflate, debug) { return finish(new PDF(bytes, inflate), debug); }
   function browserInflate(bytes) {

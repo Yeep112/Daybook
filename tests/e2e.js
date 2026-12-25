@@ -1568,7 +1568,12 @@ async function litFlow(kind, browser, base) {
     await page.setInputFiles(".dialog [data-lit-pdf]", { name: "third.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(s3.doc), { deflate: true }) });
     await until(page, () => /自動整理好了/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
     ok(label + "：一個 PDF 自動整理後打開那一篇", /Third made-up/.test(await page.locator("h1.title").textContent()) && /・自動〕/.test((await byTitle("Third made-up")).fields.nums || ""));
-    await page.click('#toast button:has-text("看架構卡")');
+    // 自動整理可以復原；已經放進來的 PDF 可以直接再整理（不用再選一次檔）
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => { const it = DaybookStore.items().find((i) => i.title.indexOf("Third made-up") >= 0); return !/自動〕/.test(it.text); });
+    eq(label + "：自動整理按復原：放進去的都拿掉，PDF 還在", [Object.keys((await byTitle("Third made-up")).fields), (await byTitle("Third made-up")).nfiles], [[], 1]);
+    await page.waitForSelector("[data-again]");
+    await tapOn("[data-again]");
     await page.waitForSelector(".card-dlg .cand");
     await page.click(".card-dlg [data-tick]");
     ok(label + "：架構卡的「幫我勾」勾了每一種的前幾句", /勾了 [4-9]|勾了 1\d/.test(await page.locator(".card-dlg .acts .say").textContent()));
@@ -1609,7 +1614,7 @@ async function litFlow(kind, browser, base) {
     await until(page, () => document.querySelector('.lit-group[data-group="c:超導"]').getAttribute("aria-expanded") === "true");
     await tapOn('[data-digest="c:超導"]');
     await page.waitForSelector(".digest-item");
-    eq(label + "：統整：這一類每一篇寫的重點排在一起", [await page.locator(".digest-item").count(), await page.locator(".digest-item", { hasText: "Gate-tunable" }).locator(".dg .lit-label").first().textContent(), await page.locator(".digest-item", { hasText: "made-up review" }).locator(".say").textContent()], [2, "一句話結論", "還沒寫重點。"]);
+    eq(label + "：統整：這一類每一篇寫的重點排在一起", [await page.locator(".digest-item").count(), await page.locator(".digest-item", { hasText: "Gate-tunable" }).locator(".dg .lit-label").first().textContent(), await page.locator(".digest-item", { hasText: "made-up review" }).locator(".say").textContent()], [2, "一句話結論", "這幾格還沒寫。"]);
     ok(label + "：統整的那一組還是展開的（按鈕不會順便收起來）", await page.evaluate(() => document.querySelector('.lit-group[data-group="c:超導"]').getAttribute("aria-expanded")) === "true");
     await page.waitForTimeout(300);
     eq(label + "：統整沒有超出畫面", await overflow(page), []);
@@ -1639,6 +1644,48 @@ async function litFlow(kind, browser, base) {
     await page.fill('[data-keep="lit-q"]', "實驗");
     await until(page, () => document.querySelectorAll(".row.lit").length === 2);          // 「超導」和「實驗」兩組各列一次
     ok(label + "：找類別的名字找得到那一篇", await page.locator(".row.lit .title-line").first().textContent().then((t) => /Gate-tunable/.test(t)));
+
+    // ---- v0.24.0：類別合併、改名、復原；統整選欄位、存成表格
+    await page.fill('[data-keep="lit-q"]', "");
+    await until(page, () => document.querySelectorAll(".lit-group").length === 3);
+    eq(label + "：「讀到哪」那一排收進整理了：清單上面只有搜尋和整理", [await page.locator(".rows > .row .chips.strip").count(), await page.locator('[data-by="status"]').count()], [1, 1]);
+    await tapOn("[data-recat]");
+    await tapOn('[data-recat-name="實驗"]');
+    await page.waitForSelector("[data-recat-to]");
+    await tapOn('[data-merge="超導"]');
+    await until(page, () => /會併過去/.test(document.querySelector('.dialog [role="status"]').textContent));
+    await page.click('.dialog .btn.primary:has-text("存起來")');
+    await until(page, () => document.querySelectorAll(".lit-group").length === 2);
+    eq(label + "：類別併過去：那一篇只剩一個類別，組也併了", [(await byTitle("Gate-tunable")).cat, await page.locator(".lit-group .g-name").allTextContents()], ["超導", ["超導", "還沒分類"]]);
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => document.querySelectorAll(".lit-group").length === 3);
+    eq(label + "：合併可以復原", (await byTitle("Gate-tunable")).cat, "超導、實驗");
+    await tapOn("[data-recat]");
+    await tapOn('[data-recat-name="超導"]');
+    await page.fill("[data-recat-to]", "超導體");
+    await page.keyboard.press("Enter");
+    await until(page, () => !!document.querySelector('.lit-group[data-group="c:超導體"]'));
+    eq(label + "：類別改名：兩篇一起改", [(await byTitle("Gate-tunable")).cat, (await byTitle("made-up review")).cat], ["超導體、實驗", "超導體"]);
+    await until(page, () => document.getElementById("toast").hidden);
+    await tapOn('[data-digest="c:超導體"]');
+    await page.waitForSelector(".digest-item");
+    eq(label + "：統整打開時從最上面看起", await page.evaluate(() => document.querySelector(".dialog").scrollTop), 0);
+    const heads = () => page.locator(".digest-item", { hasText: "Gate-tunable" }).locator(".dg .lit-label").allTextContents();
+    const had = await heads();
+    await tapOn('.dialog [data-col="gist"]');
+    await until(page, () => document.querySelector('.dialog [data-col="gist"]').getAttribute("aria-pressed") === "false");
+    await tapOn('.dialog [data-col="outline"]');
+    await until(page, () => document.querySelector('.dialog [data-col="outline"]').getAttribute("aria-pressed") === "true");
+    eq(label + "：統整可以選要排哪幾格", [had[0], (await heads()).indexOf("一句話結論"), (await heads())[0]], ["一句話結論", -1, "架構"]);
+    eq(label + "：選欄位的統整沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-統整選欄位");
+    if (!v.touch) {
+      const [dl] = await Promise.all([page.waitForEvent("download"), page.click(".dialog [data-csv]")]);
+      const csv = require("fs").readFileSync(await dl.path(), "utf8");
+      ok(label + "：存成表格：CSV 有欄名和兩篇", /^\ufeff標題,作者,年份,讀到哪,類別,架構,/.test(csv) && csv.indexOf("Gate-tunable") > 0 && csv.indexOf("made-up review") > 0);
+    }
+    await page.click('.dialog .btn:has-text("關掉")');
+    await until(page, () => !document.querySelector(".digest-item"));
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -1788,6 +1835,18 @@ async function tidyFlow(kind, browser, base) {
   await page.click('.dialog button:has-text("存成一頁")');
   await until(page, () => DaybookStore.items().some((i) => i.t === "page" && /第2599步/.test(i.text)));
   ok(label + "：太長的分成幾頁，每一步都在", await page.evaluate(() => { const t = DaybookStore.items().filter((i) => i.t === "page" && !i.x).map((i) => i.text).join("\n"); return Array.from({ length: 2600 }, (_, i) => t.includes(". 第" + i + "步要")).every(Boolean); }));
+  // PDF 也能匯入記事本：折行接回來、每一步一行（v0.24.0）
+  const PM = require("./pdfmake.js");
+  await goto(page, base, "#/book");
+  await page.click('.head-tools button:has-text("匯入")');
+  await page.setInputFiles('.dialog input[type="file"]', [{ name: "made-up-sop.pdf", mimeType: "application/pdf", buffer: PM.pdf(PM.sop(), { deflate: true }) }, { name: "locked.pdf", mimeType: "application/pdf", buffer: PM.pdf(PM.sop(), { encrypt: true }) }]);
+  await page.waitForSelector(".tidy-row");
+  eq(label + "：PDF 讀得出三個步驟，折行的接成一行", await page.$$eval(".tidy-row", (l) => l.filter((x) => x.dataset.k === "s").map((x) => { const t = x.querySelector(".tidy-text").innerText.replace(/\s+/g, " ").trim(); return t.slice(0, 14) + "…" + t.slice(-12); })),
+    ["1. Open the ma… five units.", "2. Load the sa…se the door.", "3. Pump down. …wenty units."]);
+  ok(label + "：上鎖的 PDF 有說是哪一個", /locked\.pdf/.test(await page.textContent("#toast")));
+  await page.click('.dialog button:has-text("存成一頁")');
+  await until(page, () => DaybookStore.items().some((i) => i.t === "page" && !i.x && /set point of twenty units\./.test(i.text) && /never open the door/.test(i.text)));
+  ok(label + "：PDF 存成記事本的一頁，字都在", true);
 
   // 長的一頁：收鍵盤時下面多出一大片空白，不會停在空白的地方（iPhone 錄影 2026-12-25）
   const long = await page.evaluate(() => DaybookStore.items().find((i) => i.t === "page" && /第2599步/.test(i.text)).id);
