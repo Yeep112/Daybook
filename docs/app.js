@@ -3490,20 +3490,22 @@
   function litTake(file, p) {
     return A.readFile(file).then(null, function (e) { return { fail: (e && e.message) || "讀不了這個 PDF 的字" }; }).then(function (r) {
       if (r.paras) lastParas = r.paras;
-      var c = r.card || null, held = null, dup = false, why = r.encrypted ? "這個 PDF 上了鎖，讀不了裡面的字" : r.scanned ? "這個 PDF 是掃描的，裡面沒有字可以讀" : r.fail || "";
+      var c = r.card || null, held = null, dup = false, supp = false, full = false, why = r.encrypted ? "這個 PDF 上了鎖，讀不了裡面的字" : r.scanned ? "這個 PDF 是掃描的，裡面沒有字可以讀" : r.fail || "";
       try { held = F.hold(file); } catch (e) { toast(e.message); }
       var cur = p ? S.map[p.id] : null, work;
       if (!cur) {
         var f = { title: (c && c.title) || file.name.replace(/\.pdf$/i, ""), authors: (c && c.authors) || "", journal: (c && c.journal) || "", year: (c && c.year) || "", doi: (c && c.doi) || "", arxiv: (c && c.arxiv) || "", status: 0, fields: {} };      // 作者、年份是照字面從 PDF 讀的
-        var same = S.map[C.litId(f)];
-        if (same && !same.x) { cur = same; dup = true; }
+        var same = S.map[C.litId(f)], main = c && C.litIsSupp(c) ? C.litMain(S.items(), f) : null;
+        if (main) { cur = main; supp = true; }                                // 補充資料：主文已經在這裡 → 附在那一篇底下，不另開一篇（v0.30.0）
+        else if (same && !same.x) { cur = same; dup = true; }
         else work = litAddMany([f], held ? [held] : undefined).then(function (res) { return res.made[0] || res.dup[0]; });
       }
       if (cur) {
-        var next = held && F.real(cur.files || []).length < C.MAX.files ? C.edit(cur, { files: F.real(cur.files || []).concat([held]) }, S.ctx()) : null;
+        full = !!held && F.real(cur.files || []).length >= C.maxFiles(cur.id);
+        var next = held && !full ? C.edit(cur, { files: F.real(cur.files || []).concat([held]) }, S.ctx()) : null;
         work = next ? keepAndSave(next).then(function () { return next; }) : Promise.resolve(cur);
       }
-      return work.then(function (it) { if (it && r.paras) litParas[it.id] = r.paras; return { it: it, c: c, why: why, held: held, dup: dup }; }, function () { return { it: null }; });      // keepAndSave 自己說過原因了
+      return work.then(function (it) { if (it) litKeepParas(it, r.paras); return { it: it, c: c, why: why, held: held, dup: dup, supp: supp, full: full }; }, function () { return { it: null }; });      // keepAndSave 自己說過原因了
     });
   }
 
@@ -3530,6 +3532,7 @@
       var it = r.it, c = r.c;
       if (!it) return;
       litPass[it.id] = litPass[it.id] || 1;
+      if (r.supp) return litSuppDone(it, [litSuppPut(it.id, c)], r.full ? 1 : 0);
       var did = c && opt && opt.auto ? litAutoFill(it.id, c) : null;
       if (did && !r.dup && (c.authors || c.year || c.journal)) did.who = true;
       function then() {
@@ -3542,13 +3545,46 @@
     });
   }
 
+  /** 補充資料的圖放進主文那一篇（圖編成 S1、S2，出處是補充資料的頁碼）→ { n, pairs, id } */
+  function litSuppPut(id, c) {
+    var out = { n: 0, pairs: [], id: id }, before = S.map[id];
+    var after = litPut(id, function (d) { out.n = C.litAddSupp(d, C.litSuppFigs(c)); });
+    if (before && after && after !== before) out.pairs = [{ before: before, after: after }];
+    return out;
+  }
+  function litSuppDone(it, dids, full) {
+    var n = 0, pairs = [];
+    dids.forEach(function (x) { n += x.n; pairs = pairs.concat(x.pairs); });
+    function then() {
+      toast("這是「" + cut(it.title || "", 36) + "」的補充資料：" + (full ? "這一" + W.lit.unit + "已經放滿 " + C.maxFiles(it.id) + " 個檔，PDF 沒有放進來；" : "PDF 放在這一" + W.lit.unit + "底下，沒有另開一" + W.lit.unit + "；") +
+        (n ? "加了 " + n + " 張圖的圖說（編號 S 開頭，出處是補充資料的頁碼）。" : "圖說本來就有了，沒有重複放。"), pairs.length ? "拿掉剛加的圖說" : "", function () { litUndo(pairs); }, 10000);
+    }
+    if (state.litId !== it.id || state.view !== "lit") { cardNext = { id: it.id, run: then }; go("#/lit/" + it.id); }
+    else { litEdit = null; render(true); then(); }
+  }
+  /** 已經放成獨立一篇的補充資料，併到主文那一篇底下：圖、我寫的話、截圖、PDF 都過去；這一篇拿掉（可以復原）。 */
+  function litSuppMove(p) {
+    litFlush();
+    var cur = S.map[p.id], main = cur ? C.litMain(S.items(), C.litRead(cur), cur.id) : null;
+    if (!cur || !main) { toast("找不到主文那一" + W.lit.unit + "（標題或 DOI 要一樣）"); return; }
+    var files = F.real(main.files || []), more = F.real(cur.files || []).filter(function (f) { return !files.some(function (g) { return g.id === f.id; }); });
+    if (files.length + more.length > C.maxFiles(main.id)) { toast("主文那一" + W.lit.unit + "放不下：一" + W.lit.unit + "最多 " + C.maxFiles(main.id) + " 個檔，併過去會有 " + (files.length + more.length) + " 個。先拿掉幾張截圖再試。", "", null, 8000); return; }
+    confirmBox("併到主文底下？", "這一" + W.lit.unit + "的圖（編號改成 S 開頭）、你寫的字、截圖和 PDF 會放到「" + cut(main.title || "", 40) + "」底下，這一" + W.lit.unit + "拿掉。一個字都不會少；併完畫面下方可以按「復原」。", "併過去", function () {
+      var dm = C.litRead(main), got = C.litSuppMerge(dm, C.litRead(cur));
+      var next = C.edit(main, { text: C.litWrite(dm), files: files.concat(more) }, S.ctx());
+      litEdit = null; delete litParas[main.id];
+      saveMany([next, C.remove(cur, S.ctx())], "併好了：" + got.figs + " 張圖" + (got.kept ? "、" + got.kept + " 格筆記" : "") + (more.length ? "、" + more.length + " 個檔" : "") + "放到主文底下");
+      go("#/lit/" + main.id);
+    });
+  }
+
   /** 已經放進來的 PDF 再讀一次 → 架構卡（手機上沒有那個檔就先向電腦拿）。 */
   function litAgain(p, f) {
     toast("正在讀 PDF 的字…", "", null, 120000);
     var got = S.demo ? Promise.reject(new Error("示範裡沒有真的檔案")) : S.mode === "pc" ? S.pc.fileGet(f.id) : F.get(F.real([f])[0]);
     return Promise.resolve(got).then(function (blob) { if (!blob) throw new Error("這台裝置上沒有這個檔"); return A.readFile(blob); }).then(function (r) {
       hideToast();
-      if (r.paras) litParas[p.id] = r.paras;
+      litKeepParas(S.map[p.id] || p, r.paras);
       if (r.card) { if (state.litId === p.id) openCard(p.id, r.card); }
       else toast(r.encrypted ? "這個 PDF 上了鎖，讀不了裡面的字。" : r.scanned ? "這個 PDF 是掃描的，裡面沒有字可以讀。" : "讀不了這個 PDF 的字。");
     }, function (e) { toast("拿不到這個檔：" + ((e && e.message) || "現在讀不了") + (S.mode === "pc" ? "" : "（要連得到你的電腦）")); });
@@ -3559,12 +3595,12 @@
     var skipped = files.length;
     files = files.filter(isPdf).slice(0, 30);
     skipped -= files.length;
-    var i = 0, made = 0, dup = 0, bad = [], pairs = [];
+    var i = 0, made = 0, dup = 0, sup = 0, bad = [], pairs = [];
     function done() {
       hideToast();
       litEdit = null;
       if (state.view === "lit" && !state.litId) render(true); else go("#/lit");
-      toast((made ? "加入 " + made + " " + W.lit.unit : "沒有新的") + (dup ? "、" + dup + " " + W.lit.unit + "本來就有（PDF 放進原來那一頁）" : "") + (auto && made + dup > bad.length ? "，自動整理好了" : "") +
+      toast((made ? "加入 " + made + " " + W.lit.unit : sup ? "沒有另開新的" : "沒有新的") + (dup ? "、" + dup + " " + W.lit.unit + "本來就有（PDF 放進原來那一頁）" : "") + (sup ? "、" + sup + " 份補充資料附在主文底下" : "") + (auto && made + dup > bad.length ? "，自動整理好了" : "") +
         (bad.length ? "；" + bad.length + " 個讀不了字（檔案還是放進來了）：" + cut(bad.join("、"), 60) : "") + (skipped ? "；" + skipped + " 個沒有收（一次最多 30 個 PDF）" : "") + "。", pairs.length ? "復原自動整理" : "", function () { litUndo(pairs); }, 9000);
     }
     function next() {
@@ -3573,6 +3609,7 @@
       toast("正在讀第 " + i + "／" + files.length + " 個 PDF…", "", null, 120000);
       return litTake(f, null).then(function (r) {
         if (!r.it) { bad.push(f.name); return; }
+        if (r.supp) { sup++; pairs = pairs.concat(litSuppPut(r.it.id, r.c).pairs); return; }
         if (r.dup) dup++; else made++;
         if (!r.c) bad.push(f.name); else if (auto) pairs = pairs.concat(litAutoFill(r.it.id, r.c).pairs);
       }).then(next, next);
@@ -3681,7 +3718,7 @@
   function figPut(p, i, file) {
     if (!file || !/^image\//.test(file.type || "")) return Promise.resolve(-1);
     var cur = S.map[p.id];
-    if (!cur || F.real(cur.files || []).length >= C.MAX.files) return Promise.reject(new Error("一" + W.lit.unit + "最多放 " + C.MAX.files + " 個檔（PDF 和截圖一起算）"));
+    if (!cur || F.real(cur.files || []).length >= C.maxFiles(cur.id)) return Promise.reject(new Error("一" + W.lit.unit + "最多放 " + C.maxFiles(p.id) + " 個檔（PDF 和截圖一起算）"));
     return P.background(file).then(function (blob) {
       var at = typeof i === "function" ? i() : i;
       if (at < 0) return -1;
@@ -3757,6 +3794,7 @@
         }, function () { where.textContent = "現在拿不到這張截圖。"; });
       }
       add(body, h("div", { class: "fig-cell", "data-fig": String(i) }, h("div", { class: "lit-text", text: x.head.replace(/^\s*-\s+/, "") }),
+        figParts(x),
         x.said.length ? h("div", { class: "said" }, x.said.map(function (t) { return h("div", { class: "lit-text", text: "內文：" + t }); })) : null, note, img, where,
         h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", text: file ? "換一張截圖" : "放截圖", onclick: function () { pick.click(); } }), pick,
           file ? h("button", { class: "btn small", type: "button", "data-fig-drop": String(i), text: "拿掉截圖", onclick: function () {
@@ -3775,12 +3813,19 @@
 
   // ------------------------------------------------------------ 重點整理（v0.26.0）：給不是這個領域的人看的閱讀畫面。圖文一起、每一句標出處，點頁碼看原文。
   var litMode = {}, litParas = {}, lastParas = null;
+  /** 剛讀過的那個 PDF 的段落先留著（「看原文」不用再讀一次）；這一篇有好幾個 PDF（主文加補充資料）就不留，要看的時候每個都讀。 */
+  function litKeepParas(it, paras) {
+    if (paras && (it.files || []).filter(function (f) { return /\.pdf$/i.test(f.n || ""); }).length <= 1) litParas[it.id] = paras;
+    else delete litParas[it.id];
+  }
   function litSrc(p) {
     if (litParas[p.id]) return Promise.resolve(litParas[p.id]);
-    var pdfs = (p.files || []).filter(function (f) { return /\.pdf$/i.test(f.n || ""); }), f = pdfs[pdfs.length - 1];
-    if (!f) return Promise.resolve(null);
-    var got = S.demo ? Promise.resolve((F.held[f.id] || {}).blob || null) : S.mode === "pc" ? S.pc.fileGet(f.id) : F.get(F.real([f])[0]);
-    return Promise.resolve(got).then(function (b) { return b ? A.readFile(b).then(function (r) { return (litParas[p.id] = r.paras || null); }) : null; }).then(null, function () { return null; });
+    var pdfs = (p.files || []).filter(function (f) { return /\.pdf$/i.test(f.n || ""); }).slice(-3), all = [];          // 主文加補充資料：最後放的三個都讀
+    if (!pdfs.length) return Promise.resolve(null);
+    return F.each(pdfs, function (f) {
+      var got = S.demo ? Promise.resolve((F.held[f.id] || {}).blob || null) : S.mode === "pc" ? S.pc.fileGet(f.id) : F.get(F.real([f])[0]);
+      return Promise.resolve(got).then(function (b) { return b ? A.readFile(b) : null; }).then(function (r) { ((r && r.paras) || []).forEach(function (x) { all.push({ p: x.p, text: x.text, src: pdfs.length > 1 ? f.n : "" }); }); }, function () {});
+    }).then(function () { return (litParas[p.id] = all.length ? all : null); }, function () { return null; });
   }
   function openLitSource(p, text, page) {
     toast("正在找原文…", "", null, 60000);
@@ -3788,7 +3833,7 @@
       hideToast();
       var hit = paras ? C.litSource(paras, text, page) : null;
       if (!hit) { toast(!paras ? "這一" + W.lit.unit + "沒有放 PDF（或現在拿不到那個檔）：只知道在第 " + page + " 頁。" : "在 PDF 裡找不到一模一樣的句子（可能改過字）：請看第 " + page + " 頁。", "", null, 6000); return; }
-      var opened = openDialog("原文・第 " + hit.p + " 頁", function (dlg) {
+      var opened = openDialog("原文・第 " + hit.p + " 頁" + (hit.src ? "（" + cut(hit.src, 30) + "）" : ""), function (dlg) {
         dlg.classList.add("card-dlg");
         add(dlg, [h("p", { class: "src-para" }, hit.before ? "…" + hit.before.slice(-500) : "", h("mark", { text: hit.hit }), hit.after ? hit.after.slice(0, 500) + "…" : ""),
           h("p", { class: "say small", text: "標起來的是這一句在論文裡原本的樣子，前後是同一段。字是從 PDF 讀出來的，公式、上下標可能跑掉；要引用請對一次原檔。" }),
@@ -3797,18 +3842,55 @@
       opened.scrollTop = 0;
     });
   }
+  /** 一張圖的分圖說明（照圖說抄的）：預設收起來，點那一整列展開。沒有就不放。 */
+  function figParts(x) {
+    var ps = x.parts || [];
+    if (!ps.length) return null;
+    var n = ps.filter(function (q) { return q.k; }).length;
+    return h("details", { class: "fig-parts" }, h("summary", { text: n ? "每張分圖在畫什麼（" + n + "）" : "圖說的說明" }),
+      h("ul", { class: "read-list" }, ps.map(function (q) { return h("li", {}, q.k ? h("b", { text: q.k + " " }) : null, h("span", { text: q.text })); })));
+  }
   function b64(blob) { return new Promise(function (ok) { var r = new root.FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, "")); }; r.onerror = function () { ok(""); }; r.readAsDataURL(blob); }); }
+  /** 一篇文獻 → 三頁 PowerPoint（只有電腦版）：先給人看每一頁會放哪些字，再存檔。字是筆記裡的，不另外產生。 */
+  function openLitDeck(p) {
+    litFlush();
+    var cur = S.map[p.id] || p, d = C.litRead(cur);
+    var links = C.litLinks(d).map(function (l) { return l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title); });
+    var pages = C.litSlides(d, W.lit.plain || {}, links);
+    openDialog("做成三頁簡報", function (dlg) {
+      dlg.classList.add("card-dlg");
+      var withLook = h("input", { type: "checkbox" });
+      withLook.checked = !!S.info.template;
+      add(dlg, h("p", { class: "say small", text: "三頁放的都是你筆記裡的字（照抄，只換排法），句子後面是論文的頁碼。一頁放不下的會在最後一行說還有幾行。存出來是一般的 PowerPoint 檔，可以再改。" }));
+      pages.forEach(function (pg, i) {
+        add(dlg, h("details", { class: "deck-page", "data-deck-page": String(i) }, h("summary", { text: "第 " + (i + 1) + " 頁：" + cut(pg.title, 40) + (pg.pics.length ? "（" + pg.pics.length + " 張截圖）" : "") }), h("pre", { class: "outline", text: pg.lines.join("\n") })));
+      });
+      if (!pages[1].pics.length) add(dlg, h("p", { class: "say small", text: "第 2 頁現在沒有圖：在「圖」那一格放截圖，簡報才會有圖。" }));
+      add(dlg, h("div", { class: "acts" },
+        S.info.template ? h("label", { class: "check" }, withLook, h("span", { text: "套我的範本（" + cut(S.info.template, 24) + "）" })) : h("span", { class: "say small", text: "還沒有放簡報範本（日誌的「做成簡報、PDF」那裡可以放）" }),
+        h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
+        h("button", { class: "btn primary", type: "button", "data-deck-save": "1", text: "存成 PowerPoint", onclick: function (e) {
+          var btn = e.currentTarget;
+          btn.disabled = true;
+          S.pc.pptx({ id: cur.id, pages: pages, look: !!S.info.template && withLook.checked }, true).then(function (blob) {
+            closeDialog();
+            giveFile((d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60) + ".pptx", blob, blob.type, function () {});
+          }).catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
+        } })));
+    });
+  }
   /** 重點整理 → 一個網頁檔：圖（有放截圖的）、名詞、每句的頁碼都在；沒有程式、沒有外面的網址。 */
   function saveRead(p) {
     var cur = S.map[p.id] || p, d = C.litRead(cur), plain = W.lit.plain || {}, f = { title: d.title || "（沒有標題）", by: [d.authors, d.journal, d.year, d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("・"),
       made: C.fmtLong(S.today()) + " 用 Daybook 整理的。句子是照字面從論文挑的或自己寫的，後面是論文的頁碼。", sections: [], figs: [], figName: plain.figs || "圖", links: [] };
-    function lines(t) { return String(t).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return { text: x.text, p: x.p }; }); }
+    function pg(x) { return x.p ? (x.supp ? "補充 " : "") + x.p : 0; }
+    function lines(t) { return String(t).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return { text: x.text, p: pg(x) }; }); }
     ["gist", "bg", "terms", "sample", "cond", "method", "nums", "doubt", "mine"].forEach(function (k) { var t = String(d.fields[k] || "").trim(); if (t) f.sections.push({ name: plain[k] || k, lead: k === "gist", lines: lines(t) }); });
     C.litLinks(d).forEach(function (l) { f.links.push(l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title)); });
     var figs = C.litFigs(d.fields.figs || "");
     toast("正在準備…", "", null, 60000);
     F.each(figs, function (x) {
-      var cap = C.litLine(x.head), g = { cap: cap.text, p: cap.p, note: x.note, said: x.said.map(function (s) { var y = C.litLine(s); return { text: y.text, p: y.p }; }), data: "" };
+      var cap = C.litLine(x.head), g = { cap: cap.text, p: pg(cap), note: x.note, parts: (x.parts || []).map(function (q) { return { k: q.k, text: q.text }; }), said: x.said.map(function (s) { var y = C.litLine(s); return { text: y.text, p: pg(y) }; }), data: "" };
       f.figs.push(g);
       var file = x.file ? (cur.files || []).filter(function (q) { return q.id === x.file; })[0] : null;
       return file ? figBlob(file).then(function (b) { return b ? b64(b) : ""; }).then(function (data) { g.data = data; }, function () {}) : Promise.resolve();
@@ -3817,11 +3899,11 @@
       giveFile((d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60) + ".html", H.paper(f), "text/html", function () {});
     });
   }
-  function srcChip(p, text, page) {
-    return page ? h("button", { class: "src", type: "button", "data-src": String(page), text: "p." + page, "aria-label": "看原文（第 " + page + " 頁）", onclick: function (e) { e.stopPropagation(); openLitSource(p, text, page); } }) : null;
+  function srcChip(p, text, page, supp) {
+    return page ? h("button", { class: "src", type: "button", "data-src": String(page), text: (supp ? "補充 p." : "p.") + page, "aria-label": "看原文（第 " + page + " 頁）", onclick: function (e) { e.stopPropagation(); openLitSource(p, text, page); } }) : null;
   }
   function readLines(p, text) {
-    return h("ul", { class: "read-list" }, String(text).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return h("li", {}, h("span", { text: x.text + " " }), srcChip(p, x.text, x.p)); }));
+    return h("ul", { class: "read-list" }, String(text).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return h("li", {}, h("span", { text: x.text + " " }), srcChip(p, x.text, x.p, x.supp)); }));
   }
   function viewPaperRead(p, d) {
     var rows = h("div", { class: "rows read" }), plain = W.lit.plain || {}, any = false;
@@ -3835,9 +3917,10 @@
         var cap = C.litLine(x.head), file = x.file ? (p.files || []).filter(function (f) { return f.id === x.file; })[0] : null, img = h("img", { class: "fig-img", alt: "截圖：" + cut(cap.text, 40), hidden: true });
         if (file) { if (figUrls[file.id]) { img.src = figUrls[file.id]; img.hidden = false; } else figBlob(file).then(function (b) { if (b) { figUrls[file.id] = root.URL.createObjectURL(b); if (doc.contains(img)) { img.src = figUrls[file.id]; img.hidden = false; } } }, function () {}); }
         add(rows, h("div", { class: "row read-row fig", "data-read-fig": String(i) }, h("div", { class: "gut" }), h("div", { class: "body" }, file ? img : null,
-          h("div", { class: "fig-cap" }, h("span", { text: cap.text + " " }), srcChip(p, cap.text.replace(/^Fig\. \S+?：/, ""), cap.p)),
+          h("div", { class: "fig-cap" }, h("span", { text: cap.text + " " }), srcChip(p, cap.text.replace(/^Fig\. \S+?：/, ""), cap.p, cap.supp)),
           x.note ? h("p", { class: "fig-note", text: x.note }) : null,
-          x.said.length ? h("ul", { class: "read-list said" }, x.said.map(function (s) { var y = C.litLine(s); return h("li", {}, h("span", { text: y.text + " " }), srcChip(p, y.text, y.p)); })) : null,
+          figParts(x),
+          x.said.length ? h("ul", { class: "read-list said" }, x.said.map(function (s) { var y = C.litLine(s); return h("li", {}, h("span", { text: y.text + " " }), srcChip(p, y.text, y.p, y.supp)); })) : null,
           file ? null : h("p", { class: "say small", text: "還沒有放這張圖的截圖（回去編輯，在這張圖那一格放）。" }))));
       });
     });
@@ -3849,6 +3932,7 @@
       });
     }
     if (any) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },
+      S.mode === "pc" && !S.demo ? h("button", { class: "btn small", type: "button", "data-read-ppt": "1", text: "做成三頁簡報", "aria-label": "把這一" + W.lit.unit + "的重點排成三頁 PowerPoint", onclick: function () { openLitDeck(p); } }) : null,
       h("button", { class: "btn small", type: "button", "data-read-save": "1", text: "存成網頁檔", "aria-label": "把重點整理存成一個網頁檔（可以印成 PDF、傳給別人）", onclick: function () { saveRead(p); } }),
       h("span", { class: "say small", text: "存出去的檔沒有加密，給誰看由你決定。" })))));
     if (!any) add(rows, hint("還沒有內容：按「回去編輯」，放 PDF 自動整理，或自己寫。"));
@@ -3984,6 +4068,11 @@
         litEdit = null; render(true);
         toast(to === pass ? (pass < 3 ? "記下來了：" + C.LIT_STATUS[pass] + "。接著是第 " + (pass + 1) + " 遍，要不要讀看你。" : "記下來了：精讀") : "改回「" + (C.LIT_STATUS[to] || "還沒讀") + "」");
       } })))));
+    // 這一篇是補充資料、主文也在這裡：可以併到主文底下（v0.30.0）
+    var mainOf = C.litSuppTitle(d.title).supp ? C.litMain(S.items(), d, p.id) : null;
+    if (mainOf) add(rows, h("div", { class: "row supp-row" }, h("div", { class: "gut" }), h("div", { class: "body" },
+      h("p", { class: "say small", text: "這是「" + cut(mainOf.title || "", 50) + "」的補充資料。併過去以後圖編成 S1、S2，找圖、找方法不用在兩" + W.lit.unit + "之間跳。" }),
+      h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", "data-supp-move": "1", text: "併到主文底下", onclick: function () { litSuppMove(p); } })))));
     // 複製成引用、拿掉自動的句子
     var nAuto = (p.text.match(/・自動〕/g) || []).length, quotes = C.litQuotes(d);
     if (quotes.length || nAuto) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },

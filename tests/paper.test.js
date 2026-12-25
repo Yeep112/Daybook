@@ -271,7 +271,7 @@ test("拿掉標「自動」的句子：只拿有標的，人寫的、人勾的�
 test("圖一張一格：還是一般的字，讀寫不掉字；引用帶作者年份頁碼；BibTeX", () => {
   const text = "- Fig. 1：made-up caption 〔p.1〕\n  我：我的一句話\n  圖檔：abcdef123456\n自己加的一行\n- Fig. 2：another 〔p.2〕";
   const items = C.litFigs(text);
-  assert.deepEqual(items, [{ head: "- Fig. 1：made-up caption 〔p.1〕", note: "我的一句話", file: "abcdef123456", said: [] }, { head: "自己加的一行", note: "", file: "", said: [] }, { head: "- Fig. 2：another 〔p.2〕", note: "", file: "", said: [] }]);
+  assert.deepEqual(items, [{ head: "- Fig. 1：made-up caption 〔p.1〕", note: "我的一句話", file: "abcdef123456", said: [], parts: [] }, { head: "自己加的一行", note: "", file: "", said: [], parts: [] }, { head: "- Fig. 2：another 〔p.2〕", note: "", file: "", said: [], parts: [] }]);
   assert.equal(C.litFigsWrite(items), text);
   assert.equal(C.litFigsWrite(C.litFigs("- a\n- b")), "- a\n- b");
   items[2].note = "兩行\n變一行";
@@ -350,7 +350,7 @@ test("自動整理：拿分數高的句子、名詞放進「名詞」、圖下�
   assert.ok(auto.includes(M.LETTER.result) && auto.includes(M.LETTER.bg) && auto.includes(M.LETTER.open) && !auto.includes(M.LETTER.guide), JSON.stringify(auto));
   assert.ok(/^- RIE：reactive ion etching 〔p\.\d〕\n- RCSJ：resistively and capacitively shunted junction 〔p\.\d〕$/.test(card.terms), card.terms);
   assert.ok(card.outline.split("\n").length >= 8 && /MADE-UP FABRICATION 〔p\.\d〕/.test(card.outline));
-  assert.ok(/^- Fig\. 1：\(a\) Schematic of the made-up junction\. 〔p\.\d〕\n {2}文：/.test(card.figs), card.figs);
+  assert.ok(/^- Fig\. 1：\(a\) Schematic of the made-up junction\. 〔p\.\d〕\n {2}分圖 a：Schematic of the made-up junction\.\n(?: {2}分圖 [a-z]：.+\n)+ {2}文：/.test(card.figs), card.figs);
   const d = C.litRead(mk({ title: "x", fields: { terms: "我自己寫的名詞" } }, 1e12));
   C.litFill(d, card, { outline: true, figs: true, terms: true, picks: card.cand.filter((x) => x.auto), auto: true });
   assert.equal(d.fields.terms, "我自己寫的名詞");
@@ -359,8 +359,8 @@ test("自動整理：拿分數高的句子、名詞放進「名詞」、圖下�
   assert.ok(figs[0].said.length >= 1 && / 〔p\.\d〕$/.test(figs[0].said[0]) && C.litFigsWrite(figs) === d.fields.figs);
   assert.deepEqual(C.litRead({ title: "x", text: C.litWrite(d) }).fields, d.fields);
   // 出處
-  assert.deepEqual(C.litLine("- " + M.LETTER.result + " 〔p.2・自動〕"), { text: M.LETTER.result, p: 2, auto: true });
-  assert.deepEqual(C.litLine("自己寫的"), { text: "自己寫的", p: 0, auto: false });
+  assert.deepEqual(C.litLine("- " + M.LETTER.result + " 〔p.2・自動〕"), { text: M.LETTER.result, p: 2, auto: true, supp: false });
+  assert.deepEqual(C.litLine("自己寫的"), { text: "自己寫的", p: 0, auto: false, supp: false });
   const src = C.litSource(r.paras, M.LETTER.result, 1);
   assert.ok(src && src.hit === M.LETTER.result && src.p >= 1 && (src.before + src.after).length > 50, JSON.stringify(src));
   const cut = C.litSource(r.paras, M.LETTER.result.slice(0, 70) + "…", 9);
@@ -401,12 +401,103 @@ test("Nature 式的版面：期刊和年份從頁首讀、作者接得起來、�
 });
 
 // ---- v0.29.0：一頁三欄；圖說有分圖的拿整段標題 ----
-test("一頁三欄：三欄的句子不混、標題作者摘要（整頁寬）讀得到、頁尾的期刊認得；圖說的標題中間有句點也不切", () => {
+test("一頁三欄：三欄的句子不混、標題作者摘要（整頁寬）讀得到、頁尾的期刊認得；圖說拿第一句當標題、分圖的說明一格一格", () => {
   const T = M.three(), c = read(M.pdf(M.paper(T.doc), { deflate: true }), true).card, all = c.sents.map((x) => norm(x.text));
   T.sentences.forEach((x) => assert.ok(all.includes(norm(x)), "這一句和別欄混在一起了：" + x));
   assert.deepEqual([c.twoCol, c.title, c.authors, c.journal, c.year], [true, T.doc.title, "A. Tester, B. Sample, C. Fake", "Made-up Science 368, 534", "2036"]);
   M.ABSTRACT.forEach((x) => assert.ok(norm(c.abstract).includes(norm(x)), "摘要少了：" + x));
-  assert.deepEqual(c.figs.map((f) => [f.num, f.first]), [["1", "Device and basic characterization."], ["2", "Area scaling of the made-up junctions. vs. the made-up field."], ["3", "Subgap structure at temperatures from 30 mK to 1.5 K."]]);
+  assert.deepEqual(c.figs.map((f) => [f.num, f.first]), [["1", "Device and basic characterization."], ["2", "Area scaling of the made-up junctions vs. the made-up field."], ["3", "Subgap structure at temperatures from 30 mK to 1.5 K."]]);
+  // 分圖的說明（v0.30.0）：照順序一格一格；內文裡的「same as in (a)」不算新的一格
+  assert.deepEqual(c.figs[1].parts, [{ k: "", text: "Shown are made-up data." }, { k: "a", text: "Variation of the area with the gate, same as in (a) of the made-up reference." }, { k: "b and c", text: "The increase saturates." }]);
+  assert.deepEqual(c.figs[0].parts, []);
   // 兩欄的幾種版面照舊
   for (const s of [M.sample(true), M.sample(false), M.letter(), M.nature()]) { const d = read(M.pdf(M.paper(s.doc), { deflate: true }), true).card, got = d.sents.map((x) => norm(x.text)); s.sentences.forEach((x) => assert.ok(got.includes(norm(x)), x)); assert.equal(d.twoCol, true); }
+});
+
+// ---- v0.30.0：Science 式的三欄（標題和摘要只佔兩欄寬、圖說在圖旁邊、字母一個一個放） ----
+test("Science 式三欄：只佔兩欄寬的標題和摘要不會和第三欄混；圖佔大半的那一頁照別頁分欄；圖說整段拿出來、分圖一格一格；字和字不黏", () => {
+  const S = M.science(), c = read(M.pdf(S.pages, { deflate: true }), true).card, all = c.sents.map((x) => x.text);
+  S.sentences.forEach((x) => assert.ok(all.includes(x), "這一句不見了、混了或字黏在一起：" + x));          // 一字不差（空格也要對）
+  assert.deepEqual([c.twoCol, c.title, c.authors, c.journal, c.year], [true, S.title, S.authors, "Made-up Science 368, 534", "2036"]);
+  M.ABSTRACT.forEach((x) => assert.ok(c.abstract.includes(x), "摘要少了或混進第三欄的字：" + x));
+  assert.ok(!/switching current|differential resistance/.test(c.abstract), "摘要混進內文了");
+  assert.deepEqual(c.figs.map((f) => [f.num, f.p, f.first]), [["1", 1, "Made-up maps of the test metal."], ["2", 2, "Area scaling and the made-up profile."]]);
+  assert.deepEqual(c.figs[0].parts, [{ k: "", text: "Shown are made-up maps for two samples." }, { k: "A", text: "The first map." }, { k: "B", text: "The second map with arrows." }]);
+  assert.deepEqual(c.figs[1].parts.map((p) => p.k), ["A", "B", "C and D"]);
+  assert.ok(!/\b\d{1,2}\b.*\bS\d/.test(c.figs[1].text), "圖說裡混進刻度的數字了：" + c.figs[1].text);
+  // 分圖：三種寫法
+  const A = require("../docs/paper.js");
+  assert.ok(A.capSplit, "capSplit 要匯出來給測試用");
+  assert.deepEqual(A.capSplit("Made-up response of the made-up junction.a, Optical image, i.e., a photo. b,c, Two made-up curves."), { title: "Made-up response of the made-up junction.", parts: [{ k: "a", text: "Optical image, i.e., a photo." }, { k: "b,c", text: "Two made-up curves." }] });
+  assert.deepEqual(A.capSplit("a) Made-up image of the device. b) The made-up map. c-d) The spectra.").parts.map((p) => p.k), ["a", "b", "c-d"]);
+  assert.deepEqual(A.capSplit("Made-up curves measured at a) 300 K and b) 1.8 K on the device."), { title: "Made-up curves measured at a) 300 K and b) 1.8 K on the device.", parts: [] });
+  assert.deepEqual(A.capSplit("Made-up conductance at zero field. a\u2013d, Four made-up maps (a), (b), (c) and (d)."), { title: "Made-up conductance at zero field.", parts: [{ k: "a\u2013d", text: "Four made-up maps (a), (b), (c) and (d)." }] });
+});
+
+// ---- v0.30.0：分圖的說明、補充資料附在主文底下 ----
+test("分圖的說明是「圖」那一格裡縮排的字：讀寫不掉字；舊的筆記照讀", () => {
+  const text = "- Fig. 1：Made-up maps 〔p.2〕\n  圖說：Shown are made-up maps.\n  分圖 A：The first map.\n  分圖 C and D：Sketch of the cylinder.\n  文：As shown in Fig. 1 〔p.3〕\n  我：我的話\n  圖檔：abc123def\n- Fig. 2：Other 〔p.4〕";
+  const items = C.litFigs(text);
+  assert.deepEqual(items[0].parts, [{ k: "", text: "Shown are made-up maps." }, { k: "A", text: "The first map." }, { k: "C and D", text: "Sketch of the cylinder." }]);
+  assert.deepEqual([items[0].note, items[0].file, items[0].said, items[1].parts], ["我的話", "abc123def", ["As shown in Fig. 1 〔p.3〕"], []]);
+  assert.equal(C.litFigsWrite(items), text);
+  const card = C.litCard({ figs: [{ num: "1", p: 2, first: "Made-up maps", parts: [{ k: "", text: "Shown are made-up maps." }, { k: "A", text: "The first map." }], said: [{ text: "As shown", p: 3 }] }] });
+  assert.equal(card.figs, "- Fig. 1：Made-up maps 〔p.2〕\n  圖說：Shown are made-up maps.\n  分圖 A：The first map.\n  文：As shown 〔p.3〕");
+});
+
+test("補充資料：認得出來、找得到主文、圖編成 S 接在主文後面（出處寫補充的頁碼）、原本寫的不動、再放一次不重複", () => {
+  assert.deepEqual(C.litSuppTitle("Made-up polar order in test transistors (Supporting Information)"), { supp: true, main: "Made-up polar order in test transistors" });
+  assert.deepEqual(C.litSuppTitle("Supplementary Information for: Made-up polar order"), { supp: true, main: "Made-up polar order" });
+  assert.deepEqual(C.litSuppTitle("Made-up polar order in test transistors"), { supp: false, main: "Made-up polar order in test transistors" });
+  assert.ok(C.litIsSupp({ title: "x", figs: [{ num: "S1" }, { num: "S2" }] }) && !C.litIsSupp({ title: "x", figs: [{ num: "1" }, { num: "S1" }] }) && !C.litIsSupp({ title: "x", figs: [] }));
+  const main = mk({ title: "Made-up Polar Order in Test Transistors", authors: "Ann Tester", doi: "10.5555/madeup.9", fields: { figs: "- Fig. 1：Main figure 〔p.2〕\n  我：我寫的", mine: "我的想法" } }, 1e12);
+  const other = mk({ title: "Something else entirely made-up", fields: {} }, 1e12), suppPage = mk({ title: "Made-up polar order in test transistors (Supporting Information)", fields: { figs: "- Fig. S1：Old 〔p.3〕\n  我：補充那篇寫的\n  圖檔：abcdef1234\n自己加的一行", method: "- 補充的方法 〔p.2〕" } }, 1e12);
+  const items = [other, suppPage, main];
+  assert.equal(C.litMain(items, { title: "Made-up polar order in test transistors (Supporting Information)" }).id, main.id);
+  assert.equal(C.litMain(items, { title: "沒有關係的標題 made-up", doi: "10.5555/MADEUP.9" }).id, main.id);
+  assert.equal(C.litMain(items, { title: "Made-up polar order in test transistors (Supporting Information)" }, main.id), null);
+  assert.equal(C.litMain(items, { title: "Short" }), null);
+  // 從架構卡放進主文
+  const d = C.litRead(main), card = { figs: [{ num: "S1", p: 3, first: "Made-up spectra", parts: [{ k: "a", text: "Made-up image." }], said: [{ text: "See Fig. S1.", p: 4 }] }, { num: "2", p: 5, first: "No S in the number" }] };
+  assert.equal(C.litAddSupp(d, C.litSuppFigs(card)), 2);
+  assert.equal(d.fields.figs, "- Fig. 1：Main figure 〔p.2〕\n  我：我寫的\n- Fig. S1：Made-up spectra 〔補充 p.3〕\n  分圖 a：Made-up image.\n  文：See Fig. S1. 〔補充 p.4〕\n- Fig. S2：No S in the number 〔補充 p.5〕");
+  assert.equal(C.litAddSupp(d, C.litSuppFigs(card)), 0);
+  assert.deepEqual(C.litLine("- Fig. S1：Made-up spectra 〔補充 p.3〕"), { text: "Fig. S1：Made-up spectra", p: 3, auto: false, supp: true });
+  assert.deepEqual(C.litRead({ title: "x", text: C.litWrite(d) }).fields, d.fields);
+  // 已經放成獨立一篇的併進來：圖連我寫的話、截圖一起；別的格子接在後面；不是圖的行也留著
+  const d2 = C.litRead(main), got = C.litSuppMerge(d2, C.litRead(suppPage));
+  assert.deepEqual(got, { figs: 1, kept: 2 });
+  assert.equal(d2.fields.figs, "- Fig. 1：Main figure 〔p.2〕\n  我：我寫的\n- Fig. S1：Old 〔補充 p.3〕\n  我：補充那篇寫的\n  圖檔：abcdef1234\n（補充資料）\n自己加的一行");
+  assert.equal(d2.fields.method, "（補充資料）\n- 補充的方法 〔補充 p.2〕".replace("〔補充 p.2〕", "〔p.2〕"));
+  assert.equal(d2.fields.mine, "我的想法");
+  // 一筆最多幾個檔
+  assert.deepEqual([C.maxFiles(main.id), C.maxFiles("aaaaaaaa0f31"), C.maxFiles()], [30, 12, 12]);
+});
+
+test("三頁簡報：只把筆記裡的字換一種排法（不另外產生句子）；有截圖的圖先放；空的格子老實說", () => {
+  const a = mk({ title: "Gate-tunable made-up junctions", authors: "Ann Tester, Bo Sample", journal: "Made-up J. Phys. 12, 345", year: "2036", fields: {
+    gist: "我的結論\n- 編的一句 〔p.1・自動〕", bg: "- 編的背景 〔p.2〕", terms: "- RIE：reactive ion etching 〔p.3〕", nums: "- 420 nA at 30 mK 〔p.2〕", method: "- 編的方法 〔p.4〕",
+    figs: "- Fig. 1：沒有截圖的 〔p.2〕\n- Fig. 2：有截圖的 〔p.3〕\n  分圖 a：不放進簡報\n  我：我的話\n  圖檔：abcdef1234\n- Fig. S1：補充的 〔補充 p.5〕\n  圖檔：abcdef5678\n自己加的一行",
+    doubt: "- 編的疑點 〔p.6〕", mine: "和我的實驗的關係" } }, 1e12);
+  const names = { gist: "這篇在講什麼", bg: "為什麼要做", terms: "先認識幾個詞", nums: "發現了什麼、重要的數字", figs: "圖在說什麼", method: "怎麼做的", doubt: "還不確定的地方", mine: "和我的實驗有什麼關係" };
+  const pages = C.litSlides(C.litRead(a), names, ["支持：另一篇編的"]);
+  assert.deepEqual(pages.map((p) => p.title), ["Gate-tunable made-up junctions", "圖在說什麼、發現了什麼、重要的數字", "和我的實驗有什麼關係"]);
+  assert.equal(pages[0].sub, "Tester et al., 2036・Made-up J. Phys. 12, 345");
+  assert.deepEqual(pages[0].lines, ["・我的結論", "・編的一句 (p.1)", "", "【為什麼要做】", "・編的背景 (p.2)", "", "【先認識幾個詞】", "・RIE：reactive ion etching (p.3)"]);
+  assert.deepEqual(pages[1].lines, ["・Fig. 2：有截圖的 (p.3)", "　→ 我的話", "・Fig. S1：補充的 (補充p.5)", "", "【發現了什麼、重要的數字】", "・420 nA at 30 mK (p.2)", "", "【怎麼做的】", "・編的方法 (p.4)"]);
+  assert.deepEqual(pages[1].pics, ["abcdef1234", "abcdef5678"]);
+  assert.deepEqual(pages[2].lines, ["・和我的實驗的關係", "", "【還不確定的地方】", "・編的疑點 (p.6)", "", "【和別篇的關係】", "・支持：另一篇編的"]);
+  // 每一行都找得到筆記裡原本的字
+  const src = a.text + "\n支持：另一篇編的";
+  pages.forEach((p) => p.lines.forEach((l) => { const t = l.replace(/^[・　→ ]+/, "").replace(/ \((?:補充)?p\.\d+\)$/, ""); assert.ok(!t || /^【.*】$/.test(l) || src.includes(t), "這一行不是筆記裡的字：" + l); }));
+  const empty = C.litSlides(C.litRead(mk({ title: "x", fields: {} }, 1e12)), names, []);
+  assert.deepEqual(empty.map((p) => p.lines), [["（筆記裡這幾格還沒有寫）"], ["（筆記裡這幾格還沒有寫）"], ["（筆記裡這幾格還沒有寫）"]]);
+});
+
+test("補充資料的 PDF：認得出是補充資料、用論文的標題、圖是 S 開頭、分圖一格一格", () => {
+  const c = read(M.pdf(M.supp("Evidence for a made-up edge current in made-up metal"), { deflate: true })).card;
+  assert.equal(c.title, "Evidence for a made-up edge current in made-up metal (Supporting Information)");
+  assert.ok(C.litIsSupp(c));
+  assert.deepEqual(c.figs.map((f) => [f.num, f.first, f.parts.map((p) => p.k)]), [["S1", "Made-up spectra of the test metal.", ["a", "b"]], ["S2", "Made-up curves measured at 1.8 K on the second device.", []]]);
+  assert.ok(!C.litIsSupp(read(M.pdf(M.science().pages, { deflate: true })).card));
 });

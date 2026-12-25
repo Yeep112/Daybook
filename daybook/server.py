@@ -537,6 +537,21 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError, ValueError) as e:
                 return self._json({"error": f"簡報做不出來：{e}"}, 500)
             return self._send(200, data, slides.TYPE, {"X-Daybook-Notes": str(count)})
+        if path == "/api/pptx-lit":                            # 一篇文獻三頁（v0.30.0）：字是畫面照筆記排好送來的；圖只能是那一篇自己附的截圖
+            it = st.store.map.get(body.get("id")) if isinstance(body.get("id"), str) else None
+            if not it or it.get("x") or it.get("t") != "page" or not re.match(r"^lit[0-9a-z]{16}$", it["id"]):
+                return self._json({"error": "找不到這一篇"}, 404)
+            shots = {}
+            for f in it.get("files") or []:
+                if os.path.splitext(f.get("n") or "")[1].lower() in (".jpg", ".jpeg", ".png") and not files.is_link(st.store.folder, f["id"]):
+                    full = files.find(st.store.folder, f["id"])
+                    if full:
+                        shots[f["id"]] = full
+            try:
+                data = slides.build_pages(body.get("pages"), shots, it.get("title") or "", look=template.current() if body.get("look") else None)
+            except (OSError, ValueError) as e:
+                return self._json({"error": f"簡報做不出來：{e}"}, 500)
+            return self._send(200, data, slides.TYPE)
         if path == "/api/template":                            # 簡報的範本：{name, data}；沒有 data → 不用了
             try:
                 st.set_template(body.get("name"), base64.b64decode(body.get("data") or "", validate=True))

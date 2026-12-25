@@ -35,10 +35,10 @@ import time
 
 from . import files
 
-FORMAT = 7                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）。舊的檔照讀
+FORMAT = 8                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
-MAX_FILES, MAX_NAME = 12, 120
+MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
 PREFIX, SUFFIX = "daybook-", ".jsonl"
 TYPES = ("todo", "note", "page")
 KINDS = ("log", "exp", "idea", "meet", "lit")
@@ -89,10 +89,18 @@ def file_name(v) -> str:
     return (t[:MAX_NAME - len(ext)] + ext if len(t) > MAX_NAME else t) or "檔案"
 
 
-def _files(raw) -> list:
-    out, seen = [], set()
+_LIT = re.compile(r"^lit[0-9a-z]{16}$")
+
+
+def max_files(item_id) -> int:
+    """一筆最多幾個檔：文獻的那一頁 30 個，其他 12 個。和 core.js 的 maxFiles 一樣。"""
+    return MAX_LIT_FILES if isinstance(item_id, str) and _LIT.match(item_id) else MAX_FILES
+
+
+def _files(raw, item_id=None) -> list:
+    out, seen, top = [], set(), max_files(item_id)
     for f in raw if isinstance(raw, list) else []:
-        if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not _ID.match(f["id"]) or f["id"] in seen or len(out) >= MAX_FILES:
+        if not isinstance(f, dict) or not isinstance(f.get("id"), str) or not _ID.match(f["id"]) or f["id"] in seen or len(out) >= top:
             continue
         seen.add(f["id"])
         s = f.get("s")
@@ -192,7 +200,7 @@ def clean(raw):
         date = _ymd(raw.get("date"))
         hm = raw.get("time")
         pics = _pics(raw.get("pics"))
-        files = _files(raw.get("files"))
+        files = _files(raw.get("files"), raw.get("id"))
         if not (text or pics or files) or not date or not (isinstance(hm, str) and _HM.match(hm)):
             return None
         out.update(text=text, date=date, time=hm, kind=raw.get("kind") if raw.get("kind") in KINDS else "log", tags=tags)
@@ -207,7 +215,7 @@ def clean(raw):
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
         pics = _pics(raw.get("pics"))
-        files = _files(raw.get("files"))
+        files = _files(raw.get("files"), raw.get("id"))
         if not title and not text.strip() and not pics and not files:
             return None
         out.update(title=title, text=text, pin=bool(raw.get("pin")), tags=tags)

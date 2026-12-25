@@ -19,6 +19,21 @@ function pdf(pages, opt) {
     let s = "";
     lines.forEach((l) => {
       const t = l.text.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+      const esc = (u) => u.replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
+      if (l.track) {                                               // 字距拉得很開的一塊（圖上的「A　　　B」）
+        s += "BT /F1 " + l.size + " Tf " + l.track + " Tc 1 0 0 1 " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm (" + t + ") Tj 0 Tc ET\n";
+        return;
+      }
+      if (l.spread) {                                              // 每個字母各放一次、字距很大再拉回來；只有「上一個字的最後一個字母＋下一個字的第一個字母」放在一起（有的期刊這樣排）
+        const parts = [];
+        l.text.split(" ").forEach((w, i, all) => {
+          const cs = w.split("");
+          if (i) cs[0] = parts.pop() + cs[0];
+          cs.forEach((c) => parts.push(c));
+        });
+        s += "BT /F1 1 Tf 0.24 Tc " + l.size + " 0 0 " + l.size + " " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm [" + parts.map((q) => "(" + esc(q) + ") 240").join(" ") + "] TJ 0 Tc ET\n";
+        return;
+      }
       s += "BT /" + (l.bold ? "F2" : "F1") + " " + l.size + " Tf 1 0 0 1 " + l.x.toFixed(2) + " " + l.y.toFixed(2) + " Tm (" + t + ") Tj ET\n";
     });
     let stream = Buffer.from(s, "latin1"), filter = "";
@@ -209,8 +224,69 @@ function nature() {
 function three() {
   const s = sample(false), d = s.doc;
   d.cols = 3; d.head = "Tester et al., Made-up Science 368, 534-537 (2036) 1 May 2036";
-  d.body.forEach((b) => { if (b.fig === 2) b.cap = "Area scaling of the made-up junctions. vs. the made-up field. (a) Variation of the area. (b) The increase saturates."; });
+  d.body.forEach((b) => { if (b.fig === 2) b.cap = "Area scaling of the made-up junctions vs. the made-up field. Shown are made-up data. (a) Variation of the area with the gate, same as in (a) of the made-up reference. (b and c) The increase saturates."; });
   return s;
 }
 
-module.exports = { pdf, paper, sample, sop, letter, nature, three, LETTER, wrap, KEY, ABSTRACT, CAPS };
+/**
+ * Science 式的版面（v0.30.0，照公開論文的版面編的，內容是編的），直接回傳每一頁的字：
+ * 第一頁：標題兩行、作者、摘要只佔左邊兩欄寬，第三欄從頁首就是內文；左、中兩欄的內文在摘要下面；最下面一則跨中、右兩欄的圖說。
+ * 第二頁：上半是圖（刻度的數字落在欄間、一塊拉得很開的「AB」），圖說排在圖的右邊（寬度不照欄走）、同一列夾著刻度；下半三欄內文。
+ * 內文每個字母各放一次（spread），字和字中間的空格是字距留出來的。
+ */
+function science() {
+  const f = filler(90, 23), CW3 = (W - LEFT * 2 - GAP * 2) / 3, X = [LEFT, LEFT + CW3 + GAP, LEFT + (CW3 + GAP) * 2], wB = Math.floor(CW3 / 4.5), pages = [[], []], sentences = [];
+  const title = ["Evidence for a made-up edge current", "in made-up metal"], authors = "A. Tester, B. Sample, C. Fake";
+  const caps = [
+    "Fig. 1. Made-up maps of the test metal. Shown are made-up maps for two samples. (A) The first map. (B) The second map with arrows.",
+    "Fig. 2. Area scaling and the made-up profile. (A) Variation of the made-up area in five samples. (B) The increase saturates above 6 mT. (C and D) Sketch of the made-up cylinder."
+  ];
+  const paras = [f.slice(0, 5).concat([KEY.goal]), f.slice(5, 11), [KEY.result[0]].concat(f.slice(11, 16)), f.slice(16, 22), [KEY.result[1]].concat(f.slice(22, 27)), f.slice(27, 33), [KEY.open].concat(f.slice(33, 38)), f.slice(38, 44), f.slice(44, 50), f.slice(50, 55).concat([KEY.concl])];
+  paras.forEach((ps) => ps.forEach((x) => sentences.push(x)));
+  const lines = [];
+  paras.forEach((ps) => wrap(ps.join(" "), wB).forEach((t, i) => lines.push({ t, first: i === 0 })));
+  let k = 0;
+  const fill = (pg, x, yTop, yBot) => { for (let y = yTop; y >= yBot && k < lines.length; y -= 11, k++) pg.push({ x: x + (lines[k].first ? 9 : 0), y, size: 9, text: lines[k].t, spread: true }); };
+  const p1 = pages[0], p2 = pages[1];
+  p1.push({ x: LEFT, y: H - 60, size: 7, text: "RESEARCH", bold: true }, { x: LEFT, y: H - 84, size: 8, text: "MADE-UP PHYSICS", bold: true });
+  p1.push({ x: LEFT, y: H - 108, size: 18, text: title[0], bold: true }, { x: LEFT, y: H - 129, size: 18, text: title[1], bold: true });
+  p1.push({ x: LEFT, y: H - 150, size: 8, text: authors, bold: true });
+  let ya = H - 170;
+  wrap(ABSTRACT.join(" "), 78).forEach((t) => { p1.push({ x: LEFT, y: ya, size: 8, text: t }); ya -= 10.4; });
+  // 讀的順序：左欄（摘要下面）→ 中欄 → 右欄（從頁首到圖說上面）→ 第二頁
+  fill(p1, X[0], ya - 18, 70); fill(p1, X[1], ya - 18, 150); fill(p1, X[2], H - 62, 150);
+  let yc = 126;
+  wrap(caps[0], Math.floor((CW3 * 2 + GAP) / 4)).forEach((t, i) => { p1.push({ x: X[1], y: yc, size: 8, text: t, bold: i === 0 }); yc -= 10; });
+  p1.push({ x: LEFT, y: 30, size: 7, text: "Tester et al., Made-up Science 368, 534-537 (2036) 1 May 2036 1 of 2" });
+  // 第二頁的圖：刻度落在兩條欄間上，一塊拉開的「AB」
+  for (let r = 0; r < 14; r++) {
+    p2.push({ x: X[0] + 12, y: H - 70 - r * 21, size: 6, text: String(70 - r * 5) }, { x: X[1] - 13, y: H - 73 - r * 21, size: 6, text: (6.5 - r * 0.5).toFixed(1) }, { x: X[1] + 40, y: H - 76 - r * 21, size: 6, text: "S" + (r + 1) });
+    if (r % 2) p2.push({ x: X[2] - 14, y: H - 79 - r * 21, size: 6, text: String(r) });
+  }
+  p2.push({ x: X[0] + 2, y: H - 66, size: 10, text: "AB", track: 150 });
+  let y2 = H - 70;
+  wrap(caps[1], 36).forEach((t, i) => { p2.push({ x: X[2] - 14 + 26, y: y2, size: 8, text: t, bold: i === 0 }); y2 -= 10.5; });
+  fill(p2, X[0], 400, 70); fill(p2, X[1], 400, 70); fill(p2, X[2], 400, 70);
+  p2.push({ x: LEFT, y: 30, size: 7, text: "Tester et al., Made-up Science 368, 534-537 (2036) 1 May 2036 2 of 2" });
+  if (k < lines.length) throw new Error("science(): 內文放不完，少了 " + (lines.length - k) + " 行");
+  return { pages, sentences, title: title.join(" "), authors, caps };
+}
+
+/** 補充資料的檔（v0.30.0，內容是編的）：最大的字是「Supporting Information」，下一行才是論文的標題；圖叫 Figure S1、S2。→ 每一頁的字 */
+function supp(mainTitle) {
+  const pg = [], f = filler(8, 31);
+  let y = H - 80;
+  pg.push({ x: 72, y, size: 18, text: "Supporting Information", bold: true }); y -= 30;
+  pg.push({ x: 72, y, size: 12, text: mainTitle, bold: true }); y -= 22;
+  pg.push({ x: 72, y, size: 10, text: "A. Tester, B. Sample, C. Fake" }); y -= 30;
+  wrap(f.slice(0, 4).join(" "), 92).forEach((t) => { pg.push({ x: 72, y, size: 10, text: t }); y -= 12; });
+  y -= 60;
+  wrap("Figure S1. Made-up spectra of the test metal. a) Made-up image of the device. b) The made-up map of the same area.", 92).forEach((t) => { pg.push({ x: 72, y, size: 10, text: t }); y -= 12; });
+  y -= 18;
+  wrap(f.slice(4, 8).join(" ") + " The made-up spectra in Figure S1 confirm the quality of the test metal.", 92).forEach((t) => { pg.push({ x: 72, y, size: 10, text: t }); y -= 12; });
+  y -= 60;
+  wrap("Figure S2. Made-up curves measured at 1.8 K on the second device.", 92).forEach((t) => { pg.push({ x: 72, y, size: 10, text: t }); y -= 12; });
+  return [pg];
+}
+
+module.exports = { pdf, paper, sample, sop, letter, nature, three, science, supp, LETTER, wrap, KEY, ABSTRACT, CAPS };

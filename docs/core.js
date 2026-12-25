@@ -21,7 +21,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 7;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）
+  var FORMAT = 8;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個
   var TYPES = ["todo", "note", "page"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -37,7 +37,7 @@
     { id: "month", name: "每月" }
   ];
   var WEEKDAYS = ["日", "一", "二", "三", "四", "五", "六"];
-  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12, cap: 200, files: 12, fname: 120, fbytes: 200 * 1048576 };
+  var MAX = { todo: 500, text: 20000, title: 120, tags: 20, by: 40, pics: 12, cap: 200, files: 12, litFiles: 30, fname: 120, fbytes: 200 * 1048576 };
   var DAY_MS = 86400000;
 
   // ---------------------------------------------------------------- 日期（一律用「YYYY-MM-DD」字串，不跨時區）
@@ -213,10 +213,12 @@
     var t = str(v, 400).replace(/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069\\/:*?"<>|]/g, "_").trim(), dot = t.lastIndexOf("."), ext = dot > 0 && t.length - dot <= 12 ? t.slice(dot) : "";
     return (t.length > MAX.fname ? t.slice(0, MAX.fname - ext.length) + ext : t) || "檔案";      // 太長的留住副檔名
   }
-  function cleanFiles(list) {
-    var out = [], seen = {};
+  /** 一筆最多幾個檔：文獻的那一頁 30 個（主文、補充資料的 PDF 加每張圖的截圖），其他 12 個。store.py 的 max_files 要一樣。 */
+  function maxFiles(id) { return /^lit[0-9a-z]{16}$/.test(id || "") ? MAX.litFiles : MAX.files; }
+  function cleanFiles(list, id) {
+    var out = [], seen = {}, top = maxFiles(id);
     (Array.isArray(list) ? list : []).forEach(function (f) {
-      if (!f || typeof f !== "object" || !okId(f.id) || seen[f.id] || out.length >= MAX.files) return;
+      if (!f || typeof f !== "object" || !okId(f.id) || seen[f.id] || out.length >= top) return;
       seen[f.id] = 1;
       out.push({ id: f.id, n: cleanName(f.n), s: isInt(f.s, 1, 1e13) ? f.s : 0 });
     });
@@ -269,7 +271,7 @@
     } else if (o.t === "note") {
       o.text = str(raw.text, MAX.text).trim();
       var pics = cleanPics(raw.pics);
-      var files = cleanFiles(raw.files);
+      var files = cleanFiles(raw.files, o.id);
       if (!o.text && !pics.length && !files.length) return null;
       if (pics.length) o.pics = pics;
       if (files.length) o.files = files;
@@ -283,7 +285,7 @@
       o.title = str(raw.title, MAX.title).trim();
       o.text = str(raw.text, MAX.text);
       var shots = cleanPics(raw.pics);
-      var docs = cleanFiles(raw.files);
+      var docs = cleanFiles(raw.files, o.id);
       if (!o.title && !o.text.trim() && !shots.length && !docs.length) return null;
       o.pin = !!raw.pin;
       if (shots.length) o.pics = shots;
@@ -1079,7 +1081,8 @@
     // 架構：主文沒有小標時用每段的第一句；有小標的接在後面（例如只有補充資料有小標）
     var outline = (c.topics || []).slice(0, (c.outline || []).length ? 16 : 12).map(function (x) { return line(cutTo(x.text, 160), x.p); }).concat((c.outline || []).slice(0, 40).map(function (x) { return (x.level > 1 ? "  " : "") + line(x.name, x.p); }));
     // 圖：圖說，下面縮排「文：」是內文講到這張圖的句子
-    var figs = (c.figs || []).slice(0, 30).map(function (x) { return [line("Fig. " + x.num + "：" + cutTo(x.first || x.text, 200), x.p)].concat((x.said || []).slice(0, 2).map(function (s) { return "  文：" + cutTo(String(s.text).replace(/\s+/g, " ").trim(), 320) + " 〔p." + s.p + "〕"; })).join("\n"); });
+    // 再下面縮排「圖說：」（標題後面的說明）、「分圖 a：」（每一張分圖在畫什麼，v0.30.0）：都是照圖說抄的
+    var figs = (c.figs || []).slice(0, 30).map(function (x) { return [line("Fig. " + x.num + "：" + cutTo(x.first || x.text, 200), x.p)].concat((x.parts || []).slice(0, 12).map(function (q) { return "  " + (q.k ? "分圖 " + String(q.k).replace(/[：:\s]+/g, " ").trim().slice(0, 14) : "圖說") + "：" + cutTo(String(q.text).replace(/\s+/g, " ").trim(), 280); })).concat((x.said || []).slice(0, 2).map(function (s) { return "  文：" + cutTo(String(s.text).replace(/\s+/g, " ").trim(), 320) + " 〔p." + s.p + "〕"; })).join("\n"); });
     var terms = (c.terms || []).slice(0, 20).map(function (x) { return line(x.abbr + "：" + x.full, x.p); });
     var cand = [], seen = {};
     LIT_FACETS.forEach(function (fc) {
@@ -1127,6 +1130,104 @@
     });
     return out.join("\n");
   }
+  // ---- 補充資料附在主文那一篇底下（v0.30.0）：還是一般的字，圖編成 S1、S2，出處寫「〔補充 p.N〕」 ----
+  var SUPP_TAIL = /\s*[(（]\s*(?:supporting|supplementa(?:ry|l))\s+(?:information|materials?|data)\s*[)）]\s*$/i, SUPP_HEAD = /^(?:supporting|supplementa(?:ry|l))\s+(?:information|materials?|data)(?:\s+(?:for|to|of))?\s*[:：\u2014\u2013-]?\s*/i;
+  /** 標題 → { supp: 看起來是不是補充資料, main: 拿掉「(Supporting Information)」「Supplementary Information for」以後的標題 } */
+  function litSuppTitle(t) {
+    t = String(t || "").trim();
+    var main = t.replace(SUPP_TAIL, "").replace(SUPP_HEAD, "").trim();
+    return { supp: main !== t, main: main };
+  }
+  /** 架構卡看起來是不是補充資料：標題寫了，或是圖全部是 S 開頭的編號（兩張以上）。 */
+  function litIsSupp(card) {
+    var figs = (card && card.figs) || [];
+    return litSuppTitle(card && card.title).supp || (figs.length >= 2 && figs.every(function (x) { return /^S/i.test(String(x.num)); }));
+  }
+  /** 這份補充資料（f：{ title, doi, arxiv }）的主文是哪一篇：DOI 或 arXiv 編號一樣，或標題一樣（拿掉補充資料那幾個字、不分大小寫和標點）。skip：不要找到自己。找不到 → null。 */
+  function litMain(items, f, skip) {
+    function key(t) { return litSuppTitle(t).main.toLowerCase().replace(/[^a-z0-9\u00c0-\uffff]/g, ""); }
+    var want = key(f && f.title), doi = String((f && f.doi) || "").trim().toLowerCase(), ax = String((f && f.arxiv) || "").trim().toLowerCase().replace(/v\d+$/, ""), hit = null;
+    (items || []).forEach(function (it) {
+      if (hit || !it || it.x || !isLit(it.id) || it.id === skip) return;
+      var d = litRead(it);
+      if (litSuppTitle(d.title).supp) return;                                // 別的補充資料不算主文
+      if ((doi && String(d.doi || "").trim().toLowerCase() === doi) || (ax && String(d.arxiv || "").trim().toLowerCase().replace(/v\d+$/, "") === ax) || (want.length >= 12 && key(d.title) === want)) hit = it;
+    });
+    return hit;
+  }
+  /** 一張圖那一行開頭的編號：「- Fig. S3：…」→ "S3"；不是圖 → ""。 */
+  function figNo(head) { var m = /^\s*(?:-\s+)?Fig\.\s*([A-Za-z]?\d{1,3})\s*[：:]/.exec(String(head || "")); return m ? m[1].toUpperCase() : ""; }
+  function suppNo(n) { n = String(n || "").toUpperCase(); return /^S/.test(n) ? n : "S" + n.replace(/^[A-Z]/, ""); }
+  /**
+   * 把補充資料的圖放進主文那一篇（d 是主文的 litRead，直接改）。figs：[{ head, note, file, said, parts }]（litFigs 的樣子）。
+   * 編號沒有 S 的補上 S；出處的「〔p.N〕」改成「〔補充 p.N〕」（那是補充資料那個檔的頁碼）。主文已經有同一個編號的不重複放，原本寫的字不動。→ 放了幾張。
+   */
+  function litAddSupp(d, figs) {
+    var have = {}, old = String(d.fields.figs || "").replace(/\s+$/, ""), add = [];
+    litFigs(old).forEach(function (x) { var n = figNo(x.head); if (n) have[n] = 1; });
+    function mark(l) { return String(l).replace(/〔p\.(\d+)((?:・自動)?)〕\s*$/, "〔補充 p.$1$2〕"); }
+    (figs || []).forEach(function (x) {
+      var n = figNo(x.head);
+      if (!n) return;
+      var s = suppNo(n);
+      if (have[s]) return;
+      have[s] = 1;
+      add.push({ head: mark(String(x.head).replace(/^(\s*(?:-\s+)?Fig\.\s*)[A-Za-z]?\d{1,3}/, "$1" + s)), note: x.note || "", file: x.file || "", parts: x.parts || [], said: (x.said || []).map(mark) });
+    });
+    if (add.length) d.fields.figs = (old ? old + "\n" : "") + litFigsWrite(add);
+    return add.length;
+  }
+  /** 架構卡（paper.js 讀補充資料那個檔的結果）→ litAddSupp 要的樣子。 */
+  function litSuppFigs(card) { return litFigs(litCard({ figs: (card && card.figs) || [] }).figs); }
+  /**
+   * 已經放成獨立一篇的補充資料併進主文（dm、ds 是兩篇的 litRead，直接改 dm）：圖照 litAddSupp；其他格子有寫字的，接在主文同一格後面、前面加一行「（補充資料）」。
+   * 一個字都不少。→ { figs: 放了幾張, kept: 接過去幾格 }
+   */
+  function litSuppMerge(dm, ds) {
+    var out = { figs: litAddSupp(dm, litFigs(ds.fields.figs || "")), kept: 0 }, moved = {};
+    litFigs(dm.fields.figs || "").forEach(function (x) { var n = figNo(x.head); if (n) moved[n] = 1; });
+    var left = litFigs(ds.fields.figs || "").filter(function (x) { var n = figNo(x.head); return !n; });          // 「圖」那一格裡不是圖的行：照樣留著
+    LIT.forEach(function (f) {
+      var t = f.id === "figs" ? litFigsWrite(left) : String(ds.fields[f.id] || "").replace(/\s+$/, "");
+      if (!t.trim()) return;
+      var old = String(dm.fields[f.id] || "").replace(/\s+$/, "");
+      dm.fields[f.id] = (old ? old + "\n" : "") + "（補充資料）\n" + t;
+      out.kept++;
+    });
+    return out;
+  }
+  /**
+   * 一篇文獻 → 三頁簡報要放的字（v0.30.0）：[{ title, sub, lines, pics }]。只是把筆記裡的字換一種排法，不另外產生句子。
+   * 第一頁：這篇在講什麼（一句話結論、背景、名詞）；第二頁：圖和數字（有放截圖的前兩張圖、關鍵數字、方法）；第三頁：和我的關係（我的想法、存疑、和別篇的關係）。
+   * names：每一格在畫面上叫什麼（words.js 的 lit.plain）；links：["支持：標題"]。出處寫成「(p.3)」「(補充p.3)」，「・自動」拿掉。
+   */
+  function litSlides(d, names, links) {
+    names = names || {};
+    function rows(k, n) {
+      return String(d.fields[k] || "").split("\n").filter(function (l) { return l.trim(); }).slice(0, n).map(function (l) { var x = litLine(l); return "・" + x.text + pg(x); });
+    }
+    function pg(x) { return x.p ? " (" + (x.supp ? "補充" : "") + "p." + x.p + ")" : ""; }          // 半形括號、中間不留空格：簡報折行時頁碼不會被切成兩行
+    function part(k, n, out) { var r = rows(k, n); if (r.length) { if (out.length) out.push(""); out.push("【" + (names[k] || k) + "】"); r.forEach(function (x) { out.push(x); }); } }
+    var who = litWho(d), yr = (/\d{4}/.exec(d.year || "") || [""])[0], sub = [who, yr].filter(Boolean).join(", "), title = String(d.title || "（沒有標題）");
+    var a = [], b = [], c = [], pics = [];
+    rows("gist", 4).forEach(function (x) { a.push(x); });
+    part("bg", 3, a); part("terms", 5, a);
+    var figs = litFigs(d.fields.figs || "").filter(function (x) { return figNo(x.head); }), shown = figs.filter(function (x) { return x.file; }).slice(0, 2);
+    (shown.length ? shown : figs.slice(0, 2)).forEach(function (x) {
+      var cap = litLine(x.head);
+      b.push("・" + cap.text + pg(cap));
+      if (x.note) b.push("　→ " + x.note);
+      if (x.file) pics.push(x.file);
+    });
+    part("nums", 6, b); part("method", 2, b);
+    rows("mine", 6).forEach(function (x) { c.push(x); });
+    part("doubt", 4, c);
+    if (links && links.length) { if (c.length) c.push(""); c.push("【和別篇的關係】"); links.slice(0, 5).forEach(function (l) { c.push("・" + l); }); }
+    var empty = "（筆記裡這幾格還沒有寫）";
+    return [{ title: title, sub: [sub, d.journal].filter(Boolean).join("・"), lines: a.length ? a : [empty], pics: [] },
+      { title: (names.figs || "圖") + "、" + (names.nums || "關鍵數字"), sub: sub, lines: b.length ? b : [empty], pics: pics },
+      { title: names.mine || "和我的關係", sub: sub, lines: c.length ? c : [empty], pics: [] }];
+  }
   /** 拿掉標「自動」的句子（自動整理放的，人沒有另外勾過）：直接改 d，回傳拿掉幾句。 */
   function litDropAuto(d) {
     var n = 0;
@@ -1139,7 +1240,7 @@
     return n;
   }
   /**
-   * 「圖」那一格 → 一張圖一項：[{ head: 那一行原本的字, note: 我的一句話, file: 截圖的檔案代號 }]。
+   * 「圖」那一格 → 一張圖一項：[{ head: 那一行原本的字, note: 我的一句話, file: 截圖的檔案代號, said: 內文講到它的句子, parts: [{ k: "a"（""＝標題後面的說明）, text }] }]。
    * 還是一般的字：圖說那一行下面縮排的「我：…」「圖檔：…」。別的行原樣當成一項，一個字都不少。
    */
   function litFigs(text) {
@@ -1149,7 +1250,8 @@
       if (cur && (m = /^\s+我[：:]\s?(.*)$/.exec(l)) && !cur.note) { cur.note = m[1]; return; }
       if (cur && (m = /^\s+文[：:]\s?(.+)$/.exec(l))) { cur.said.push(m[1].replace(/\s+$/, "")); return; }
       if (cur && (m = /^\s+圖檔[：:]\s*([0-9a-z]{6,40})\s*$/i.exec(l)) && !cur.file) { cur.file = m[1]; return; }
-      out.push(cur = { head: l.replace(/\s+$/, ""), note: "", file: "", said: [] });
+      if (cur && (m = /^\s+(?:分圖\s*([^：:]{1,14}?)|圖說)\s*[：:]\s?(.+)$/.exec(l))) { cur.parts.push({ k: (m[1] || "").trim(), text: m[2].replace(/\s+$/, "") }); return; }
+      out.push(cur = { head: l.replace(/\s+$/, ""), note: "", file: "", said: [], parts: [] });
     });
     return out;
   }
@@ -1158,6 +1260,7 @@
     items.forEach(function (x) {
       if (!String(x.head || "").trim()) return;
       out.push(x.head);
+      (x.parts || []).forEach(function (q) { if (String(q.text || "").trim()) out.push("  " + (q.k ? "分圖 " + q.k : "圖說") + "：" + String(q.text).replace(/\s+/g, " ").trim()); });
       (x.said || []).forEach(function (t) { if (String(t).trim()) out.push("  文：" + String(t).replace(/\s+/g, " ").trim()); });
       if (String(x.note || "").trim()) out.push("  我：" + String(x.note).replace(/\s+/g, " ").trim());
       if (x.file) out.push("  圖檔：" + x.file);
@@ -1174,7 +1277,7 @@
     LIT.forEach(function (f) {
       if (f.id === "outline" || f.id === "figs" || f.id === "read") return;
       String(d.fields[f.id] || "").split("\n").forEach(function (l) {
-        var m = /\s*〔p\.(\d+)(?:・自動)?〕\s*$/.exec(l), body = (m ? l.slice(0, m.index) : l).replace(/^\s*-\s+/, "").trim();
+        var m = /\s*〔(?:補充 )?p\.(\d+)(?:・自動)?〕\s*$/.exec(l), body = (m ? l.slice(0, m.index) : l).replace(/^\s*-\s+/, "").trim();
         if (!body) return;
         var src = [who, yr, m ? "p." + m[1] : ""].filter(Boolean).join(", ");
         out.push({ field: f.id, text: body, p: m ? Number(m[1]) : 0, cite: body + (src ? "（" + src + "）" : "") });
@@ -1256,10 +1359,10 @@
     });
     return out;
   }
-  /** 一行筆記 → { text, p, auto }：後面的「〔p.3〕」「〔p.3・自動〕」拆出來（沒有就 p = 0）。閱讀畫面用它標出處。 */
+  /** 一行筆記 → { text, p, auto, supp }：後面的「〔p.3〕」「〔p.3・自動〕」「〔補充 p.3〕」（補充資料那個檔的第 3 頁）拆出來（沒有就 p = 0）。閱讀畫面用它標出處。 */
   function litLine(l) {
-    var m = /\s*〔p\.(\d+)(・自動)?〕\s*$/.exec(String(l || ""));
-    return { text: (m ? l.slice(0, m.index) : String(l || "")).replace(/^\s*-\s+/, "").trim(), p: m ? Number(m[1]) : 0, auto: !!(m && m[2]) };
+    var m = /\s*〔(補充 )?p\.(\d+)(・自動)?〕\s*$/.exec(String(l || ""));
+    return { text: (m ? l.slice(0, m.index) : String(l || "")).replace(/^\s*-\s+/, "").trim(), p: m ? Number(m[2]) : 0, auto: !!(m && m[3]), supp: !!(m && m[1]) };
   }
   /**
    * 在 PDF 的段落裡找這一句的原文：→ { p, before, hit, after }（那一段，hit 是這一句）；找不到 → null。
@@ -1276,7 +1379,7 @@
         if (at < 0) continue;
         var end = at + key.length;
         if (pass || /…$/.test(norm(text))) { var stop = t.slice(end).search(/[.!?](?:\s|$)/); end = stop < 0 ? t.length : end + stop + 1; }
-        return { p: list[i].p, before: t.slice(Math.max(0, at - 700), at), hit: t.slice(at, end), after: t.slice(end, end + 700) };
+        return { p: list[i].p, src: list[i].src || "", before: t.slice(Math.max(0, at - 700), at), hit: t.slice(at, end), after: t.slice(end, end + 700) };
       }
     }
     return null;
@@ -1589,7 +1692,7 @@
     } else {
       patch.text = text;
       if ((now.pics || copy.pics)) patch.pics = cleanPics((now.pics || []).concat(copy.pics || []));
-      if ((now.files || copy.files)) patch.files = cleanFiles((now.files || []).concat(copy.files || []));
+      if ((now.files || copy.files)) patch.files = cleanFiles((now.files || []).concat(copy.files || []), now.id);
       [copy.caps, now.caps].forEach(function (c) { for (k in c || {}) caps[k] = c[k]; });
       patch.caps = caps;
     }
@@ -1760,7 +1863,8 @@
     LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
-    FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX,
+    FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
+    litSlides: litSlides, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,

@@ -308,7 +308,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 7]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 8]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -884,7 +884,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [7, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [8, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1797,7 +1797,7 @@ async function litFlow(kind, browser, base) {
     await page.setInputFiles(".dialog [data-lit-pdf]", { name: "letter.pdf", mimeType: "application/pdf", buffer: M.pdf(M.paper(M.letter().doc), { deflate: true, objstm: true }) });
     await until(page, () => /自動整理好了/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
     const lt = await byTitle("Anisotropic made-up");
-    eq(label + "：快報的版面：名詞、背景、圖下面的內文都整理進去；DOI 沒有抓成放資料的", [/^- RIE：reactive ion etching 〔p\.\d〕\n- RCSJ：/.test(lt.fields.terms), /intensively investigated[^\n]*・自動〕/.test(lt.fields.bg), /^- Fig\. 1：\(a\) Schematic[^\n]*\n {2}文：/.test(lt.fields.figs), lt.doi, /150 mT/.test(lt.fields.nums), /BLG|GHz/.test(lt.fields.outline)], [true, true, true, "", true, false]);
+    eq(label + "：快報的版面：名詞、背景、圖下面的內文都整理進去；DOI 沒有抓成放資料的", [/^- RIE：reactive ion etching 〔p\.\d〕\n- RCSJ：/.test(lt.fields.terms), /intensively investigated[^\n]*・自動〕/.test(lt.fields.bg), /^- Fig\. 1：\(a\) Schematic[^\n]*\n(?: {2}分圖 [^\n]*\n)* {2}文：/.test(lt.fields.figs), lt.doi, /150 mT/.test(lt.fields.nums), /BLG|GHz/.test(lt.fields.outline)], [true, true, true, "", true, false]);
     await until(page, () => document.getElementById("toast").hidden);
     await tapOn('[data-read-mode="read"]');
     await page.waitForSelector(".rows.read");
@@ -1841,6 +1841,67 @@ async function litFlow(kind, browser, base) {
     }
     await tapOn('[data-read-mode="edit"]');
     await page.waitForSelector(".passes");
+
+    // ---- v0.30.0：一頁三欄（Science 式）、分圖的說明、補充資料附在主文底下
+    const sci = M.science();
+    await until(page, () => document.getElementById("toast").hidden);
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.click('.dialog [data-auto="1"]');
+    await until(page, () => document.querySelector('.dialog [data-auto="1"]').getAttribute("aria-pressed") === "true");
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "three-columns.pdf", mimeType: "application/pdf", buffer: M.pdf(sci.pages, { deflate: true }) });
+    await until(page, () => /自動整理好了/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
+    const sc = await byTitle("made-up edge current");
+    eq(label + "：三欄的論文：標題、作者、期刊、年份讀對，兩張圖都在，分圖一格一格", [sc.title, sc.authors, sc.journal, sc.year, (sc.fields.figs.match(/^- Fig\. /gm) || []).length, /\n {2}圖說：Shown are made-up maps for two samples\.\n {2}分圖 A：The first map\.\n {2}分圖 B：/.test(sc.fields.figs), /分圖 C and D：Sketch of the made-up cylinder\./.test(sc.fields.figs)],
+      [sci.title, sci.authors, "Made-up Science 368, 534", "2036", 2, true, true]);
+    ok(label + "：三欄的句子沒有左右混、字沒有黏在一起", sc.fields.gist.includes(M.KEY.concl) && sc.fields.nums.includes(M.KEY.result[0]) && sc.fields.nums.includes(M.KEY.result[1]) && !/[a-z]{24,}/.test(sc.fields.gist + sc.fields.bg + sc.fields.nums));
+    eq(label + "：分圖的說明預設收起來", [await page.locator('.fig-cell[data-fig="0"] details.fig-parts').count(), await page.locator('.fig-cell[data-fig="0"] details.fig-parts[open]').count(), await page.locator('.fig-cell[data-fig="0"] details.fig-parts summary').textContent()], [1, 0, "每張分圖在畫什麼（2）"]);
+    await tapOn('.fig-cell[data-fig="0"] details.fig-parts summary');
+    await until(page, () => !!document.querySelector('.fig-cell[data-fig="0"] details.fig-parts[open]'));
+    eq(label + "：點那一列展開：說明和每一張分圖", await page.locator('.fig-cell[data-fig="0"] details.fig-parts li').allTextContents(), ["Shown are made-up maps for two samples.", "A The first map.", "B The second map with arrows."]);
+    await page.waitForTimeout(300);
+    eq(label + "：分圖展開沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-分圖");
+    // 補充資料：主文已經在這裡 → 附在主文底下，不另開一篇
+    const nLit = (await lit()).length;
+    await until(page, () => document.getElementById("toast").hidden);
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "supp.pdf", mimeType: "application/pdf", buffer: M.pdf(M.supp(sci.title), { deflate: true }) });
+    await until(page, () => /的補充資料：PDF 放在這一篇底下，沒有另開一篇；加了 2 張圖的圖說/.test(document.getElementById("toast").textContent) && !!document.querySelector(".passes"));
+    const withSupp = await byTitle("made-up edge current");
+    eq(label + "：補充資料：沒有多一篇，PDF 在主文底下，圖編成 S1、S2、出處是補充資料的頁碼", [(await lit()).length, withSupp.nfiles, /\n- Fig\. S1：Made-up spectra of the test metal\. 〔補充 p\.1〕\n {2}分圖 a：Made-up image of the device\.\n {2}分圖 b：/.test(withSupp.fields.figs), /\n- Fig\. S2：Made-up curves[^\n]*〔補充 p\.1〕/.test(withSupp.fields.figs), withSupp.fields.figs.indexOf(sc.fields.figs)],
+      [nLit, 2, true, true, 0]);
+    eq(label + "：主文在畫面上是同一篇", await page.locator("h1.title.paper").textContent(), sci.title);
+    await tapOn('[data-read-mode="read"]');
+    await page.waitForSelector(".rows.read");
+    ok(label + "：重點整理：補充資料的出處寫「補充 p.1」", (await page.locator(".rows.read .src").allTextContents()).filter((t) => t === "補充 p.1").length >= 2);
+    await tapOn('.rows.read .row.fig >> nth=2 >> .src');
+    await page.waitForSelector(".src-para mark");
+    ok(label + "：點補充資料的頁碼：在補充資料那個檔裡找到原文，說是哪個檔", /Made-up spectra of the test metal/.test(await page.locator(".src-para mark").textContent()) && /supp\.pdf/.test(await page.locator(".dialog h2").textContent()));
+    await page.click('.dialog .btn.primary:has-text("關掉")');
+    await until(page, () => !document.querySelector(".src-para"));
+    await tapOn('[data-read-mode="edit"]');
+    await page.waitForSelector(".passes");
+    await until(page, () => document.getElementById("toast").hidden);
+    await goto(page, base, "#/lit");
+    await page.click('.head-tools .btn.primary');
+    await page.setInputFiles(".dialog [data-lit-pdf]", { name: "supp-again.pdf", mimeType: "application/pdf", buffer: M.pdf(M.supp(sci.title), { deflate: true }) });
+    await until(page, () => /圖說本來就有了，沒有重複放/.test(document.getElementById("toast").textContent));
+    eq(label + "：同一份補充資料再放一次：圖說不重複", (await byTitle("made-up edge current")).fields.figs, withSupp.fields.figs);
+    // 已經放成獨立一篇的補充資料：按一下併到主文底下，可以復原
+    await until(page, () => document.getElementById("toast").hidden);
+    const oldId = await page.evaluate((t) => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: t + " (Supporting Information)", fields: { figs: "- Fig. S9：Old made-up figure 〔p.2〕\n  我：補充那篇寫的話", method: "- 補充的做法 〔p.3〕" } }, S.ctx()); return S.save([it]).then(() => it.id); }, sci.title);
+    await goto(page, base, "#/lit/" + oldId);
+    await page.waitForSelector("[data-supp-move]");
+    await tapOn("[data-supp-move]");
+    await page.click('.dialog .btn.danger:has-text("併過去")');
+    await until(page, (id) => { const it = DaybookStore.items().find((i) => i.id === id); return (!it || it.x) && /併好了：1 張圖、1 格筆記/.test(document.getElementById("toast").textContent); }, oldId);
+    const merged = await byTitle("made-up edge current");
+    eq(label + "：併到主文底下：圖連我寫的話一起、別的格子接在後面、原本的一個字都不少", [/\n- Fig\. S9：Old made-up figure 〔補充 p\.2〕\n {2}我：補充那篇寫的話/.test(merged.fields.figs), merged.fields.figs.indexOf(withSupp.fields.figs), /（補充資料）\n- 補充的做法 〔p\.3〕$/.test(merged.fields.method), (await lit()).length], [true, 0, true, nLit]);
+    await page.click("#toast button");
+    await until(page, (id) => { const it = DaybookStore.items().find((i) => i.id === id); return !!it && !it.x; }, oldId);
+    eq(label + "：併錯了可以復原：兩篇都回到原來的樣子", [(await byTitle("made-up edge current")).fields.figs, (await lit()).length], [withSupp.fields.figs, nLit + 1]);
     eq(label + "：沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -2540,6 +2601,30 @@ async function pcFlow(browser) {
     const drawn = await page.evaluate((u) => document.querySelector("svg.qr path").getAttribute("d") === DaybookQR.path(DaybookQR.matrix(u)).d, site);
     ok("電腦版：QR code 是那個網址", drawn);
     await shot(page, "pc-settings");
+    // ---- v0.30.0：一篇文獻做成三頁簡報（只有電腦版做得了；內容是編的）
+    const deckId = await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: "Made-up junctions for the deck", authors: "Ann Tester, Bo Sample", year: "2036", journal: "Made-up J. Phys. 12, 345",
+      fields: { gist: "編的結論", nums: "- 420 nA at 30 mK 〔p.2〕", figs: "- Fig. 1：Made-up maps 〔p.2〕", mine: "和我的實驗的關係" } }, S.ctx()); return S.save([it]).then(() => it.id); });
+    await goto(page, base, "#/lit/" + deckId);
+    await page.waitForSelector("[data-fig-many-btn]");
+    await page.setInputFiles("[data-fig-many]", [{ name: "one.png", mimeType: "image/png", buffer: Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==", "base64") }]);
+    await until(page, () => document.querySelectorAll(".fig-img:not([hidden])").length === 1);
+    await until(page, () => document.getElementById("toast").hidden);
+    await page.click('[data-read-mode="read"]');
+    await page.waitForSelector("[data-read-ppt]");
+    await page.click("[data-read-ppt]");
+    await page.waitForSelector("[data-deck-save]");
+    eq("電腦版：三頁簡報先給人看每一頁會放什麼", await page.locator(".deck-page summary").allTextContents(), ["第 1 頁：Made-up junctions for the deck", "第 2 頁：圖在說什麼、發現了什麼、重要的數字（1 張截圖）", "第 3 頁：和我的實驗有什麼關係"]);
+    await page.click('.deck-page[data-deck-page="1"] summary');
+    eq("電腦版：第二頁放的是筆記裡的字", await page.locator('.deck-page[data-deck-page="1"] pre').textContent(), "・Fig. 1：Made-up maps (p.2)\n\n【發現了什麼、重要的數字】\n・420 nA at 30 mK (p.2)");
+    await page.waitForTimeout(260);
+    eq("電腦版：三頁簡報的視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, "pc-文獻-三頁簡報");
+    const [litDeck] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-save]")]);
+    const dz = fs.readFileSync(await litDeck.path());
+    ok("電腦版：存出來是三頁的 PowerPoint，截圖放進去了", litDeck.suggestedFilename() === "Made-up_junctions_for_the_deck.pptx" && dz.subarray(0, 2).toString() === "PK" && dz.includes("ppt/slides/slide3.xml") && !dz.includes("ppt/slides/slide4.xml") && dz.includes("ppt/media/"), litDeck.suggestedFilename());
+    if (SHOTS) fs.copyFileSync(await litDeck.path(), path.join(SHOTS, "paper-deck.pptx"));
+    await until(page, () => !document.querySelector(".dialog"));
+
     await goto(page, base, "#/day");
     await page.waitForSelector(".date-num");
     await shot(page, "pc-day");

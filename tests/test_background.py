@@ -1,5 +1,6 @@
 """留在背景、右下角的小圖示、待辦提醒、簡報、請別的軟體打開樣品。"""
 import http.client
+import io
 import json
 import os
 import struct
@@ -11,7 +12,7 @@ import zipfile
 from io import BytesIO
 from unittest import mock
 
-from daybook import app, autostart, paths, remind, slides, tray
+from daybook import app, autostart, files, paths, remind, slides, tray
 from daybook.store import Store
 from daybook.yeep_core import yeepmsg
 from tests.helpers import note, tmpdir, todo
@@ -159,7 +160,65 @@ class SlidesTest(unittest.TestCase):
         self.assertTrue(all(sum(2 if ord(c) > 255 else 1 for c in x) <= 20 for x in lines), lines)
 
 
+class LitDeckTest(unittest.TestCase):
+    """一篇文獻三頁（v0.30.0）：字照抄、只折行；圖只放找得到的 JPEG／PNG。內容全部是編的。"""
+
+    def pages(self, data):
+        z = zipfile.ZipFile(BytesIO(data))
+        for name in z.namelist():
+            if name.endswith((".xml", ".rels")):
+                xml.dom.minidom.parseString(z.read(name))
+        names = sorted((x for x in z.namelist() if x.startswith("ppt/slides/slide")), key=lambda x: int(x[16:-4]))
+        return [z.read(n).decode("utf-8") for n in names], [x for x in z.namelist() if "media" in x]
+
+    def test_three_pages_keep_the_words(self):
+        box = tmpdir(self, "deck")
+        shot, bad = os.path.join(box, "fig-1.jpg"), os.path.join(box, "not.jpg")
+        with open(shot, "wb") as f:
+            f.write(jpeg())
+        with open(bad, "wb") as f:
+            f.write(b"not an image")
+        pages = [{"title": "Made-up junctions <b>", "sub": "Tester et al., 2036", "lines": ["・編的結論 & 一句 〔p.1〕", "", "【為什麼要做】", "・編的背景 〔p.2〕"], "pics": []},
+                 {"title": "圖在說什麼、重要的數字", "sub": "x", "lines": ["・Fig. 1：Made-up maps 〔p.2〕", "　→ 我的話"], "pics": ["aaaaaaaa", "bbbbbbbb", "nothere1", 5]},
+                 {"title": "和我的實驗有什麼關係", "lines": ["・第 %d 行編的字" % i for i in range(30)]}]
+        got, media = self.pages(slides.build_pages(pages, {"aaaaaaaa": shot, "bbbbbbbb": bad}, "編的標題"))
+        self.assertEqual((len(got), len(media)), (3, 1))                      # 不是圖的、找不到的不放，字照樣有
+        for want in ("Made-up junctions &lt;b&gt;", "編的結論 &amp; 一句 〔p.1〕", "【為什麼要做】"):
+            self.assertIn(want, got[0])
+        self.assertIn("我的話", got[1])
+        self.assertIn("第 0 行編的字", got[2])
+        self.assertIn("行放不下，在筆記裡", got[2])                           # 放不下要老實說，不能默默少掉
+        self.assertNotIn("第 29 行編的字", got[2])
+
+    def test_odd_input(self):
+        for bad in (None, [], "x", [5]):
+            with self.assertRaises(ValueError):
+                slides.build_pages(bad)
+        got, _ = self.pages(slides.build_pages([{"title": 5, "lines": "x", "pics": "y"}] * 9, None, None))
+        self.assertEqual(len(got), slides.PAGES_MAX)
+
+
 class ApiTest(ServerCase):
+    def test_pptx_for_one_paper_only_uses_its_own_screenshots(self):
+        st = self.state.store
+        mine = files.save(st.folder, "fig-1.jpg", io.BytesIO(jpeg()), len(jpeg()))
+        other = files.save(st.folder, "別篇的圖.jpg", io.BytesIO(jpeg(640, 480)), len(jpeg(640, 480)))
+        lit = "lit0123456789abcdef"
+        st.put([{"id": lit, "t": "page", "u": 1000, "c": 900, "by": "pc", "title": "編的標題", "text": "字", "files": [{"id": mine["id"], "n": "fig-1.jpg", "s": mine["s"]}]},
+                {"id": "aaaaaaaa0f77", "t": "page", "u": 1000, "c": 900, "by": "pc", "title": "別的記事", "text": "字", "files": [{"id": other["id"], "n": "別篇的圖.jpg", "s": other["s"]}]}])
+        body = {"id": lit, "pages": [{"title": "編的", "lines": ["・編的一行"], "pics": [mine["id"], other["id"]]}]}
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.addCleanup(conn.close)
+        conn.request("POST", "/api/pptx-lit", json.dumps(body), {"X-Daybook-Key": self.state.key})
+        r = conn.getresponse()
+        data = r.read()
+        self.assertEqual((r.status, r.getheader("Content-Type")), (200, slides.TYPE))
+        z = zipfile.ZipFile(BytesIO(data))
+        self.assertEqual(len([x for x in z.namelist() if "media" in x]), 1)   # 別篇的檔就算給了代號也不放
+        self.assertEqual(self.api("POST", "/api/pptx-lit", body, key=False)[0], 403)
+        self.assertEqual(self.api("POST", "/api/pptx-lit", {"id": "aaaaaaaa0f77", "pages": body["pages"]})[0], 404)      # 不是文獻的那一頁
+        self.assertEqual(self.api("POST", "/api/pptx-lit", {"id": lit, "pages": []})[0], 500)
+
     def test_pptx(self):
         self.state.store.put([note(1, "字", date="2036-03-12")])
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)

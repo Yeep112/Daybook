@@ -1140,3 +1140,14 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .src-para { line-height: 1.75; overflow-wrap: anywhere; color: var(--ink-2); }
 .src-para mark { background: #ffe58a; color: #1b2733; padding: 1px 2px; border-radius: 3px; }
 :root[data-theme="dark"] .src-para mark { background: #6b5a12; color: #fff6cf; }
+
+/* v0.30.0：分圖的說明（預設收起來，點整列展開） */
+.fig-parts { margin: 6px 0 2px; }
+.fig-parts > summary { cursor: pointer; padding: 6px 0; color: var(--ink-2); font-size: .92em; min-height: 32px; }
+.fig-parts .read-list { margin-top: 2px; }
+.fig-parts b { font-weight: 600; }
+
+/* v0.30.0：三頁簡報的預覽、補充資料那一列 */
+.deck-page { margin: 6px 0; }
+.deck-page > summary { cursor: pointer; padding: 6px 0; min-height: 32px; font-weight: 600; }
+.deck-page .outline { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }

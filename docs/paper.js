@@ -4,7 +4,7 @@
  *
  *   read(bytes, inflate)        → { card } 或 { encrypted: true } 或 { scanned: true }（node 測試用，inflate 是同步的）
  *   readFile(file)              → Promise 同上（瀏覽器；解壓縮用 DecompressionStream）
- *   card：{ title, doi, arxiv, pages, twoCol, abstract, outline: [{ level, name, p }], topics: [{ text, p }], figs: [{ num, p, text, first }], tables,
+ *   card：{ title, doi, arxiv, pages, twoCol, abstract, outline: [{ level, name, p }], topics: [{ text, p }], figs: [{ num, p, text, first, parts: [{ k, text }], said }], tables,
  *           goal, method, result, concl, open, numbers: [{ text, p, nums }] }      p = 第幾頁
  *   改規則以前先加「不該變」的例子（tests/paper.test.js）；使用者的論文不能拿來當例子，自己編。
  */
@@ -377,7 +377,7 @@
       if (!gs.font || raw === undefined) return;
       var M = mul(tm, gs.ctm), sx = Math.sqrt(M[0] * M[0] + M[1] * M[1]), sy = Math.sqrt(M[2] * M[2] + M[3] * M[3]), text = "", adv = 0;
       gs.font.each(raw, function (ch, w, sp) { text += ch; adv += (w * gs.size + gs.tc + (sp ? gs.tw : 0)) * gs.th; });
-      if (text) out.push({ x: M[4] + gs.rise * M[2], y: M[5] + gs.rise * M[3], x1: M[4] + adv * M[0], y1: M[5] + adv * M[1], size: Math.abs(gs.size) * sy, text: text, bold: gs.font.bold, it: gs.font.italic, rot: Math.abs(M[1]) > Math.abs(M[0]) * 0.3, f: gs.font.name });
+      if (text) out.push({ x: M[4] + gs.rise * M[2], y: M[5] + gs.rise * M[3], x1: M[4] + adv * M[0], y1: M[5] + adv * M[1], size: Math.abs(gs.size) * sy, text: text, wide: text.length > 1 && text.length <= 4 && gs.tc > 0.18 * Math.abs(gs.size), bold: gs.font.bold, it: gs.font.italic, rot: Math.abs(M[1]) > Math.abs(M[0]) * 0.3, f: gs.font.name });
       tm = mul([1, 0, 0, 1, adv, 0], tm);
     }
     while (i < n) {
@@ -443,8 +443,13 @@
   function joinRow(items, size, baseY) {
     var text = "", prev = null, lead = "", leadOpen = true, allBold = true, chars = 0, boldChars = 0;
     items.sort(function (a, b) { return a.x - b.x; });
+    // 有的排版每個字母各放一次、字距設得很大再一個一個拉回來，只有「前一個字的最後一個字母＋下一個字的第一個字母」放在一起、留著那個字距當空格：
+    // 這一列大多是單一個字母的小塊時，兩三個字母一塊的中間補空格，不然整行的字會黏在一起（v0.30.0）
+    var ones = 0, wides = 0;
+    items.forEach(function (c) { if (c.text.length === 1) ones++; if (c.wide) wides++; });
+    var spread = wides > 0 && ones >= items.length * 0.6;
     items.forEach(function (c) {
-      var t = tidy(c.text), gap = prev === null ? 0 : c.x - prev;
+      var t = tidy(spread && c.wide ? c.text.split("").join(" ") : c.text), gap = prev === null ? 0 : c.x - prev;
       if (!t) return;
       var sup = c.size < size * 0.82 && c.y > baseY + size * 0.18;
       if (sup && /^[\d,\u2013\u2212\-+\s\[\]]+$/.test(t)) {
@@ -465,6 +470,14 @@
 
   function pageLines(page, pno, force) {
     var W = page.w, cs = page.chunks.filter(function (c) { return !c.rot && c.size > 2 && c.text.replace(/[\s\uFFFD]/g, "") !== "" && c.x1 > -20 && c.x < W + 20 && c.y > -20 && c.y < page.h + 20; });
+    // 圖上的分圖標籤有時是一塊字拉得很開（「A　　　　B」一塊、寬三百多點）：照寬度算會跨過欄間，把整頁的順序切斷。只留開頭那一小段的位置（v0.30.0）
+    cs = cs.map(function (c) {
+      var n = c.text.replace(/\s/g, "").length;
+      if (n > 6 || c.x1 - c.x <= Math.max(3, n) * c.size * 2.5) return c;
+      var d = {}, k; for (k in c) d[k] = c[k];
+      d.x1 = c.x + n * c.size * 0.6;
+      return d;
+    });
     cs.sort(function (a, b) { return b.y - a.y || a.x - b.x; });
     var rows = [], i, j;
     cs.forEach(function (c) {
@@ -487,7 +500,7 @@
     });
     rows.sort(function (a, b) { return b.y - a.y; });
     // 欄和欄中間的空白在哪
-    var bin = 2, nb = Math.ceil(W / bin) + 2, cov = new Uint16Array(nb), gx = null;
+    var bin = 2, nb = Math.ceil(W / bin) + 2, cov = new Uint16Array(nb), gx = null, forced = force ? [].concat(force) : [], bothN = forced.map(function () { return 0; });
     rows.forEach(function (r) {
       var mark = new Uint8Array(nb), prevEnd = null;
       r.items.forEach(function (c) {
@@ -497,11 +510,11 @@
         prevEnd = prevEnd === null ? c.x1 : Math.max(prevEnd, c.x1);
       });
       for (var k = 0; k < nb; k++) cov[k] += mark[k];
-      if (force) {                                                           // 這一列有沒有跨過別頁的欄間；沒跨過而且兩邊都有字 = 兩欄的一列
-        var fb = Math.min(nb - 1, Math.floor(force / bin));
-        r.cross = !!(mark[fb] || mark[Math.max(0, fb - 1)] || mark[Math.min(nb - 1, fb + 1)]);
-        r.both = !r.cross && r.items.some(function (c) { return c.x1 < force; }) && r.items.some(function (c) { return c.x > force; });
-      }
+      forced.forEach(function (fx, fi) {                                     // 這一列有沒有跨過別頁的欄間；沒跨過而且兩邊都有字 = 分欄的一列
+        var fb = Math.min(nb - 1, Math.floor(fx / bin));
+        if (mark[fb] || mark[Math.max(0, fb - 1)] || mark[Math.min(nb - 1, fb + 1)]) return;
+        if (r.items.some(function (c) { return c.x1 < fx; }) && r.items.some(function (c) { return c.x > fx; })) bothN[fi]++;
+      });
     });
     var L = 0, R = nb - 1, need = Math.max(3, rows.length * 0.08), gxs = [];
     while (L < nb && cov[L] < need) L++;
@@ -527,7 +540,8 @@
     }
     // 字很少的一頁（最後一頁、參考文獻）自己看不出有兩欄：別頁的欄在這裡也分得開，就照別頁的分
     // 第一頁常常上半是整頁寬（標題、單位、摘要）、下半才分兩欄：整頁看不出欄間，但有夠多列是「兩邊都有字、中間空著」，也照別頁的分
-    if (gx === null && !gxs.length && force && rows.length && (cov[Math.min(nb - 1, Math.floor(force / bin))] <= rows.length * 0.2 || rows.filter(function (r) { return r.both; }).length >= 8)) gx = force;
+    // 三欄也一樣（v0.30.0）：圖佔了大半頁、刻度的數字剛好落在欄間的那一頁，自己看不出三欄
+    if (gx === null && !gxs.length && forced.length && rows.length && forced.every(function (fx, fi) { return cov[Math.min(nb - 1, Math.floor(fx / bin))] <= rows.length * 0.2 || bothN[fi] >= 8; })) { if (forced.length === 1) gx = forced[0]; else gxs = forced.slice(); }
     if (gx !== null) gxs = [gx];
     function group(list) {
       var rs = [];
@@ -560,6 +574,54 @@
       return { p: pno, col: col, x: r.x0, x1: r.x1, y: r.y, size: r.size, text: j2.text, bold: j2.bold, lead: j2.lead, h: page.h, w: W };
     }
     function flush() { pend.forEach(function (l) { out = out.concat(l); }); pend = names.map(function () { return []; }); }
+    // 三欄的版面，圖說常排在圖的旁邊、寬度不照欄走，中間還夾著圖上的刻度數字：先把每一則圖說整段拿出來（v0.30.0）。
+    // 認「Fig. 2. 大寫開頭」而且是粗體或字級和內文不一樣的才算；往下接「左邊對齊、字級一樣、行距正常」的行；拿出來的排在這一頁最後。
+    var caps = [];
+    if (gxs.length > 1) {
+      var bySz = {}, bodySz = 0;
+      cs.forEach(function (c) { var k = Math.round(c.size * 4) / 4; bySz[k] = (bySz[k] || 0) + c.text.length; });
+      Object.keys(bySz).forEach(function (k) { if (bySz[k] > (bySz[bodySz] || 0)) bodySz = +k; });
+      var taken = [];
+      var runFrom = function (items, q, sz) {                                // 從第 q 塊往右接：隔得不遠的算同一行
+        var run = [items[q]], end = items[q].x1;
+        for (var t = q + 1; t < items.length; t++) { if (items[t].x - end > 2.2 * sz) break; run.push(items[t]); end = Math.max(end, items[t].x1); }
+        return run;
+      };
+      rows.forEach(function (r, ri) {
+        r.items.forEach(function (c, q) {
+          if (taken.indexOf(c) >= 0 || !/^(?:Fig(?:ure)?\.?|FIG\.)/.test(c.text.trim())) return;
+          if (q && c.x - r.items[q - 1].x1 < 1.2 * c.size) return;
+          if (!(c.bold || Math.abs(c.size - bodySz) >= 0.4)) return;
+          var run = runFrom(r.items, q, c.size), txt = joinRow(run.slice(), c.size, c.y).text;
+          if (!/^(?:Fig(?:ure)?\.?|FIG\.)\s*S?\d{1,3}\s*[.:|]\s+[A-Z(]/.test(txt)) return;
+          var got = [run], lastY = c.y, lead = 0, x0 = c.x, sz = c.size;
+          for (var k = ri + 1; k < rows.length; k++) {
+            var nr = rows[k], dy = lastY - nr.y;
+            if (dy > (lead ? 1.4 * lead : 1.9 * sz)) break;
+            var st = -1;
+            for (var t = 0; t < nr.items.length; t++) { var it = nr.items[t]; if (Math.abs(it.x - x0) <= 2 && Math.abs(it.size - sz) < 0.45 && taken.indexOf(it) < 0 && (!t || it.x - nr.items[t - 1].x1 > 0.5 * sz)) { st = t; break; } }
+            if (st < 0) continue;
+            var nrun = runFrom(nr.items, st, sz);
+            if (/^(?:Fig(?:ure)?\.?|FIG\.)\s*S?\d{1,3}\s*[.:|]\s+[A-Z(]/.test(joinRow(nrun.slice(), sz, nr.items[st].y).text)) break;
+            dy = lastY - nr.items[st].y;
+            if (dy < 0.5 * sz) continue;
+            if (!lead) lead = dy;
+            got.push(nrun); lastY = nr.items[st].y;
+          }
+          if (got.length < 2) return;
+          var list = [], name = "C" + caps.length;
+          got.forEach(function (g) {
+            g.forEach(function (it) { taken.push(it); });
+            var row = { items: g, size: sz, y: g[0].y };
+            fit(row); row.size = sz;
+            var pc = piece(row, name);
+            if (pc) list.push(pc);
+          });
+          caps.push(list);
+        });
+      });
+      if (taken.length) cs = cs.filter(function (c) { return taken.indexOf(c) < 0; });
+    }
     if (!gxs.length) group(cs).forEach(function (r) { r.col = "F"; all.push(r); });
     else {
       var buckets = names.map(function () { return []; }), Xc = [];
@@ -571,7 +633,15 @@
       });
       var rx = group(Xc), cols = buckets.map(group);
       rx.forEach(function (x) { x.col = "F"; });
-      function hitX(r) { for (var q = 0; q < rx.length; q++) if (Math.abs(rx[q].y - r.y) <= 0.3 * Math.max(rx[q].size, r.size)) return rx[q]; return null; }
+      var tri = gxs.length > 1;
+      // 三欄的頁面常有「只佔兩欄寬」的一行（標題、摘要、跨兩欄的圖說），旁邊那一欄是別的字：基線和字級都一樣才算同一行（v0.30.0）
+      function hitX(r) {
+        for (var q = 0; q < rx.length; q++) {
+          var dy = Math.abs(rx[q].y - r.y);
+          if (tri ? dy <= 0.1 * r.size && Math.abs(rx[q].size - r.size) < 0.3 : dy <= 0.3 * Math.max(rx[q].size, r.size)) return rx[q];
+        }
+        return null;
+      }
       cols[0].forEach(function (a) { var hit = hitX(a); if (hit) { hit.items = hit.items.concat(a.items); a.gone = true; } });
       // 同一行、隔著欄間幾乎連著的（整頁寬的一行被切成一個字一塊）：接成整頁寬的一行，往右一欄一欄接下去
       for (var k = 0; k + 1 < cols.length; k++) cols[k].forEach(function (a) {
@@ -595,22 +665,32 @@
       all.forEach(function (r) { if (r.col === "F") fit(r); });
     }
     all.sort(function (a, b) { return b.y - a.y; });
+    function colOf(x) { var k = 0; while (k < gxs.length && x > gxs[k]) k++; return k; }
     all.forEach(function (r) {
       var pc = piece(r, r.col);
       if (!pc) return;
-      if (r.col === "F") { if (gxs.length) flush(); out.push(pc); }
-      else pend[names.indexOf(r.col)].push(pc);
+      if (r.col !== "F") { pend[names.indexOf(r.col)].push(pc); return; }
+      if (!gxs.length) { out.push(pc); return; }
+      // 跨欄的一行佔了第 k0～k1 欄：這幾欄在它上面的字先排好、它接在後面，下面的字再接下去；沒被它佔到的欄照自己的順序往下讀。
+      // 整頁寬（兩欄的版面一定是）＝ 以前的「先把兩欄排完再放這一行」；三欄裡只佔兩欄寬的，旁邊那一欄不會被切成兩段（v0.30.0）
+      var k0 = colOf(r.x0 + 3), k1 = Math.max(k0, colOf(r.x1 - 3)), merged = [];
+      for (var k = k0; k <= k1; k++) { merged = merged.concat(pend[k]); pend[k] = []; }
+      pend[k0] = merged.concat([pc]);
     });
     flush();
-    return { lines: out, gx: gxs.length === 1 ? gxs[0] : null, n: gxs.length };
+    caps.sort(function (a, b) { function no(l) { var m = /(S?)(\d{1,3})/.exec(l[0].text) || []; return (m[1] ? 1000 : 0) + (+m[2] || 0); } return no(a) - no(b); });
+    caps.forEach(function (list) { out = out.concat(list); });
+    return { lines: out, gx: gxs.length === 1 ? gxs[0] : null, n: gxs.length, gxs: gxs };
   }
 
   function layout(doc) {
     var lines = [], side = "", cols = 0;
     var first = doc.pages.map(function (pg, i) { return pageLines(pg, i + 1); }), usual = median(first.filter(function (r) { return r.gx !== null; }).map(function (r) { return r.gx; }));
+    var three = first.filter(function (r) { return r.n > 1; }), usual3 = three.length ? [median(three.map(function (r) { return r.gxs[0]; })), median(three.map(function (r) { return r.gxs[1]; }))] : null;
     doc.pages.forEach(function (pg, i) {
-      var r = first[i];
-      if (r.gx === null && usual && Math.abs(pg.w - doc.pages[0].w) < 2) r = pageLines(pg, i + 1, usual);
+      var r = first[i], same = Math.abs(pg.w - doc.pages[0].w) < 2;
+      if (r.gx === null && r.n < 2 && same && (usual3 && three.length >= first.length * 0.4 ? true : false)) r = pageLines(pg, i + 1, usual3);
+      if (r.gx === null && r.n < 2 && usual && same) r = pageLines(pg, i + 1, usual);
       if (r.gx !== null || r.n > 1) cols++;
       lines = lines.concat(r.lines);
       if (i < 2) pg.chunks.forEach(function (c) { if (c.rot) side += c.text; });
@@ -659,10 +739,32 @@
   };
   var UNIT = /(?:^|[\s(~\u2248<>=\u2264\u2265\u00B1])([+\-\u2212]?\d+(?:[.,]\d+)?(?:\s?[\u00D7x]\s?10[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+)?)\s?(m?K|mT|T|[m\u00B5\u03BC]?eV|[n\u00B5\u03BCm]m|\u00C5|[GMk]?Hz|[kM]?\u03A9|[m\u00B5\u03BCn]?V|[m\u00B5\u03BCnp]?A|%|cm[\u207B\u2070\u00B9\u00B2\u00B3\u2074-\u2079]+|\u00B0C|[m\u00B5\u03BCnp]?s|[kmM]?W|[nm]?F|GPa|mbar|Torr|K\/min|V\/nm)(?![A-Za-z])/g;
 
-  /** 圖說的標題：「標題。a, 說明… b, 說明…」→ 分圖以前的整段（中間有句點也不切）；一開始就是 (a) 的 → 第一句。 */
-  function capTitle(t) {
-    var m = /\s\(?[aA]\)?[,.:)]\s/.exec(" " + t), head = m && m.index > 15 ? t.slice(0, m.index).trim() : "";
-    return head && head.length <= 320 ? head : splitSentences(t)[0] || "";
+  /**
+   * 圖說 → { title, parts }（v0.30.0）。title：第一句（分圖以前的那一段裡的第一句）。
+   * parts：[{ k: "a" | "A and B" | ""（分圖以前、標題後面的說明）, text }]，照圖說的順序。
+   * 分圖的記號只認排在句子開頭的「(a)」「(A and B)」「a,」「a–c,」，而且要從 a 開始、一個比一個後面：內文裡的「same as (a)」不會被當成新的一格。
+   */
+  function capSplit(t) {
+    var re = /(^|[.;:]\s*)(\(([A-Za-z])(?:\s?(?:[-\u2013,&]|and|to)\s?\(?[A-Za-z]\)?)*\)[,.:]?|([A-Za-z])(?:\s?(?:[-\u2013,]|and)\s?[A-Za-z])*[,)])\s+(?=\S)/g, m, marks = [], last = 0;
+    while ((m = re.exec(t))) {
+      var raw = m[2], lab = raw.replace(/^\(|[,.:]$/g, "").replace(/\)$/, "").replace(/[()]/g, ""), letters = lab.replace(/and|to/g, "").match(/[A-Za-z]/g) || [];
+      var c0 = letters[0].toLowerCase().charCodeAt(0), c1 = letters[letters.length - 1].toLowerCase().charCodeAt(0);
+      if (!marks.length ? c0 !== 97 : c0 <= last) continue;
+      // 粗體的標題後面直接接「a,」、中間沒有空格（「…JJ.a, Optical」）也算；但「i.e., 」「e.g., 」這種縮寫不算
+      if (m[1] && !/\s/.test(m[1]) && (/^\(|\)$/.test(raw) ? false : /(?:^|[.\s(])[A-Za-z]$/.test(t.slice(Math.max(0, m.index - 2), m.index)))) continue;
+      if (c1 < c0 || c1 - 97 > 25) continue;
+      marks.push({ at: m.index + m[1].length, end: re.lastIndex, k: lab.replace(/\s+/g, " ").trim(), strong: /^\(|\)$/.test(raw) });
+      last = c1;
+    }
+    if (marks.length === 1 && !marks[0].strong && marks[0].k.length < 2) marks = [];      // 沒有括號的「a,」只出現一次：多半不是分圖（「a–d,」這種一次講好幾張的算）
+    var head = (marks.length ? t.slice(0, marks[0].at) : t).trim(), ss = splitSentences(head), title = head.length < 16 ? splitSentences(marks.length > 1 ? t.slice(0, marks[1].at) : t)[0] || "" : ss.length > 1 && ss[0].length >= 20 ? ss[0] : head;
+    if (title.length > 320) title = splitSentences(t)[0] || "";
+    var parts = [], lead = head.length >= 16 && head.indexOf(title) === 0 ? head.slice(title.length).trim() : "";
+    if (marks.length) {
+      if (lead) parts.push({ k: "", text: lead });
+      marks.forEach(function (mk, i) { var x = t.slice(mk.end, i + 1 < marks.length ? marks[i + 1].at : t.length).trim(); if (x) parts.push({ k: mk.k, text: x }); });
+    }
+    return { title: title, parts: parts.slice(0, 16) };
   }
   function card(lay, debug) {
     // 圖說那一行前面黏著圖上的標籤（「AB70 Fig. 2. …」）：拿掉標籤，圖說才認得出來（只在這裡拿掉，lay.lines 不動）
@@ -741,6 +843,10 @@
       var top1 = blocks.filter(function (b) { return b.p === 1 && (b.kind === "head" || b.kind === "big") && b.text.split(/\s+/).length >= 4 && !SECTION.test(b.text) && b.y > b.w * 0.6; })[0];
       if (top1) { title = top1.text; top1.kind = "title"; }
     }
+    // 第一頁排在標題前面的短小標（期刊的欄目：「RESEARCH」「MESOSCOPIC PHYSICS」）不是論文的架構（v0.30.0）
+    var tAt = -1;
+    blocks.forEach(function (b, bi) { if (tAt < 0 && b.kind === "title") tAt = bi; });
+    blocks.forEach(function (b, bi) { if (bi < tAt && b.p === 1 && b.kind === "head" && b.text.length <= 40 && !SECTION.test(b.text)) b.kind = "small"; });
     // 作者：標題下面那一段，看起來像一串人名的（照字面猜的：上標的數字、符號拿掉）
     var authors = "", ti = -1;
     blocks.forEach(function (b, bi) { if (ti < 0 && b.kind === "title") ti = bi; });
@@ -795,7 +901,7 @@
     for (k = 0; k < blocks.length; k++) {
       var b1 = blocks[k];
       if (b1.kind !== "body" || b1.abs || b1.gone || /[.!?:]["'\u201D)\]]*$/.test(b1.text)) continue;
-      for (i = k + 1; i < blocks.length && i <= k + 8; i++) {
+      for (i = k + 1; i < blocks.length && i <= k + 80; i++) {                // 中間只跳過圖說、表說、小字（圖上的刻度一頁可以有幾十個），遇到別的就停
         var b2 = blocks[i];
         if (b2.kind === "small" || b2.kind === "fig" || b2.kind === "table" || b2.gone) continue;
         if (b2.kind === "body" && !b2.abs && /^[a-z(\d]/.test(b2.text) && Math.abs(b2.size - b1.size) < 0.6) {
@@ -813,7 +919,7 @@
     var section = "", sents = [], paras = 0, figs = [], tables = [];
     blocks.forEach(function (b, idx) {
       if (b.kind === "head") { section = b.name; return; }
-      if (b.kind === "fig") { figs.push({ num: b.num, p: b.p, text: b.text.replace(CAPTION, "").trim(), first: capTitle(b.text.replace(CAPTION, "").trim()) }); return; }
+      if (b.kind === "fig") { var capT = b.text.replace(CAPTION, "").trim(), capS = capSplit(capT); figs.push({ num: b.num, p: b.p, text: capT, first: capS.title, parts: capS.parts }); return; }
       if (b.kind === "table") { tables.push({ num: b.num, p: b.p, text: b.text.replace(TABLE, "").trim() }); return; }
       if (refsAt >= 0 && idx > refsAt && !/^(appendix|supplementary)/i.test(section)) return;
       if (!(b.kind === "body" || b.abs)) return;
@@ -859,7 +965,7 @@
     yr = yr || yearOf(/published(?: online)?[^\n]{0,40}\b((?:19|20)\d{2})\b/i) || yearOf(/(?:\u00a9|\(c\))[^\n]{0,60}\b((?:19|20)\d{2})\b/i) || (arx ? "20" + arx[1].slice(0, 2) : "") || yearOf(/(?:accepted|received|dated)[^\n]{0,40}\b((?:19|20)\d{2})\b/i);      // 年份：arXiv 編號的前兩碼，或第一頁寫的出版、收稿那一行
     // 同一個編號只留一個圖說（字多的那個）；內文哪幾句在講這張圖
     var figBy = {};
-    figs = figs.filter(function (f) { var was = figBy[f.num]; if (!was) { figBy[f.num] = f; return true; } if (f.text.length > was.text.length) { was.text = f.text; was.first = f.first; was.p = f.p; } return false; });
+    figs = figs.filter(function (f) { var was = figBy[f.num]; if (!was) { figBy[f.num] = f; return true; } if (f.text.length > was.text.length) { was.text = f.text; was.first = f.first; was.parts = f.parts; was.p = f.p; } return false; });
     figs.forEach(function (f) {
       var re = new RegExp("\\bFigs?(?:ure)?s?\\.?\\s*(?:\\d+\\s*(?:\\([a-z]\\))?\\s*(?:,|and|-|\\u2013)\\s*)*" + f.num + "(?![0-9])", "i");
       f.said = sents.filter(function (s) { return s.ok && !s.abs && re.test(s.text); }).sort(function (a, b) { return (b.seen ? 1 : 0) - (a.seen ? 1 : 0) || b.score - a.score; }).slice(0, 3).sort(function (a, b) { return a.pos - b.pos; }).map(function (s) { return { text: s.text, p: s.p }; });
@@ -951,5 +1057,5 @@
     return file.arrayBuffer().then(function (buf) { return readBytes(new Uint8Array(buf), browserInflate); });
   }
 
-  return { read: read, readBytes: readBytes, readFile: readFile, splitSentences: splitSentences, MAX: MAX };
+  return { read: read, readBytes: readBytes, readFile: readFile, splitSentences: splitSentences, capSplit: capSplit, MAX: MAX };
 });

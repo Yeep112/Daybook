@@ -49,9 +49,11 @@
   var PCSS = ".pg{display:inline-block;margin-left:4px;padding:0 7px;border:1px solid #dbe3e2;border-radius:999px;color:#51616b;font-size:12px;white-space:nowrap}" +
     ".lead{font-size:18px;font-weight:600;list-style:none;padding-left:0}.mine{margin:8px 0 0;padding:8px 12px;border-radius:8px;background:#f1f5f4}.cap{font-weight:600;margin:10px 0 0}.said{color:#51616b;font-size:14px}" +
     "li{margin-bottom:6px;overflow-wrap:anywhere}@media (prefers-color-scheme:dark){.pg{border-color:#33414a;color:#a3b1b8}.mine{background:#232d32}.said{color:#a3b1b8}}@media print{.mine{background:#f1f5f4}}";
-  function lineHtml(l) { return "<li>" + esc(l.text) + (l.p ? " <span class=\"pg\">p." + esc(l.p) + "</span>" : "") + "</li>"; }
+  /** 頁碼：3 → 「p.3」；「補充 3」（補充資料那個檔的第 3 頁）→ 「補充 p.3」 */
+  function pgHtml(p) { var t = String(p), m = /^補充\s*(\d+)$/.exec(t); return " <span class=\"pg\">" + (m ? "補充 p." + esc(m[1]) : "p." + esc(t)) + "</span>"; }
+  function lineHtml(l) { return "<li>" + esc(l.text) + (l.p ? pgHtml(l.p) : "") + "</li>"; }
   /**
-   * 一篇文獻的重點整理：f = { title, by, made, sections: [{ name, lead, lines: [{ text, p }] }], figs: [{ cap, p, note, said: [{ text, p }], data（base64 的 JPEG，可以沒有）}], figName, links: ["支持：標題"] }
+   * 一篇文獻的重點整理：f = { title, by, made, sections: [{ name, lead, lines: [{ text, p }] }], figs: [{ cap, p, note, parts: [{ k, text }]（分圖說明）, said: [{ text, p }], data（base64 的 JPEG，可以沒有）}], figName, links: ["支持：標題"] }
    * 字一律 esc；沒有程式、沒有外面的網址。
    */
   function paper(f) {
@@ -61,7 +63,8 @@
       body += "<h2>" + esc(f.figName || "圖") + "</h2>";
       f.figs.forEach(function (g) {
         body += "<section class=\"n\">" + (g.data && /^[A-Za-z0-9+\/=]+$/.test(g.data) ? "<figure><img alt=\"" + esc(g.cap) + "\" src=\"data:image/jpeg;base64," + g.data + "\"></figure>" : "") +
-          "<p class=\"cap\">" + esc(g.cap) + (g.p ? " <span class=\"pg\">p." + esc(g.p) + "</span>" : "") + "</p>" + (g.note ? "<p class=\"mine\">" + esc(g.note) + "</p>" : "") +
+          "<p class=\"cap\">" + esc(g.cap) + (g.p ? pgHtml(g.p) : "") + "</p>" + (g.note ? "<p class=\"mine\">" + esc(g.note) + "</p>" : "") +
+          (g.parts && g.parts.length ? "<ul class=\"said\">" + g.parts.map(function (q) { return "<li>" + (q.k ? "<b>" + esc(q.k) + "</b> " : "") + esc(q.text) + "</li>"; }).join("") + "</ul>" : "") +
           (g.said && g.said.length ? "<ul class=\"said\">" + g.said.map(lineHtml).join("") + "</ul>" : "") + "</section>";
       });
     }

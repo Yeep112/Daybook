@@ -18,6 +18,26 @@
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
 
+## v0.30.0（2026-12-25）— Science 版面補完、分圖的說明、補充資料附在主文底下、三頁簡報｜狀態：已推 pending
+
+使用者 12-25 22:14「把還沒做 或沒做的補完」：v0.29.0 回報裡沒做完的四項全部做了。接在 pending 的 v0.29.0 後面。
+- **Science 版面**（`docs/paper.js`）：
+  - `pageLines`：三欄時 `hitX` 要基線、字級都一樣才接（標題、摘要只佔兩欄寬，旁邊那一欄是內文）；跨欄的一行只併它佔到的欄（`pend[k0]`），兩欄的版面結果和以前一樣；`layout` 的 `usual3`：圖佔大半、自己看不出三欄的頁照別頁分。
+  - 三欄頁面的圖說先整段拿出來（`caps`），排在那一頁最後；拉得很開的一塊字只留開頭；`joinRow` 的 `spread`：每個字母各放一次的排法補空格（`show` 記 `wide`）。
+  - `card`：第一頁排在標題前面的短小標（期刊的欄目）不算架構；一段話被圖說切開，中間跳過的小字從 8 段放寬到 80 段（圖上的刻度一頁有幾十個）。
+  - 拿使用者給的那一篇對：標題完整、作者 6 位、四張圖都在、81 句裡還有 1 句有字黏在一起。另外四篇（兩欄、補充資料）欄位都沒變，句子只多不少（被圖切開的接回來了）。
+- **分圖的說明**：`paper.js` `capSplit`（取代 `capTitle`）→ 每張圖的 `parts`；`core.js` `litCard` 寫成「圖說：」「分圖 a：」縮排的行，`litFigs`／`litFigsWrite` 讀寫 `parts`；`app.js` `figParts`（編輯、重點整理都有，預設收著）；`share.js` 存成網頁檔也放。
+- **補充資料**：`core.js` `litSuppTitle`／`litIsSupp`／`litMain`／`litAddSupp`／`litSuppFigs`／`litSuppMerge`，`litLine` 多 `supp`（「〔補充 p.N〕」），`litSource` 回傳 `src`；
+  `app.js` `litTake`（是補充資料而且主文在 → 附在主文）、`litSuppPut`／`litSuppDone`／`litSuppMove`（獨立的那一篇「併到主文底下」，可復原）、`litSrc`（每個 PDF 都讀）、`litKeepParas`、`srcChip` 的「補充 p.N」。
+- **檔案上限**：文獻的那一頁 30 個（`core.maxFiles`、`store.max_files`），其他 12 個；`FORMAT` 7 → 8，`tests/fixtures/parity.json` 加三個例子。
+  **要注意**：還沒更新的裝置改到有 12 個以上檔的文獻，會只留前 12 個的紀錄（檔案本身在電腦上不會刪，「沒有人用的檔」那裡看得到）。更新說明請使用者兩邊都更新。
+- **三頁簡報**（只有電腦版）：`core.litSlides`（把筆記的字排成三頁，不另外產生句子）→ `store.js` `pptxLit` → `server.py` `/api/pptx-lit`（只認文獻的那一頁、圖只能是那一篇自己附的 JPEG／PNG、「只記位置」的不放）→ `slides.py` `build_pages`（放不下要說還有幾行）；`app.js` `openLitDeck`（先給人看每一頁放什麼、可以套範本）。
+- **測試**：`tests/pdfmake.js` 多 `science()`、`supp()`，`pdf()` 認 `spread`、`track`；`tests/paper.test.js` 多 6 個；`tests/test_background.py` 多 `LitDeckTest` 和 `/api/pptx-lit`；`tests/e2e.js` 的 `litFlow`（三欄、分圖、補充資料三種走法）和 `pcFlow`（三頁簡報真的存檔）。
+- **改的檔**：`docs/paper.js`、`core.js`、`app.js`、`share.js`、`store.js`、`style.css`、`daybook/slides.py`、`server.py`、`store.py`、`tests/` 上面那些、`tests/test_demo.py`、`tests/test_store.py`（格式的號碼）、`release.json`、`docs/version.js`、`docs/sw.js`、`README.md`、`CLAUDE.md`、`docs/隱私.md`、`docs/worklog.md`。
+- **隱私**：沒有新的連線（`/api/pptx-lit` 是自己的視窗打給這台電腦上自己的 Daybook，和日誌做簡報同一條路）。使用者的論文只放暫存跑，沒有進 repo；例子都是照版面另外編的。
+- **沒有做的（因為涉及隱私、使用者還沒有同意，照舊不動）**：把句子交給 AI 變成白話中文；DOI 做成可以點的連結；「記住我改過的判斷」。
+- **還沒做完的**：Science 那一篇還有 1 句字黏在一起（跨行的地方）；三欄的版面只對過一篇真的論文；補充資料和主文「標題不一樣、也沒有 DOI」時找不到主文，要自己按「併到主文底下」也找不到（要先在「改資料」把標題改成一樣）；三頁簡報每頁放哪幾句是照固定的順序拿前幾句，不能自己挑。
+
 ## v0.29.0（2026-12-25）— 一頁三欄讀得了、圖說拿完整的標題｜狀態：已推 pending
 
 使用者 12-25 21:48 把 v0.28.0 的建議 1～4 貼回來。**這版只做了第 1、4 項**；第 2 項（三頁簡報）、第 3 項（補充資料附在主文底下）沒有做，各要一整版。接在 pending 的 v0.28.0 後面。

@@ -7,12 +7,13 @@ from __future__ import annotations
 import datetime
 import os
 import re
+import struct
 import tempfile
 import time
 import unicodedata
 
 from . import template
-from .yeep_core.pptx import Deck
+from .yeep_core.pptx import Deck, image_size
 
 TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 # 種類的名字跟著用途換；和 docs/words.js 的 kinds 一樣（tests/test_slides.py 會比）
@@ -95,6 +96,65 @@ def _page(deck, title, sub, lines, pics, store, caps=None):
             two = wrap(said[i], int(cw * 14))
             s.text(x + (i % cols) * (cw + 0.2), 1.6 + (i // cols) * (ch + 0.2) + ch - foot, cw, foot, two[:1] + [two[1] + ("…" if len(two) > 2 else "")] if len(two) > 1 else two,
                    size=12, color=SOFT, align="c", autofit=False)
+
+
+class _Shots:
+    """讓 _page 把附檔裡的截圖當照片放（代號 → 這台電腦上的圖檔）。"""
+
+    def __init__(self, paths):
+        self.paths = dict(paths or {})
+
+    def pic_path(self, pid, small=False):
+        return self.paths.get(pid, "")
+
+
+PAGES_MAX, PAGE_LINES_MAX, LINE_MAX = 6, 40, 600
+
+
+def build_pages(pages, shots=None, name="", look=None):
+    """照給的字排一份簡報（v0.30.0：一篇文獻三頁）。→ 檔案內容。
+
+    pages：[{"title", "sub", "lines": [字], "pics": [附檔代號]}]；shots：代號 → 圖檔（只放找得到、而且是 JPEG／PNG 的）。
+    字照抄，只折行：不另外產生句子。一頁放不下，最後一行老實說還有幾行在筆記裡。look：自己的範本（檔案內容）。
+    """
+    if not isinstance(pages, list) or not pages:
+        raise ValueError("沒有內容")
+    title = _BAD.sub("", name if isinstance(name, str) else "")[:120] or "文獻"
+    deck = template.TDeck(look, title=title) if look else Deck(title=title, author="Daybook")
+    store = _Shots(shots)
+    for pg in pages[:PAGES_MAX]:
+        if not isinstance(pg, dict):
+            continue
+        head = _BAD.sub("", str(pg.get("title") or ""))[:160] or title
+        sub = _BAD.sub("", str(pg.get("sub") or ""))[:80]
+        pics = []
+        for pid in pg.get("pics") if isinstance(pg.get("pics"), list) else []:
+            path = store.pic_path(pid) if isinstance(pid, str) else ""
+            if not path or pid in pics or len(pics) >= 2:
+                continue
+            try:
+                image_size(path)
+            except (OSError, ValueError, struct.error, IndexError):
+                continue                                      # 不是 JPEG／PNG、讀不了：不放，字照樣有
+            pics.append(pid)
+        lines = []
+        for t in (pg.get("lines") if isinstance(pg.get("lines"), list) else [])[:PAGE_LINES_MAX]:
+            lines += wrap(str(t)[:LINE_MAX], 46 if pics else 96) if isinstance(t, str) else []
+        if len(lines) > LINES:
+            lines = lines[:LINES - 1] + [f"…（還有 {len(lines) - LINES + 1} 行放不下，在筆記裡）"]
+        _page(deck, head, sub, lines, pics, store)
+    if not deck.slides:
+        raise ValueError("沒有內容")
+    for s in deck.slides:
+        _number(s)
+    fd, path = tempfile.mkstemp(prefix="daybook-", suffix=".pptx")
+    os.close(fd)
+    try:
+        deck.save(path)
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        os.remove(path)
 
 
 PLAN_A, PLAN_B = "這週重點", "下週計畫"

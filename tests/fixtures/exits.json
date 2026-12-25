@@ -21,6 +21,7 @@
   "/api/pick-folder",
   "/api/ping",
   "/api/pptx",
+  "/api/pptx-lit",
   "/api/prefs",
   "/api/put",
   "/api/raise",
