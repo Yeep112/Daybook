@@ -501,3 +501,36 @@ test("補充資料的 PDF：認得出是補充資料、用論文的標題、圖�
   assert.deepEqual(c.figs.map((f) => [f.num, f.first, f.parts.map((p) => p.k)]), [["S1", "Made-up spectra of the test metal.", ["a", "b"]], ["S2", "Made-up curves measured at 1.8 K on the second device.", []]]);
   assert.ok(!C.litIsSupp(read(M.pdf(M.science().pages, { deflate: true })).card));
 });
+
+// ---- v0.31.0：三頁整理可以自己改，存成網頁檔
+test("改過的三頁記在那一篇裡（一般的字）：讀寫不掉字、「#」開頭的行不會變成小標、別的小標原樣留著；和筆記排的一樣就不記", () => {
+  const a = mk({ title: "Made-up junctions", fields: { gist: "編的結論", mine: "和我的關係" } }, 1e12), d = C.litRead(a);
+  C.litLinkSet(d, [{ rel: "支持", title: "另一篇編的", id: "lit0123456789abcdef" }]);
+  assert.equal(C.litDeckRead(d), null);
+  const pages = [{ title: "  第一格  標題 ", lines: ["・編的一句 (p.3)", "", "# 井字開頭", " # 前面有空格", "## 兩個井字", "【小標】", "　→ 我的話", "", ""] }, { title: "", lines: [] }, { title: "第三格", lines: ["自己打的一行"] }];
+  C.litDeckWrite(d, pages);
+  const back = C.litRead({ title: a.title, text: C.litWrite(d) });
+  assert.deepEqual(C.litDeckRead(back), [{ title: "第一格 標題", lines: ["・編的一句 (p.3)", "", "# 井字開頭", " # 前面有空格", "## 兩個井字", "【小標】", "　→ 我的話"] }, { title: "", lines: [] }, { title: "第三格", lines: ["自己打的一行"] }]);
+  assert.ok(C.litDeckSame(C.litDeckRead(back), pages) && !C.litDeckSame(pages, pages.slice(0, 2)));
+  assert.deepEqual([back.fields.gist, back.fields.mine, C.litLinks(back).length, back.more.map((x) => x.head)], ["編的結論", "和我的關係", 1, ["關聯", "三頁整理"]]);
+  C.litDeckWrite(back, [{ title: "新的", lines: ["x"] }]);
+  assert.equal(back.more.filter((x) => x.head === "三頁整理").length, 1);
+  C.litDeckWrite(back, null);
+  assert.deepEqual([C.litDeckRead(back), back.more.map((x) => x.head)], [null, ["關聯"]]);
+  // 一行是什麼
+  assert.deepEqual(["・一句 (p.3)", "　→ 我的話", "【小標】", "", "一般的字 (補充p.12)", "- 用減號的（p.4）"].map(C.deckLine),
+    [{ k: "item", t: "一句", p: "3" }, { k: "note", t: "我的話", p: "" }, { k: "head", t: "小標", p: "" }, { k: "gap", t: "", p: "" }, { k: "text", t: "一般的字", p: "補充 12" }, { k: "item", t: "用減號的", p: "4" }]);
+});
+
+test("三頁整理存成網頁檔：三格都在、頁碼看得出來、列印是手機比例一頁一格；沒有程式、沒有外面的網址，字都跳脫過", () => {
+  const H = require("../docs/share.js");
+  const html = H.deck({ title: "Made-up <junctions>", by: "A. Tester・2036", made: "用 Daybook 整理的", pages: [
+    { title: "第一格 & 標題", sub: "Tester et al., 2036", rows: ["・編的一句 <b> (p.3)", "", "【為什麼要做】", "・第二句 (補充p.5)", "自己打的 \"一行\""].map(C.deckLine), imgs: [] },
+    { title: "圖", sub: "", rows: ["・Fig. 1：Made-up maps (p.2)", "　→ 我的話"].map(C.deckLine), imgs: ["QUJD", "不是 base64 <script>"] },
+    { title: "和我的關係", sub: "", rows: [], imgs: [] }] });
+  assert.equal((html.match(/<section class="slide">/g) || []).length, 3);
+  assert.ok(html.includes("<h1>Made-up &lt;junctions&gt;</h1>") && html.includes("<h2>第一格 &amp; 標題</h2>") && html.includes("<li>編的一句 &lt;b&gt; <span class=\"pg\">p.3</span></li>") && html.includes("<h3>為什麼要做</h3>") && html.includes("<span class=\"pg\">補充 p.5</span>") && html.includes("<p class=\"note\">我的話</p>") && html.includes("自己打的 &quot;一行&quot;"), html);
+  assert.equal((html.match(/<img /g) || []).length, 1);
+  assert.ok(/@page\{size:80mm 142mm/.test(html) && /\.slide\{[^}]*break-after:page/.test(html) && html.includes("1／3"));
+  assert.ok(!/<script|https?:|javascript:|onerror|onload/i.test(html) && html.includes("default-src 'none'"));
+});

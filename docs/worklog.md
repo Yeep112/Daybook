@@ -18,6 +18,20 @@
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
 
+## v0.31.0（2026-12-26）— 三頁整理可以改，多存成網頁檔和手機比例的 PDF｜狀態：已推 pending
+
+使用者 12-25 23:23「除了 ppt 以外可以也做 html 嗎，也要能讓我自行修改，以及手機上方便閱讀的 pdf，手機閱讀 ppt 會有跑版問題」；我提了做法，12-26 00:24「好 先這樣做」。接在 pending 的 v0.30.0 後面。
+- **可以改**：`app.js` `openLitDeck` 重做：三格各一個標題和一個文字框（一行一句），一開始是 `core.litSlides` 排的；改過的由 `litDeckWrite` 記在那一篇「# 三頁整理」下面（`litDeckRead` 讀、`litDeckSame` 比），「照筆記重排」回到筆記的字，「記下來」只記不存檔。
+  字數超過一頁的上限就不記（照樣可以存檔，畫面會說）。「其他幾遍寫的」那裡不列這個小標。圖不記在裡面：永遠是「圖」那一格前兩張有截圖的。
+- **網頁檔**：`share.js` `deck()`（`core.deckLine` 先把每一行分成小標／一句／我的話／一般的字、拆出頁碼）；手機照螢幕寬度排；檔名「標題-3pages.html」。手機、電腦、電腦版都有。
+- **手機看的 PDF**：`app.js` `deckPrint` 走列印（`#print.phone`，`style.css` 的 `@page phone`：80 × 142 mm、邊 6 mm、字 12 pt、一格從新的一頁開始）；網頁檔自己列印也是同一個尺寸。觸控的裝置不給這顆（手機沒有好用的列印）。
+- **PowerPoint**：照舊只有電腦版，送的是改過的那一份；`store.js`、`server.py`、`slides.py` 沒有動，沒有新的位址。
+- **測試**：`tests/paper.test.js` 多 2 個（讀寫不掉字、`#` 開頭的行、網頁檔沒有程式和外面的網址）；`tests/e2e.js` `litFlow`（手機、電腦：改、記下來、再打開、重排、存網頁檔）和 `pcFlow`（三種都真的存、PowerPoint 裡是改過的字、列印的是手機比例）。
+- **改的檔**：`docs/core.js`、`app.js`、`share.js`、`style.css`、`tests/paper.test.js`、`tests/e2e.js`、`release.json`、`docs/version.js`、`docs/sw.js`、`README.md`、`CLAUDE.md`、`docs/隱私.md`、`docs/worklog.md`。
+- **隱私**：沒有新的連線、沒有新的位址（`tests/fixtures/exits.json` 沒有動）。
+- **還沒做完的**：PDF 不能直接下載，要在列印的視窗選「另存為 PDF」（不裝套件做不出內嵌中文字型的 PDF）；換順序是把行剪下貼上，沒有拖曳；存出去的網頁檔不能在檔案裡直接改；手機上沒有 PDF 這顆；真的 iPhone、真的 Edge 列印視窗沒有實測（只有雲端的 WebKit 和這裡的 Chromium）。
+- **沒有做的（因為涉及隱私、使用者還沒有同意）**：句子交給 AI 變成白話中文；DOI 連結；「記住我改過的判斷」。
+
 ## v0.30.0（2026-12-25）— Science 版面補完、分圖的說明、補充資料附在主文底下、三頁簡報｜狀態：已推 pending
 
 使用者 12-25 22:14「把還沒做 或沒做的補完」：v0.29.0 回報裡沒做完的四項全部做了。接在 pending 的 v0.29.0 後面。

@@ -3851,32 +3851,118 @@
       h("ul", { class: "read-list" }, ps.map(function (q) { return h("li", {}, q.k ? h("b", { text: q.k + " " }) : null, h("span", { text: q.text })); })));
   }
   function b64(blob) { return new Promise(function (ok) { var r = new root.FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, "")); }; r.onerror = function () { ok(""); }; r.readAsDataURL(blob); }); }
-  /** 一篇文獻 → 三頁 PowerPoint（只有電腦版）：先給人看每一頁會放哪些字，再存檔。字是筆記裡的，不另外產生。 */
+  /**
+   * 一篇文獻 → 三頁整理（v0.31.0）：先看、可以直接改字，再存成網頁檔（手機最好讀）、手機比例的 PDF（電腦列印）、PowerPoint（電腦版）。
+   * 一開始的字是筆記裡的（照抄，只換排法）；你改過的記在那一篇裡「# 三頁整理」下面，下次打開還在。圖放在第 2 頁：「圖」那一格前兩張有截圖的。
+   */
   function openLitDeck(p) {
     litFlush();
     var cur = S.map[p.id] || p, d = C.litRead(cur);
     var links = C.litLinks(d).map(function (l) { return l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title); });
-    var pages = C.litSlides(d, W.lit.plain || {}, links);
-    openDialog("做成三頁簡報", function (dlg) {
+    var fresh = C.litSlides(d, W.lit.plain || {}, links), saved = C.litDeckRead(d), fileName = (d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
+    var opened = openDialog("三頁整理", function (dlg, api) {
       dlg.classList.add("card-dlg");
-      var withLook = h("input", { type: "checkbox" });
+      var withLook = h("input", { type: "checkbox" }), boxes = [], state0 = h("p", { class: "say small", role: "status", "data-deck-say": "1" });
       withLook.checked = !!S.info.template;
-      add(dlg, h("p", { class: "say small", text: "三頁放的都是你筆記裡的字（照抄，只換排法），句子後面是論文的頁碼。一頁放不下的會在最後一行說還有幾行。存出來是一般的 PowerPoint 檔，可以再改。" }));
-      pages.forEach(function (pg, i) {
-        add(dlg, h("details", { class: "deck-page", "data-deck-page": String(i) }, h("summary", { text: "第 " + (i + 1) + " 頁：" + cut(pg.title, 40) + (pg.pics.length ? "（" + pg.pics.length + " 張截圖）" : "") }), h("pre", { class: "outline", text: pg.lines.join("\n") })));
+      function start(i) { var sv = saved && saved[i]; return { title: sv ? sv.title : fresh[i].title, lines: sv ? sv.lines : fresh[i].lines }; }
+      function now() { return fresh.map(function (f, i) { return { title: boxes[i].title.value.replace(/\s+/g, " ").trim() || f.title, sub: f.sub, lines: boxes[i].text.value.replace(/\r/g, "").split("\n"), pics: f.pics }; }); }
+      function say() { state0.textContent = C.litDeckSame(now(), fresh) ? "現在是照筆記排的（照抄，只換排法）。可以直接改字、刪行、把行剪下貼到別頁。" : "這三頁你改過了。按「記下來」或存檔，改過的會記在這一" + W.lit.unit + "裡；按「照筆記重排」回到筆記的字。"; reset.hidden = C.litDeckSame(now(), fresh); }
+      /** 把現在的三頁記進那一篇（和筆記排的一樣就不記）；太長放不進去 → false（這次照樣可以存檔）。 */
+      function keep() {
+        var pages = now(), same = C.litDeckSame(pages, fresh), fits = true;
+        litPut(cur.id, function (x) {
+          var was = (x.more || []).slice();
+          C.litDeckWrite(x, same ? null : pages);
+          if (C.litWrite(x).length > C.MAX.text) { x.more = was; fits = false; }
+        });
+        if (fits) saved = same ? null : pages;
+        litEdit = null;
+        return fits;
+      }
+      var reset = h("button", { class: "btn small", type: "button", "data-deck-reset": "1", text: "照筆記重排", onclick: function () { fresh.forEach(function (f, i) { boxes[i].title.value = f.title; boxes[i].text.value = f.lines.join("\n"); }); api.dirty(); say(); } });
+      add(dlg, [h("p", { class: "say small", text: "這一" + W.lit.unit + "的重點排成三格，句子後面是論文的頁碼。圖放在第 2 格（「圖」那一格前兩張有截圖的）。" }), state0]);
+      fresh.forEach(function (f, i) {
+        var st = start(i), title = h("input", { class: "box-input", type: "text", "data-deck-title": String(i), value: st.title, "aria-label": "第 " + (i + 1) + " 格的標題" });
+        var text = h("textarea", { class: "box-input", rows: "8", "data-deck-text": String(i), value: st.lines.join("\n"), "aria-label": "第 " + (i + 1) + " 格的內容（一行一句）" });
+        [title, text].forEach(function (el) { el.addEventListener("input", function () { api.dirty(); say(); }); });
+        boxes.push({ title: title, text: text });
+        add(dlg, h("div", { class: "deck-edit", "data-deck-page": String(i) }, h("label", { class: "lab" }, h("span", { text: "第 " + (i + 1) + " 格" }), f.pics.length ? h("span", { class: "say small", text: f.pics.length + " 張截圖" }) : null), title, text));
       });
-      if (!pages[1].pics.length) add(dlg, h("p", { class: "say small", text: "第 2 頁現在沒有圖：在「圖」那一格放截圖，簡報才會有圖。" }));
-      add(dlg, h("div", { class: "acts" },
-        S.info.template ? h("label", { class: "check" }, withLook, h("span", { text: "套我的範本（" + cut(S.info.template, 24) + "）" })) : h("span", { class: "say small", text: "還沒有放簡報範本（日誌的「做成簡報、PDF」那裡可以放）" }),
-        h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
-        h("button", { class: "btn primary", type: "button", "data-deck-save": "1", text: "存成 PowerPoint", onclick: function (e) {
-          var btn = e.currentTarget;
-          btn.disabled = true;
-          S.pc.pptx({ id: cur.id, pages: pages, look: !!S.info.template && withLook.checked }, true).then(function (blob) {
-            closeDialog();
-            giveFile((d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60) + ".pptx", blob, blob.type, function () {});
-          }).catch(function (x) { btn.disabled = false; toast(x && x.message ? x.message : "簡報做不出來"); });
-        } })));
+      if (!fresh[1].pics.length) add(dlg, h("p", { class: "say small", text: "第 2 格現在沒有圖：在「圖」那一格放截圖，這裡才會有圖。" }));
+      function busy(btn, work) { btn.disabled = true; return work().then(function () { btn.disabled = false; }, function (x) { btn.disabled = false; toast(x && x.message ? x.message : "做不出來"); }); }
+      function kept() { if (!keep()) toast("這一" + W.lit.unit + "的字太多了，改過的三格記不進去（這次照樣可以存檔）", "", null, 7000); }
+      var canPpt = S.mode === "pc" && !S.demo, coarse = T.coarse();
+      add(dlg, h("div", { class: "acts deck-acts" },
+        h("button", { class: "btn" + (canPpt ? "" : " primary"), type: "button", "data-deck-html": "1", "data-first": true, text: "存成網頁檔", "aria-label": "存成一個網頁檔：手機上照螢幕排，最好讀", onclick: function (e) {
+          var pages = now(); kept();
+          busy(e.currentTarget, function () { return deckHtml(cur, d, pages, fileName).then(closeDialog); });
+        } }),
+        coarse ? null : h("button", { class: "btn", type: "button", "data-deck-pdf": "1", text: "存成手機看的 PDF", "aria-label": "列印成手機比例的頁面：印表機選「另存為 PDF」", onclick: function () { var pages = now(); kept(); closeDialog(); deckPrint(cur, pages); } }),
+        canPpt ? h("button", { class: "btn primary", type: "button", "data-deck-save": "1", text: "存成 PowerPoint", onclick: function (e) {
+          var pages = now(); kept();
+          busy(e.currentTarget, function () {
+            return S.pc.pptx({ id: cur.id, pages: pages, look: !!S.info.template && withLook.checked }, true).then(function (blob) { closeDialog(); giveFile(fileName + ".pptx", blob, blob.type, function () {}); });
+          });
+        } }) : null));
+      add(dlg, [canPpt ? h("div", { class: "acts" }, S.info.template ? h("label", { class: "check" }, withLook, h("span", { text: "PowerPoint 套我的範本（" + cut(S.info.template, 24) + "）" })) : h("span", { class: "say small", text: "PowerPoint 還沒有放範本（日誌的「做成簡報、PDF」那裡可以放）" })) : null,
+        h("p", { class: "say small", text: (coarse ? "手機上讀，網頁檔最舒服：照螢幕寬度排，不會跑版。PDF、PowerPoint 要在電腦上存。" : "手機上讀，網頁檔最舒服（照螢幕寬度排，不會跑版）；PDF 是手機比例的固定頁面，印表機選「另存為 PDF」。") + "存出去的檔沒有加密，給誰看由你決定；存出去以後要改，回來這裡改了再存一次。" }),
+        h("div", { class: "acts" }, reset, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
+          h("button", { class: "btn", type: "button", "data-deck-keep": "1", text: "記下來", "aria-label": "把改過的三格記在這一" + W.lit.unit + "裡，不存檔", onclick: function () { var ok = keep(); closeDialog(); render(true); toast(ok ? "記下來了" : "這一" + W.lit.unit + "的字太多了，改過的三格記不進去"); } }))]);
+      say();
+    });
+    opened.scrollTop = 0;                                      // 一打開不要停在文字框上（手機會跳出鍵盤）：先放在存檔的按鈕，畫面留在最上面
+  }
+  /** 三頁要放的截圖：[[blob 或 null]]（每一頁一組）。只拿這一篇自己附的。 */
+  function deckShots(cur, pages) {
+    var out = pages.map(function () { return []; });
+    return F.each(pages.map(function (pg, i) { return i; }), function (i) {          // F.each 只給項目、不給第幾個
+      return F.each(pages[i].pics || [], function (id) {
+        var file = (cur.files || []).filter(function (q) { return q.id === id; })[0];
+        return file ? figBlob(file).then(function (b) { if (b) out[i].push(b); }, function () {}) : Promise.resolve();
+      });
+    }).then(function () { return out; });
+  }
+  function deckBy(d) { return [d.authors, d.journal, d.year, d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("・"); }
+  /** 三頁整理 → 一個網頁檔（手機、電腦都可以）：沒有程式、沒有外面的網址。 */
+  function deckHtml(cur, d, pages, fileName) {
+    toast("正在準備…", "", null, 60000);
+    return deckShots(cur, pages).then(function (shots) {
+      var f = { title: d.title || "（沒有標題）", by: deckBy(d), made: C.fmtLong(S.today()) + " 用 Daybook 整理的。句子是照字面從論文挑的或自己寫的，後面是論文的頁碼。", pages: [] };
+      return F.each(pages.map(function (pg, i) { return i; }), function (i) {
+        var pg = pages[i], one = { title: pg.title, sub: pg.sub, rows: pg.lines.map(C.deckLine), imgs: [] };
+        f.pages.push(one);
+        return F.each(shots[i], function (b) { return b64(b).then(function (data) { one.imgs.push(data); }); });
+      }).then(function () { hideToast(); giveFile(fileName + "-3pages.html", H.deck(f), "text/html", function () {}); });
+    });
+  }
+  /** 三頁整理 → 列印（手機比例的頁面、一頁一格）：印表機選「另存為 PDF」就是手機看的 PDF。 */
+  function deckPrint(cur, pages) {
+    var box = h("div", { class: "print phone", id: "print" }), urls = [];
+    toast("正在準備…印表機選「另存為 PDF」，存出來是手機比例的頁面");
+    deckShots(cur, pages).then(function (shots) {
+      var waits = [];
+      pages.forEach(function (pg, i) {
+        var sec = h("section", {}, h("h2", { text: pg.title }), pg.sub ? h("p", { class: "sub", text: pg.sub }) : null), ul = null;
+        pg.lines.map(C.deckLine).forEach(function (r) {
+          var tail = r.p ? h("span", { class: "pg", text: " " + (/^補充/.test(r.p) ? "補充 p." + r.p.replace(/^補充\s*/, "") : "p." + r.p) }) : null;
+          if (r.k === "item") { if (!ul) { ul = h("ul"); sec.appendChild(ul); } add(ul, h("li", {}, h("span", { text: r.t }), tail)); return; }
+          ul = null;
+          if (r.k === "head") add(sec, h("h3", { text: r.t }));
+          else if (r.k !== "gap") add(sec, h("p", { class: r.k === "note" ? "note" : "" }, h("span", { text: r.t }), tail));
+        });
+        shots[i].forEach(function (b) {
+          var u = root.URL.createObjectURL(b), img = h("img", { alt: "" });
+          urls.push(u); sec.appendChild(img);
+          waits.push(new Promise(function (ok) { img.onload = img.onerror = ok; img.src = u; }));
+        });
+        box.appendChild(sec);
+      });
+      function off() { root.removeEventListener("afterprint", off); box.remove(); urls.forEach(function (u) { root.URL.revokeObjectURL(u); }); }
+      return Promise.all(waits).then(function () {
+        doc.body.appendChild(box);
+        root.addEventListener("afterprint", off);
+        root.setTimeout(function () { hideToast(); root.print(); }, 60);
+      });
     });
   }
   /** 重點整理 → 一個網頁檔：圖（有放截圖的）、名詞、每句的頁碼都在；沒有程式、沒有外面的網址。 */
@@ -3932,7 +4018,7 @@
       });
     }
     if (any) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },
-      S.mode === "pc" && !S.demo ? h("button", { class: "btn small", type: "button", "data-read-ppt": "1", text: "做成三頁簡報", "aria-label": "把這一" + W.lit.unit + "的重點排成三頁 PowerPoint", onclick: function () { openLitDeck(p); } }) : null,
+      h("button", { class: "btn small", type: "button", "data-read-deck": "1", text: "三頁整理", "aria-label": "把這一" + W.lit.unit + "的重點排成三格：可以改，存成網頁檔、手機看的 PDF 或 PowerPoint", onclick: function () { openLitDeck(p); } }),
       h("button", { class: "btn small", type: "button", "data-read-save": "1", text: "存成網頁檔", "aria-label": "把重點整理存成一個網頁檔（可以印成 PDF、傳給別人）", onclick: function () { saveRead(p); } }),
       h("span", { class: "say small", text: "存出去的檔沒有加密，給誰看由你決定。" })))));
     if (!any) add(rows, hint("還沒有內容：按「回去編輯」，放 PDF 自動整理，或自己寫。"));
@@ -4113,7 +4199,7 @@
       h("p", { class: "say small", text: "PDF 的字在這台裝置上讀，不連網、不用 AI。" + (S.mode === "pc" ? "" : "原檔會在同步時送到你的電腦。") }))));
     // 其他幾遍寫的、原本就有的別的小標
     var others = C.LIT.filter(function (f) { return f.pass !== pass && String(d.fields[f.id] || "").trim(); });
-    var more = d.more.filter(function (x) { return x.head !== "關聯"; });
+    var more = d.more.filter(function (x) { return x.head !== "關聯" && x.head !== C.DECK_HEAD; });          // 改過的三頁整理在「重點整理」裡開
     if (others.length || more.length || d.top) {
       add(rows, label("其他幾遍寫的"));
       others.forEach(function (f) {

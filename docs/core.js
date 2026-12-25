@@ -1228,6 +1228,49 @@
       { title: (names.figs || "圖") + "、" + (names.nums || "關鍵數字"), sub: sub, lines: b.length ? b : [empty], pics: pics },
       { title: names.mine || "和我的關係", sub: sub, lines: c.length ? c : [empty], pics: [] }];
   }
+  // ---- 三頁整理可以自己改（v0.31.0）：改過的記在那一篇裡「# 三頁整理」小標下面，還是一般的字（舊版看到的是一個不認得的小標，原樣留著） ----
+  var DECK_HEAD = "三頁整理", DECK_ESC = /^ *(?:#|##)/, DECK_UN = /^ +(?:#|##)/;
+  /** 改過的三頁：[{ title, lines }]；沒有改過 → null。 */
+  function litDeckRead(d) {
+    var sec = null, out = [], cur = null;
+    (d.more || []).forEach(function (x) { if (!sec && x.head === DECK_HEAD) sec = x; });
+    if (!sec) return null;
+    String(sec.text || "").split("\n").forEach(function (l) {
+      var m = /^##\s?(.*)$/.exec(l);
+      if (m) { out.push(cur = { title: m[1].trim(), lines: [] }); return; }
+      if (cur) cur.lines.push(DECK_UN.test(l) ? l.slice(1) : l);
+    });
+    out.forEach(function (pg) { while (pg.lines.length && !pg.lines[pg.lines.length - 1].trim()) pg.lines.pop(); });
+    return out.length ? out : null;
+  }
+  /** 記下改過的三頁（直接改 d）；pages 是空的 → 拿掉（回到照筆記排）。「#」開頭的行前面加一個空格，才不會被當成小標；讀的時候拿掉，一個字都不少。 */
+  function litDeckWrite(d, pages) {
+    d.more = (d.more || []).filter(function (x) { return x.head !== DECK_HEAD; });
+    if (!pages || !pages.length) return d;
+    var text = pages.map(function (pg) {
+      var lines = (pg.lines || []).map(function (l) { l = String(l).replace(/\r/g, ""); return DECK_ESC.test(l) ? " " + l : l; });
+      while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+      return ["## " + String(pg.title || "").replace(/\s+/g, " ").trim()].concat(lines).join("\n");
+    }).join("\n");
+    d.more.push({ head: DECK_HEAD, text: text });
+    return d;
+  }
+  /** 兩份三頁是不是一樣（只比標題和每一行；後面的空行不算）。 */
+  function litDeckSame(a, b) {
+    function norm(ps) { return JSON.stringify((ps || []).map(function (pg) { var l = (pg.lines || []).map(String); while (l.length && !l[l.length - 1].trim()) l.pop(); return [String(pg.title || "").replace(/\s+/g, " ").trim(), l]; })); }
+    return norm(a) === norm(b);
+  }
+  /** 三頁裡的一行是什麼：{ k: "gap"（空行）| "head"（【小標】）| "item"（・一句）| "note"（→ 我的話）| "text", t: 字, p: 後面的頁碼（"3"、"補充 3"，沒有就 ""） }。存成網頁檔、PDF 用。 */
+  function deckLine(l) {
+    l = String(l || "");
+    if (!l.trim()) return { k: "gap", t: "", p: "" };
+    var m = /^【(.+)】\s*$/.exec(l.trim());
+    if (m) return { k: "head", t: m[1], p: "" };
+    var pm = /\s*[(（](補充)?\s?p\.(\d+)[)）]\s*$/.exec(l), p = pm ? (pm[1] ? "補充 " : "") + pm[2] : "", body = pm ? l.slice(0, pm.index) : l;
+    if ((m = /^[\s\u3000]*\u2192\s?(.*)$/.exec(body))) return { k: "note", t: m[1], p: p };
+    if ((m = /^\s*[\u30fb\u2022\-]\s?(.*)$/.exec(body))) return { k: "item", t: m[1], p: p };
+    return { k: "text", t: body.trim(), p: p };
+  }
   /** 拿掉標「自動」的句子（自動整理放的，人沒有另外勾過）：直接改 d，回傳拿掉幾句。 */
   function litDropAuto(d) {
     var n = 0;
@@ -1864,7 +1907,7 @@
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
-    litSlides: litSlides, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
+    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,

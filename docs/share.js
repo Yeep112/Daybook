@@ -72,7 +72,36 @@
     return shell(f.title, body, f.made);
   }
 
-  var api = { page: page, paper: paper, esc: esc };
+  var DCSS = ".slide{margin:18px 0 0;padding:16px 16px 18px;border:1px solid #dbe3e2;border-radius:14px}.slide h2{margin:0;padding:0;border:0;font-size:20px;line-height:1.35}" +
+    ".slide .sub{margin:2px 0 8px;color:#51616b;font-size:13px}.slide h3{margin:14px 0 4px;font-size:15px;color:#51616b}.slide ul{margin:0;padding-left:20px}.slide p{margin:6px 0;overflow-wrap:anywhere}" +
+    ".slide .note{margin:2px 0 8px 20px;padding:6px 10px;border-radius:8px;background:#f1f5f4;font-size:15px}.slide .no{float:right;margin-left:8px;color:#8a979e;font-size:12px}" +
+    "@media (prefers-color-scheme:dark){.slide{border-color:#33414a}.slide .sub,.slide h3{color:#a3b1b8}.slide .note{background:#232d32}}" +
+    "@media print{@page{size:80mm 142mm;margin:6mm}body{font-size:12pt;background:#fff}main{padding:0;max-width:none;min-height:0}h1{font-size:17pt}.slide{margin:0;padding:0;border:0;break-after:page}.slide:last-of-type{break-after:auto}.slide h2{font-size:15pt}.slide .note{background:#f1f5f4}footer{margin-top:12pt}}";
+  /**
+   * 一篇文獻的三頁整理（v0.31.0）：f = { title, by, made, pages: [{ title, sub, rows: [{ k: gap|head|item|note|text, t, p }], imgs: [base64 的 JPEG] }] }。
+   * 手機直向照螢幕寬度排；列印是手機比例的頁面（80 × 142 mm，字 12 pt）、一格從新的一頁開始（在電腦「列印 → 存成 PDF」就是手機看的 PDF）。字一律 esc；沒有程式、沒有外面的網址。
+   */
+  function deck(f) {
+    var body = "<h1>" + esc(f.title) + "</h1>" + (f.by ? "<p class=\"by\">" + esc(f.by) + "</p>" : ""), n = (f.pages || []).length;
+    (f.pages || []).forEach(function (pg, i) {
+      var open = false, out = "";
+      function ul(on) { if (on !== open) { out += on ? "<ul>" : "</ul>"; open = on; } }
+      (pg.rows || []).forEach(function (r) {
+        var tail = r.p ? pgHtml(r.p) : "";
+        if (r.k === "item") { ul(true); out += "<li>" + esc(r.t) + tail + "</li>"; return; }
+        ul(false);
+        if (r.k === "head") out += "<h3>" + esc(r.t) + "</h3>";
+        else if (r.k === "note") out += "<p class=\"note\">" + esc(r.t) + tail + "</p>";
+        else if (r.k === "text") out += "<p>" + esc(r.t) + tail + "</p>";
+      });
+      ul(false);
+      (pg.imgs || []).forEach(function (data) { if (data && /^[A-Za-z0-9+\/=]+$/.test(data)) out += "<figure><img alt=\"" + esc(pg.title) + "\" src=\"data:image/jpeg;base64," + data + "\"></figure>"; });
+      body += "<section class=\"slide\"><span class=\"no\">" + (i + 1) + "／" + n + "</span>" + (i === 0 && pg.title === f.title ? "" : "<h2>" + esc(pg.title) + "</h2>") + (pg.sub ? "<p class=\"sub\">" + esc(pg.sub) + "</p>" : "") + out + "</section>";
+    });
+    return shell(f.title, body, f.made).replace("</style>", DCSS + "</style>");
+  }
+
+  var api = { page: page, paper: paper, deck: deck, esc: esc };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.DaybookShare = api;
 })(typeof self !== "undefined" ? self : this);
