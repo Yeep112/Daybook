@@ -1211,7 +1211,7 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .crop-ne { right: -16px; top: -16px; cursor: nesw-resize; }
 .crop-sw { left: -16px; bottom: -16px; cursor: nesw-resize; }
 .crop-se { right: -16px; bottom: -16px; cursor: nwse-resize; }
-.crop-nav { justify-content: center; align-items: center; gap: 12px; }
+.crop-nav { justify-content: center; align-items: center; gap: 12px; flex-wrap: wrap; }
 .crop-files { flex-wrap: wrap; }
 .seq-now { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; }
 .seq-no { font-weight: 700; margin-bottom: 4px; }

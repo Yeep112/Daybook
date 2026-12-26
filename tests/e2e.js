@@ -879,6 +879,34 @@ async function vaultFlow(kind, browser, base) {
     await tapOn(".dialog .btn.danger");
     await until(page, () => !document.querySelector("[data-vault-item]") && DaybookCore.vaultParts(DaybookStore.map).items.length === 0);
     ok(label + "：可以改、可以刪", true);
+    // ---- v0.39.0：打到一半切到別的 App：鎖回去，字先加密放在記憶體；解鎖以後接著打
+    const hide = (on) => page.evaluate((on) => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => on ? "hidden" : "visible" }); Object.defineProperty(document, "hidden", { configurable: true, get: () => on }); document.dispatchEvent(new Event("visibilitychange")); }, on);
+    const HALF = "made-up half typed name", HP = "Hq3-made-up-half-8820";
+    await tapOn("[data-vault-add]");
+    await page.fill('[data-vault-in="n"]', HALF);
+    await page.fill('[data-vault-in="p"]', HP);
+    const before = await stored();
+    await hide(true);
+    await page.waitForSelector("[data-vault-unlock]");
+    await hide(false);
+    ok(label + "：打到一半切出去：一樣會鎖，畫面上沒有那些字，只說有一筆打到一半", await page.locator("[data-vault-draft]").count() === 1 && !(await page.evaluate(() => document.body.textContent + [...document.querySelectorAll("input,textarea")].map((e) => e.value).join())).includes(HALF));
+    ok(label + "：打到一半的字沒有存進檔案、偏好、瀏覽器的儲存空間", (await stored()) === before && await page.evaluate((t) => { let all = ""; for (const st of [localStorage, sessionStorage]) for (let i = 0; i < st.length; i++) all += st.getItem(st.key(i)); return !all.includes(t[0]) && !all.includes(t[1]); }, [HALF, HP]));
+    await page.fill('[data-vault-in="pass"]', NEW);
+    await tapOn("[data-vault-unlock]");
+    await page.waitForSelector("[data-vault-save]", { timeout: 60000 });
+    eq(label + "：解鎖以後接著打：字都在，密碼還是遮著", [await page.inputValue('[data-vault-in="n"]'), await page.inputValue('[data-vault-in="p"]'), await page.evaluate(() => { const e = document.querySelector('[data-vault-in="p"]'); return e.type === "password" || e.classList.contains("secret"); })], [HALF, HP, true]);
+    await tapOn("[data-vault-save]");
+    await page.waitForSelector("[data-vault-item]");
+    ok(label + "：存起來以後就不再提打到一半的", !(await stored()).includes(HALF));
+    // 什麼都沒打就切出去：不用留
+    await tapOn("[data-vault-add]");
+    await hide(true);
+    await page.waitForSelector("[data-vault-unlock]");
+    await hide(false);
+    eq(label + "：什麼都沒打就不會說有打到一半的", await page.locator("[data-vault-draft]").count(), 0);
+    await page.fill('[data-vault-in="pass"]', NEW);
+    await tapOn("[data-vault-unlock]");
+    await page.waitForSelector("[data-vault-item]", { timeout: 60000 });
     // 切到別的地方（畫面藏起來）就鎖
     await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }); Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
     await page.waitForSelector("[data-vault-unlock]");
@@ -1917,8 +1945,41 @@ async function litFlow(kind, browser, base) {
       await until(page, (want) => document.querySelector(".dialog").getAttribute("data-crop-ready") === want, "0-" + figPage);
       ok(label + "：可以換頁再回來", true);
     }
+    // ---- v0.39.0：放大框附近再微調；看整頁時框的位置不變
+    const full0 = await boxNow(), pw0 = await page.evaluate(() => document.querySelector(".crop-box").getBoundingClientRect().width);
+    await tapOn("[data-crop-zoom]");
+    await until(page, () => document.querySelector(".dialog").getAttribute("data-crop-zoomed") === "1");
+    const z1 = await boxNow(), pw1 = await page.evaluate(() => document.querySelector(".crop-box").getBoundingClientRect().width);
+    ok(label + "：放大這一塊：框在畫面上變大了，四邊還有地方可以拖", pw1 > pw0 * 1.25 && z1[0] > 1 && z1[1] > 1 && z1[0] + z1[2] < 99.5 && z1[1] + z1[3] < 99.5, JSON.stringify([pw0, pw1, z1]));
+    await page.waitForTimeout(260);
+    eq(label + "：放大的時候沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-從PDF框圖-放大");
+    await tapOn("[data-crop-zoom]");
+    await until(page, () => document.querySelector(".dialog").getAttribute("data-crop-zoomed") === "0");
+    const full1 = await boxNow();
+    ok(label + "：再按一次看整頁：框還在原來的地方", full0.every((q, k) => Math.abs(q - full1[k]) < 0.3), JSON.stringify([full0, full1]));
+    await tapOn("[data-crop-zoom]");
+    await until(page, () => document.querySelector(".dialog").getAttribute("data-crop-zoomed") === "1");
+    await page.locator('[data-crop-h="se"]').focus();
+    await page.keyboard.press("ArrowLeft");                    // 放大時微調一點，存出來的要照放大時的框
     await tapOn("[data-crop-use]");
-    await until(page, (id) => !document.querySelector(".dialog") && /\n {2}圖檔：[0-9a-z]+/.test(DaybookStore.map[id].text) && !!document.querySelector('.fig-cell[data-fig="1"] .fig-img:not([hidden])'), gate.id);
+    // 放好 → 不關，接著框下一張還沒有截圖的（Fig. 3），再來 Fig. 1；PDF 沒有重開
+    await until(page, (id) => document.querySelector(".dialog") && document.querySelector(".dialog").getAttribute("data-crop-on") === "2" && /\n {2}圖檔：[0-9a-z]+/.test(DaybookStore.map[id].text), gate.id);
+    ok(label + "：放好一張就接下一張沒有截圖的圖，標題和說明跟著換", /Fig\. 3/.test(await page.locator(".dialog h2").textContent()) && /放好了.*現在是 Fig\. 3/.test(await page.locator("[data-crop-say]").textContent()) && (await page.locator("[data-crop-stop]").textContent()) === "好了" && (await page.locator(".dialog").getAttribute("data-crop-zoomed")) === "0", await page.locator("[data-crop-say]").textContent());
+    await tapOn("[data-crop-skip]");
+    await until(page, () => document.querySelector(".dialog").getAttribute("data-crop-on") === "0");
+    ok(label + "：可以跳過；跳過的不會再出現，最後一張就沒有「跳過」了", await page.locator("[data-crop-skip]").isHidden() && /Fig\. 1/.test(await page.locator(".dialog h2").textContent()));
+    await tapOn("[data-crop-stop]");
+    await until(page, (id) => !document.querySelector(".dialog") && !!document.querySelector('.fig-cell[data-fig="1"] .fig-img:not([hidden])'), gate.id);
+    eq(label + "：按「好了」：只有放好的那一張有截圖", await page.evaluate((id) => DaybookCore.litFigs(DaybookCore.litRead(DaybookStore.map[id]).fields.figs).map((x) => !!x.file), gate.id), [false, true, false]);
+    // 已經有截圖的那一張再框一次：只換這一張，放好就關
+    const oldShot = await page.evaluate((id) => /圖檔：([0-9a-z]+)/.exec(DaybookStore.map[id].text)[1], gate.id);
+    await until(page, () => document.getElementById("toast").hidden);
+    await tapOn('[data-fig-pdf="1"]');
+    await page.waitForSelector(".dialog[data-crop-ready]", { timeout: 90000 });
+    ok(label + "：換掉已經有的截圖時沒有「跳過」", await page.locator("[data-crop-skip]").isHidden());
+    await tapOn("[data-crop-use]");
+    await until(page, ([id, old]) => !document.querySelector(".dialog") && (/圖檔：([0-9a-z]+)/.exec(DaybookStore.map[id].text) || [])[1] !== old && !!document.querySelector('.fig-cell[data-fig="1"] .fig-img:not([hidden])'), [gate.id, oldShot]);
     await until(page, () => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return i.complete && i.naturalWidth > 0; });
     const shot1 = await page.evaluate((id) => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return { w: i.naturalWidth, h: i.naturalHeight, file: /圖檔：([0-9a-z]+)/.exec(DaybookStore.map[id].text)[1], pdfs: (DaybookStore.map[id].files || []).filter((f) => /\.pdf$/.test(f.n)).length }; }, gate.id);
     ok(label + "：放進這張圖：存成那一格的截圖（新的一張圖），PDF 還在", shot1.w > 200 && shot1.h > 50 && shot1.pdfs === pdfsBefore && (await byTitle("Gate-tunable")).nfiles === nf + 1, JSON.stringify(shot1));

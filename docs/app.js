@@ -3901,9 +3901,19 @@
     var cur = S.map[p.id] || p, pdfs = (cur.files || []).filter(function (f) { return /\.pdf$/i.test(f.n || ""); }).slice(-3), x = C.litFigs(C.litRead(cur).fields.figs || "")[i];
     if (!x) return;
     if (!pdfs.length) { toast("這一" + W.lit.unit + "還沒有放 PDF：先在下面「PDF」那一區放進來，或用「放截圖」。", "", null, 6000); return; }
-    var docs = [], cards = [], crop = null, at = { k: 0, p: 1 }, busy = false, shut = false, shown = null;
-    function closeAll() { shut = true; docs.forEach(function (d) { if (d) d.close(); }); docs = []; closeDialog(); }
-    openDialog("從 PDF 框圖・" + cut(x.head.replace(/^\s*-\s+/, ""), 28), function (dlg, api) {
+    // zoom：放大看的那一塊（佔那一頁的比例；null = 看整頁）。框一律換算回整頁的比例再用（pageBox）。
+    // once：這一張本來就有截圖＝只是要換掉它，放好就關；不然放好接著框下一張還沒有截圖的（v0.38.0），PDF 不用重開。
+    var docs = [], cards = [], crop = null, at = { k: 0, p: 1 }, busy = false, shut = false, shown = null, zoom = null, once = !!x.file, n = 0, passed = {};
+    function closeAll() {
+      if (shut) return;
+      shut = true; docs.forEach(function (d) { if (d) d.close(); }); docs = []; closeDialog();
+      if (n) { litEdit = null; render(true); toast("放了 " + n + " 張截圖。", "", null, 4000); }
+    }
+    function figsNow() { return C.litFigs(C.litRead(S.map[p.id]).fields.figs || ""); }
+    /** 下一張還沒有截圖的（從這一張往後找，再從頭找）；沒有 → -1。 */
+    function nextFig() { var its = figsNow(), k, j; for (k = 1; k <= its.length; k++) { j = (i + k) % its.length; if (!its[j].file && !passed[j] && j !== i) return j; } return -1; }
+    function titleOf() { return "從 PDF 框圖・" + cut(x.head.replace(/^\s*-\s+/, ""), 28); }
+    openDialog(titleOf(), function (dlg, api) {
       api.dirty();                                             // 只能用下面的按鈕關：關的時候要把打開的 PDF 收掉
       dlg.classList.add("card-dlg", "crop-dlg");
       var say = h("p", { class: "say small", "data-crop-say": "1", "aria-live": "polite", text: "正在打開 PDF…" }), holder = h("div", { class: "crop-holder" }), where = h("span", { class: "say small", "data-crop-where": "1" });
@@ -3913,13 +3923,56 @@
       var use = h("button", { class: "btn primary", type: "button", "data-crop-use": "1", disabled: true, text: "放進這張圖", onclick: function () {
         if (busy || !crop || !docs[at.k]) return;
         busy = true; use.disabled = true;
-        var box = crop.get();
+        var box = pageBox();
         say.textContent = "正在存這張圖…";
-        docs[at.k].draw(at.p, Math.min(3000, Math.max(1200, 1500 / box.w))).then(function (big) { return canvasFile(K.cut(big, box, 2400), "fig.jpg"); }).then(function (file) {
-          closeAll();
-          figAdd(p, i, file);
-        }, function (e) { busy = false; use.disabled = false; say.textContent = "存不出來：" + ((e && e.message) || "這一頁畫不出來") + "。可以改用「放截圖」。"; });
+        docs[at.k].draw(at.p, Math.min(3000, Math.max(1200, 1500 / box.w))).then(function (big) { return canvasFile(K.cut(big, box, 2400), "fig.jpg"); }).then(function (file) { return figPut(p, i, file); }).then(function (got) {
+          busy = false;
+          if (got < 0) { use.disabled = false; say.textContent = "放不進去：這張圖的那一格不見了（可能在別台改過）。"; return; }
+          n++;
+          move("放好了。");
+        }).then(null, function (e) { busy = false; use.disabled = false; say.textContent = "存不出來：" + ((e && e.message) || "這一頁畫不出來") + "。可以改用「放截圖」。"; });
       } });
+      var skip = h("button", { class: "btn", type: "button", "data-crop-skip": "1", hidden: true, text: "跳過這張", onclick: function () { if (busy) return; passed[i] = 1; move("跳過了。"); } });
+      var stop = h("button", { class: "btn", type: "button", "data-first": true, "data-crop-stop": "1", text: "取消", onclick: closeAll });
+      var big = h("button", { class: "btn small", type: "button", "data-crop-zoom": "1", disabled: true, text: "放大這一塊", onclick: function () { zoomTo(!zoom); } });
+      function pageBox() { var b = crop.get(); return zoom ? { x: zoom.x + b.x * zoom.w, y: zoom.y + b.y * zoom.h, w: b.w * zoom.w, h: b.h * zoom.h } : b; }
+      function mark() { big.textContent = zoom ? "看整頁" : "放大這一塊"; dlg.setAttribute("data-crop-zoomed", zoom ? "1" : "0"); }
+      /** 放大框附近那一塊再微調（v0.38.0，手機上一整頁只有三百多點寬，角落對不準）；再按一次回到整頁，框的位置不變。 */
+      function zoomTo(on) {
+        if (busy || !crop || !docs[at.k]) return;
+        var b = pageBox();
+        if (!on) { zoom = null; crop.swap(shown); crop.set(b); mark(); say.textContent = "拖四個角或整個框調整，再按「放進這張圖」。"; return; }
+        var mx = Math.max(0.04, b.w * 0.15), my = Math.max(0.03, b.h * 0.15), x0 = Math.max(0, b.x - mx), y0 = Math.max(0, b.y - my);
+        var z = { x: x0, y: y0, w: Math.min(1, b.x + b.w + mx) - x0, h: Math.min(1, b.y + b.h + my) - y0 };
+        busy = true; say.textContent = "正在放大…";
+        docs[at.k].draw(at.p, Math.min(3000, Math.max(1100, 1300 / z.w))).then(function (full) {
+          busy = false;
+          if (shut) return;
+          var part = K.cut(full, z, 1800);
+          part.setAttribute("role", "img"); part.setAttribute("aria-label", "PDF 第 " + at.p + " 頁放大的一塊");
+          zoom = z; crop.swap(part); crop.set({ x: (b.x - z.x) / z.w, y: (b.y - z.y) / z.h, w: b.w / z.w, h: b.h / z.h }); mark();
+          say.textContent = "放大了：拖四個角微調，再按「放進這張圖」。要框更大的範圍，先按「看整頁」。";
+        }, function (e) { busy = false; say.textContent = "放大不了：" + ((e && e.message) || "") + "。"; });
+      }
+      /** 這一張好了（或跳過）：換下一張還沒有截圖的；沒有了就關掉。 */
+      function move(msg) {
+        var j = once ? -1 : nextFig();
+        if (j < 0) { closeAll(); return; }
+        i = j; x = figsNow()[i];
+        dlg.querySelector("h2").textContent = titleOf(); dlg.setAttribute("aria-label", titleOf());
+        said = msg; goFig();
+      }
+      var said = "";
+      function goFig() {
+        var g = figGuess(x, cards), line = C.litLine(x.head), k0 = g && docs[g.k] ? g.k : -1;
+        if (k0 < 0) for (var k = 0; k < pdfs.length; k++) if (docs[k]) { k0 = k; if (line.supp === (k > 0)) break; }
+        if (k0 < 0) return false;
+        skip.hidden = once || nextFig() < 0;
+        stop.textContent = n ? "好了" : "取消";
+        dlg.setAttribute("data-crop-fig", String(i));
+        go(k0, g && g.k === k0 ? g.p : line.p || 1);
+        return true;
+      }
       function guessOn(k, pno) {          // 那一頁有沒有猜到圖：先找這一格的，再找那一頁的第一張
         var g = figGuess(x, cards), on = ((cards[k] && cards[k].figs) || []).filter(function (f) { return f.p === pno && f.at; })[0];
         return g && g.k === k && g.p === pno ? g.at : on ? on.at : null;
@@ -3933,19 +3986,21 @@
           busy = false;
           if (shut) return;
           var g = guessOn(k, pno), box = g ? K.tight(canvas, g) : { x: 0.1, y: 0.2, w: 0.8, h: 0.4 };
+          zoom = null; mark(); big.disabled = false;
           if (crop) { crop.swap(canvas); crop.set(box); } else crop = K.mount(holder, canvas, box);
           shown = canvas;
           canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "PDF 的第 " + pno + " 頁");
           where.textContent = "第 " + pno + "／" + docs[k].pages + " 頁";
           prev.disabled = pno <= 1; next.disabled = pno >= docs[k].pages; use.disabled = false;
           if (filesRow) [].forEach.call(filesRow.querySelectorAll("[data-crop-file]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-crop-file") === String(k) ? "true" : "false"); });
-          say.textContent = (g ? "框是照圖說的位置猜的，" : "這一頁沒有猜到圖在哪裡，") + "拖四個角或整個框調整，再按「放進這張圖」。";
-          dlg.setAttribute("data-crop-ready", k + "-" + pno);
+          say.textContent = said + (said ? "現在是 Fig. " + (C.figNo(x.head) || i + 1) + "：" : "") + (g ? "框是照圖說的位置猜的，" : "這一頁沒有猜到圖在哪裡，") + "拖四個角或整個框調整，再按「放進這張圖」。";
+          said = "";
+          dlg.setAttribute("data-crop-ready", k + "-" + pno); dlg.setAttribute("data-crop-on", String(i));
         }, function (e) { busy = false; say.textContent = "這一頁畫不出來：" + ((e && e.message) || "") + "。可以改用「放截圖」。"; });
       }
-      add(dlg, [say, filesRow, holder, h("div", { class: "acts crop-nav" }, prev, where, next),
+      add(dlg, [say, filesRow, holder, h("div", { class: "acts crop-nav" }, prev, where, next, big),
         h("p", { class: "say small", text: "裁出來的是新的一張圖，原本的 PDF 不會動。全部在這台裝置上做，不連網。" }),
-        h("div", { class: "acts" }, use, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", "data-first": true, text: "取消", onclick: closeAll }))]);
+        h("div", { class: "acts" }, use, skip, h("span", { class: "grow" }), stop)]);
       // 載入：畫 PDF 的程式、每個 PDF 的內容（最多三個）、圖說的位置
       pdfDraw().then(function (draw) {
         return F.each(pdfs.map(function (f, k) { return k; }), function (k) {
@@ -3960,11 +4015,8 @@
         });
       }).then(function () {
         if (shut) { docs.forEach(function (d) { if (d) d.close(); }); return; }
-        var g = figGuess(x, cards), line = C.litLine(x.head), k0 = g && docs[g.k] ? g.k : -1;
-        if (k0 < 0) for (var k = 0; k < pdfs.length; k++) if (docs[k]) { k0 = k; if (line.supp === (k > 0)) break; }
         if (filesRow) [].forEach.call(filesRow.querySelectorAll("[data-crop-file]"), function (b, k) { if (!docs[k]) { b.disabled = true; b.title = "這個檔打不開（上鎖、壞掉，或還在電腦上沒下載）"; } });
-        if (k0 < 0) { say.textContent = "現在拿不到這一" + W.lit.unit + "的 PDF（檔案在電腦上、還沒下載，或這個 PDF 打不開）。可以改用「放截圖」。"; return; }
-        go(k0, g && g.k === k0 ? g.p : line.p || 1);
+        if (!goFig()) say.textContent = "現在拿不到這一" + W.lit.unit + "的 PDF（檔案在電腦上、還沒下載，或這個 PDF 打不開）。可以改用「放截圖」。";
       }, function (e) { say.textContent = (e && e.message) || "畫 PDF 的程式載不進來；請改用「放截圖」。"; });
     });
   }
@@ -4676,8 +4728,26 @@
   var VAULT_IDLE = 5 * 60 * 1000, VAULT_CLIP = 30 * 1000;
   var vault = { keys: {}, open: {}, bad: 0, step: "", form: {}, show: {}, wide: {}, code: "", timer: 0, busy: false, msg: "", clipAt: 0, clipTimer: 0 };
   function vaultUnlocked() { for (var k in vault.keys) return true; return false; }
+  /** 打到一半的那一筆（v0.38.0）：鎖回去之前先加密，只放在記憶體；解鎖以後接著打。關掉 Daybook 就沒了，不存檔。 */
+  function vaultStash() {
+    var f = vault.form, was = f.id && vault.open[f.id] ? vault.open[f.id].d || {} : {}, id = vault.keys[f.id && S.map[f.id] ? VA.keyOf(S.map[f.id].text) : ""] ? VA.keyOf(S.map[f.id].text) : Object.keys(vault.keys).sort()[0];
+    if (vault.step !== "edit" || !id || !["n", "u", "p", "m"].some(function (k) { return String(f[k] || "") !== String(was[k] || ""); })) return;
+    vault.draft = { k: id, t: VA.seal(vault.keys[id], id, "draft", { id: f.id || "", n: f.n || "", u: f.u || "", p: f.p || "", m: f.m || "" }) };
+  }
+  /** 解鎖以後：有打到一半的就接著打。 */
+  function vaultResume() {
+    var d = vault.draft;
+    if (!d || !vault.keys[d.k]) return Promise.resolve();
+    return d.t.then(function (t) { return VA.unseal(vault.keys[d.k], "draft", t); }).then(function (f) {
+      vault.draft = null;
+      if (f.id && (!S.map[f.id] || S.map[f.id].x)) f.id = "";          // 那一筆在別台刪掉了：當成新的一筆，字不丟
+      vault.step = "edit"; vault.form = f; vault.show = {};
+      toast("剛剛打到一半的還在，接著打。");
+    }, function () { vault.draft = null; });
+  }
   function vaultLock(quiet) {
     var was = vaultUnlocked() || vault.step || vault.code;
+    vaultStash();
     root.clearTimeout(vault.timer);
     vault.keys = {}; vault.open = {}; vault.form = {}; vault.show = {}; vault.wide = {}; vault.code = ""; vault.step = ""; vault.msg = ""; vault.busy = false; vault.bad = 0;
     if (was && !quiet && state.view === "vault") render(true);
@@ -4810,7 +4880,7 @@
               return VA.rewrap(k.text, { code: code }, p1).then(function (r) { save([C.edit(S.map[k.id], { text: r.record }, S.ctx())]); vault.keys[k.id] = r.key; hit++; }, function () {});
             }).then(function () {
               if (!hit) return vaultSay("救援碼不對。");
-              return vaultDecryptAll().then(function () { vault.step = ""; vault.form = {}; vault.busy = false; vaultTouch(); render(true); toast("解鎖密碼換好了。救援碼沒有變，那張紙繼續留著。", "", null, 7000); });
+              return vaultDecryptAll().then(function () { vault.step = ""; vault.form = {}; vault.busy = false; vaultTouch(); toast("解鎖密碼換好了。救援碼沒有變，那張紙繼續留著。", "", null, 7000); return vaultResume(); }).then(function () { render(true); });
             });
           });
         } });
@@ -4825,11 +4895,12 @@
         go2(unlock, function () {
           return vaultTry({ pass: pass }).then(function (n) {
             if (!n) return vaultSay("解鎖密碼不對。");
-            vault.form = {}; vault.busy = false; vaultTouch(); render(true);
+            vault.form = {}; vault.busy = false; vaultTouch();
+            return vaultResume().then(function () { render(true); });
           });
         });
       } });
-      body([vaultEnter(h("div", { class: "vault-form" }, vaultField("pass", "解鎖密碼", {}, true)), function () { unlock.click(); }), msg,
+      body([vault.draft ? h("p", { class: "say small", "data-vault-draft": "1", text: "有一筆打到一半，解鎖以後接著打。" }) : null, vaultEnter(h("div", { class: "vault-form" }, vaultField("pass", "解鎖密碼", {}, true)), function () { unlock.click(); }), msg,
         h("div", { class: "acts" }, unlock, h("span", { class: "grow" }), h("button", { class: "btn small", type: "button", "data-vault-forgot": "1", text: "忘記了：用救援碼", onclick: function () { vault.step = "code"; vault.form = {}; vault.msg = ""; render(true); } }))]);
       return done();
     }
