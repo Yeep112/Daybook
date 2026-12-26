@@ -227,19 +227,20 @@
   }
 
   /** 一條時間線（一天、一個月、幾年都用它）。ticks = [0–1]；marks = [{ at, to }] 別的；me = { at, to, lead } 正在改的那一個（還沒選 → null）。 */
-  function strip(ticks, marks, me, w, h) {
+  function strip(ticks, marks, me, w, h, now) {
     var p = pack(), y = h / 2;
     function X(v) { return r1(12 + (w - 24) * Math.max(0, Math.min(1, v))); }
     p.add("M12 " + y + "H" + (w - 12), "n", 1, { s: 1, w: 3 });
     ticks.slice(0, 60).forEach(function (t) { p.add("M" + X(t) + " " + (y + 7) + "v5", "n", 1, { s: 1, w: 1.4 }); });
-    marks.slice(0, 60).forEach(function (m) {
-      if (m.to > m.at) p.add("M" + X(m.at) + " " + y + "H" + X(m.to), "m", .38, { s: 1, w: 6 });
-      else { p.add(hex(X(m.at), y, 5.6), "p", 1); p.add(hex(X(m.at), y, 5.6), "m", .6, { s: 1, w: 1.7 }); }
-    });
+    if (now >= 0) p.add("M12 " + y + "H" + X(now), "m", .45, { s: 1, w: 3 });                       // 過去的那一段
+    marks = marks.slice(0, 60);
+    marks.forEach(function (m) { if (m.to > m.at) p.add("M" + X(m.at) + " " + y + "H" + X(m.to), "m", .38, { s: 1, w: 6 }); });
+    if (me && me.to > me.at) p.add("M" + X(me.at) + " " + y + "H" + X(me.to), "g", 1, { s: 1, w: 11, k: 1 });      // 長的先畫，中間的那一件才看得到
+    marks.forEach(function (m) { if (!(m.to > m.at)) { p.add(hex(X(m.at), y, 5.6), "p", 1); p.add(hex(X(m.at), y, 5.6), "m", .6, { s: 1, w: 1.7 }); } });
+    if (now >= 0) { p.add("M" + X(now) + " " + (y - 15) + "v30", "m", 1, { s: 1, w: 2, k: 1 }); p.add(dot(X(now), y - 15, 3.4), "m", 1, { k: 1 }); }
     if (!me) return p.done();
     if (me.lead > 0) { p.add("M" + X(me.at - me.lead) + " " + y + "H" + X(me.at), "m", 1, { s: 1, w: 3, k: 1 }); p.add(dot(X(me.at - me.lead), y, 3.6), "m", 1, { k: 1 }); }
-    if (me.to > me.at) p.add("M" + X(me.at) + " " + y + "H" + X(me.to), "g", 1, { s: 1, w: 11, k: 1 });
-    else { p.add(hex(X(me.at), y, 12), "p", 1, { k: 1 }); p.add(hex(X(me.at), y, 10), "g", 1, { k: 2 }); }
+    if (!(me.to > me.at)) { p.add(hex(X(me.at), y, 12), "p", 1, { k: 1 }); p.add(hex(X(me.at), y, 10), "g", 1, { k: 2 }); }
     return p.done();
   }
 

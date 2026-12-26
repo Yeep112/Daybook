@@ -3,6 +3,7 @@ import base64
 import http.client
 import json
 import os
+import re
 import time
 import unittest
 from unittest import mock
@@ -387,6 +388,29 @@ class PhotoAndPrefsTest(ServerCase):
         for bad in ({"k": "Bad key", "v": "x"}, {"k": "look", "v": 5}, {"k": "look", "v": "x" * 101}, {}):
             self.assertEqual(self.api("POST", "/api/prefs", bad)[0], 400, bad)
         self.assertEqual(self.api("POST", "/api/prefs", {"k": "look", "v": "x"}, key=False)[0], 403)
+
+    def test_half_typed_text_stays_on_this_computer_only(self):
+        """打到一半的字（app.js 的 keepHalf）：跟偏好放在程式自己的資料夾，不進資料檔（那個可能會同步）。"""
+        half = json.dumps({"at": "2036-03-12", "note": "寫到一半" * 5000}, ensure_ascii=False)
+        self.assertEqual(self.api("POST", "/api/prefs", {"k": "draft", "v": half})[0], 200)
+        self.assertEqual(self.state.ui()["draft"], half)
+        self.assertEqual(self.api("POST", "/api/prefs", {"k": "draft", "v": "字" * 80001})[0], 400)
+        for name in os.listdir(self.state.store.folder):
+            path = os.path.join(self.state.store.folder, name)
+            if os.path.isfile(path):
+                with open(path, encoding="utf-8", errors="replace") as f:
+                    self.assertNotIn("寫到一半", f.read(), name)
+        self.assertEqual(self.api("POST", "/api/prefs", {"k": "draft", "v": ""})[0], 200)
+        self.assertEqual(self.state.ui()["draft"], "")
+
+    def test_every_preference_the_page_saves_is_accepted(self):
+        """畫面會存的每一個名字，這裡都要收（v0.14.0～v0.45.1 的 run0～run2 有數字，一直被退回：電腦版關掉再開，做到哪一步就不見了）。"""
+        with open(os.path.join(ROOT, "docs", "app.js"), encoding="utf-8") as f:
+            names = re.findall(r'S\.setPref\("([a-z0-9-]+)"( \+ )?', f.read())
+        keys = {k + ("0" if more else "") for k, more in names}
+        self.assertTrue({"run0", "run1", "count0", "draft", "look"} <= keys, keys)
+        for k in sorted(keys):
+            self.assertEqual(self.api("POST", "/api/prefs", {"k": k, "v": "1"})[0], 200, k)
 
 
 if __name__ == "__main__":

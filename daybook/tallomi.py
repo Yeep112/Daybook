@@ -22,6 +22,8 @@ import sys
 import threading
 import time
 
+from .store import event_next
+
 FORMAT = 1
 THEIRS, OURS, ASKED, ASK = "tallomi-events.json", "daybook-events.json", "to-daybook.json", "to-tallomi.json"
 BACK, AHEAD = 30, 400                      # 今天前後幾天的才給
@@ -128,11 +130,15 @@ def linked() -> bool:
 
 
 def ours(store, now=None) -> list:
-    """給 Tallomi 的：只有「行程」那一種，一格一格寫出來（以後項目多了別的欄位，也不會自己跟過去）。"""
+    """給 Tallomi 的：只有「行程」那一種，一格一格寫出來（以後項目多了別的欄位，也不會自己跟過去）。
+    會重複的（v0.46.0）一個行程還是只有一列：最近的那一次。怎麼重複、之後的每一次、到幾點都不給（使用者同意的是名稱、日期、時間；要多給得再問）。"""
     now = time.time() if now is None else now
-    lo, hi = (time.strftime("%Y-%m-%d", time.localtime(now + d * 86400)) for d in (-BACK, AHEAD))
-    out = [{"id": it["id"], "name": _name(it["text"]), "date": it["date"], "to": "", "time": _hm(it.get("at")), "end": ""}
-           for it in list(store.map.values()) if it["t"] == "event" and not it.get("x") and lo <= it["date"] <= hi]
+    lo, today, hi = (time.strftime("%Y-%m-%d", time.localtime(now + d * 86400)) for d in (-BACK, 0, AHEAD))
+    out = []
+    for it in list(store.map.values()):
+        date = "" if it["t"] != "event" or it.get("x") else event_next(it, today) if it.get("rep") else it["date"]
+        if date and lo <= date <= hi:
+            out.append({"id": it["id"], "name": _name(it["text"]), "date": date, "to": "", "time": _hm(it.get("at")), "end": ""})
     return sorted(out, key=lambda x: (x["date"], x["time"], x["id"]))[:MAX_ITEMS]
 
 

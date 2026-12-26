@@ -199,6 +199,9 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
                 taskbar.tag_window()
             if now - checked > 20:                            # Tallomi 剛打開（關掉）同步、過了一天：沒變就不寫
                 tallomi.write(state.store, state.phone.on)
+            if icon is not None:                              # 步驟倒數要準：每次都看（只看記憶體裡的偏好）
+                for line in remind.counts(state.ui(), now):
+                    icon.notify("Daybook 倒數", line)
             if now - checked > 20:                            # 提醒：有小圖示就跳通知（視窗開著時畫面自己也會說）
                 for line in remind.check(state.store, now):
                     if icon is not None:
@@ -211,6 +214,7 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
                         state.changed()
                         try:
                             backup(state.store, os.path.join(paths.home(), "backup"))
+                            state.store.tidy()                # 備份抄好了再整理（備份裡改過的每一版都還在）
                         except OSError:
                             pass
                     if not window_open(state, now) and fresh.ready(now):

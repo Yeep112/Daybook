@@ -59,7 +59,7 @@ class FilesTest(Shared, ServerCase):
 
     def test_only_events_go_over_and_only_name_day_time(self):
         self.there()
-        self.state.store.put([event(1, "看牙醫", at="10:00"), event(2, "很久以前", date="2030-01-01"), event(3, "很久以後", date="2036-01-01"), event(4, "刪掉的", x=1),
+        self.state.store.put([event(1, "看牙醫", at="10:00", end="11:30"), event(2, "很久以前", date="2030-01-01"), event(3, "很久以後", date="2036-01-01"), event(4, "刪掉的", x=1),
                               todo(1, "秘密待辦", date=DAY), note(1, "秘密日誌", date=DAY), dict(todo(2, "p"), t="page", title="秘密記事", text="內容"),
                               dict(todo(5, "p"), id="vlt0123456789abcdef", t="page", title="上鎖的內容（請更新 Daybook 再看，不要在這裡改）", text="dbv1:vlk0123456789abcdef:AAAA:BBBB"),
                               todo(3, "房租", date=DAY, rep="month", fix={"day": 18, "mon": DAY[:7], "amt": 12000, "grp": "pay"})])
@@ -67,7 +67,7 @@ class FilesTest(Shared, ServerCase):
         with open(os.path.join(self.box, "daybook-events.json"), encoding="utf-8") as f:
             text = f.read()
         data = json.loads(text)
-        self.assertEqual(data["items"], [{"id": "e00000000001", "name": "看牙醫", "date": DAY, "to": "", "time": "10:00", "end": ""}])
+        self.assertEqual(data["items"], [{"id": "e00000000001", "name": "看牙醫", "date": DAY, "to": "", "time": "10:00", "end": ""}], "到幾點（v0.46.0）沒有問過他，不給")
         for word in ("秘密", "房租", "12000", "刪掉", "pc-test", "上鎖", "dbv1", "vlt"):
             self.assertNotIn(word, text)
         known = json.loads(self.read_fixture())
@@ -75,6 +75,17 @@ class FilesTest(Shared, ServerCase):
         self.assertEqual(sorted(data), known[key]["daybook-events.json"])
         self.assertEqual(sorted(data["items"][0]), known[key]["每一個行程"])
         self.assertEqual(data["phone"], 8444)
+
+    def test_a_repeating_event_is_still_one_line_the_next_time_only(self):
+        self.there()
+        day = lambda n: time.strftime("%Y-%m-%d", time.localtime(NOW + n * 86400))
+        self.state.store.put([event(1, "小組討論", date=day(-21), at="10:00", rep="week", skip=[day(0)]), event(2, "結束了的課", date=day(-21), rep="week", till=day(-1)), event(3, "以後才開始", date=day(9), rep="week", ev=2)])
+        tallomi.write(self.state.store, False, NOW)
+        items = self.get("daybook-events.json")["items"]
+        self.assertEqual([(x["name"], x["date"]) for x in items], [("小組討論", day(7)), ("以後才開始", day(9))])
+        self.assertTrue(all(sorted(x) == ["date", "end", "id", "name", "time", "to"] for x in items), "怎麼重複、不去的那幾天都不過去")
+        tallomi.write(self.state.store, False, NOW + 8 * 86400)
+        self.assertEqual(self.get("daybook-events.json")["items"][0]["date"], day(9), "過了就換下一次")
 
     def read_fixture(self):
         with open(os.path.join(os.path.dirname(__file__), "fixtures", "exits.json"), encoding="utf-8") as f:

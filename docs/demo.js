@@ -72,6 +72,7 @@
       function ctx() { k++; return { now: Date.now() - 3600000 + k * 1000, dev: "demo", today: today }; }
       function day(n) { return C.addDays(today, n); }
       function todo(text, date, f) { var t = C.makeTodo({ text: text, date: date, rep: (f || {}).rep }, ctx()); if (f && f.top) t = C.edit(t, { top: today }, ctx()); list.push(f && f.done ? C.edit(t, { done: true, doneOn: f.done }, ctx()) : t); }
+      function event(text, d, at, end, rep) { list.push(C.makeEvent({ text: text, date: d, at: at, end: end, rep: rep || "" }, ctx())); }
       function note(text, d, time, kind, f) { f = f || {}; list.push(C.makeNote({ text: text, date: d, time: time, kind: kind, pics: f.pics, caps: f.caps, files: f.files }, ctx())); }
       function file(name, text) { var F = root.DaybookFiles, id = C.newId(), b = new root.Blob([text]); F.held[id] = { id: id, kind: "file", bytes: b.size, name: name, blob: b }; return { files: [{ id: id, n: name, s: b.size }] }; }
       if (what === "life") life(); else if (what === "work") work(); else lab();
@@ -95,6 +96,7 @@
         todo("想看的電影：海邊那一部", "");
         todo("洗床單", today, { done: today });
         todo("#旅行 買車票", day(-2), { done: day(-2) });
+        event("看牙醫", today, "16:30"); event("和阿姨通電話", today, "20:00"); event("游泳課", C.addDays(monday, -19), "19:00", "20:30", "week");
         note("#旅行 決定去海邊兩天一夜！早上搭車，中午前到。", day(-8), "21:10", "log");
         note("第一次自己烤 #生日 蛋糕，邊邊有點焦，但是大家都吃完了。", day(-3), "19:40", "exp", { pics: [pics[1].id], caps: cap(1, "草莓放太多，擠不下") });
         note("和媽媽講了半小時電話，她把紅燒肉的做法寫給我了。", day(-1), "20:30", "meet", file("紅燒肉.txt", "五花肉切塊，冷水下鍋燙過\n冰糖炒到金黃色，下肉翻炒\n加醬油和水蓋過肉，小火一個小時\n"));
@@ -117,6 +119,7 @@
         todo("想學的試算表函數", "");
         todo("印講義", today, { done: today });
         todo("#報告 找五篇資料", day(-2), { done: day(-2) });
+        event("面試新同事", today, "10:30", "11:30"); event("和客戶通電話", today, "16:00"); event("部門會議", C.addDays(monday, -19), "09:30", "10:30", "week");
         note("#報告 題目定了：早餐店怎麼把排隊時間變短。", day(-9), "16:20", "log");
         note("#報告 腦力激盪，先留三個想法。", day(-3), "14:10", "exp", { pics: [pics[1].id], caps: cap(1, "便利貼整理") });
         note("會議：先做簡單的版本，下週一給大家看。", day(-1), "15:00", "meet", file("會議紀錄.txt", "先做簡單的版本\n下週一給大家看\n問卷最多五題\n"));
@@ -140,6 +143,7 @@
         todo("鍍 #B034 的電極", day(4));
         todo("#A012 的圖重畫", "");
         todo("#A012 打線", day(-2), { done: day(-2) });
+        event("液氮送來", today, "11:00"); event("和老師討論", today, "16:00", "17:00"); event("小組討論", C.addDays(monday, -18), "10:00", "12:00", "week");
         todo("整理上週的數據", today, { done: today });
         note("#A012 轉移完成，hBN 有一點小氣泡，避開就好。", day(-9), "16:20", "exp");
         note("#A012 蒸鍍 Cr 5 nm／Au 50 nm，lift-off 很乾淨。", day(-3), "14:10", "exp", { pics: [pics[0].id], caps: cap0 });

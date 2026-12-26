@@ -1,8 +1,9 @@
 """電腦版的資料：每台各寫各的檔、合起來看；和畫面（docs/core.js）對同一組資料有一樣的結果。"""
-import time
+import datetime
 import json
 import os
 import shutil
+import time
 import unittest
 
 from daybook import store as S
@@ -42,6 +43,20 @@ class ParityTest(unittest.TestCase):
                 raw["rem"] = case["item"]["rem"]
             now = time.mktime(time.strptime(case["now"], "%Y-%m-%d %H:%M:%S"))
             self.assertEqual(S.event_due(S.clean(raw), now), case["left"], case["name"])
+
+    def test_repeating_events_fall_on_the_same_days(self):
+        self.assertGreaterEqual(len(self.data["occurs"]), 9)
+        for case in self.data["occurs"]:
+            self.assertEqual(S.clean(case["item"]), case["item"], case["name"])
+            d, days = case["from"], []
+            while d <= case["to"]:
+                if S.event_on(case["item"], d):
+                    days.append(d)
+                d = (datetime.date.fromisoformat(d) + datetime.timedelta(days=1)).isoformat()
+            self.assertEqual(days, case["days"], case["name"])
+            self.assertEqual(S.event_next(case["item"], case["from"]), case["days"][0], case["name"])
+        self.assertEqual(S.event_next(self.data["occurs"][4]["item"], "2036-03-17"), "", "結束了就沒有下一次")
+        self.assertEqual(S.event_next(self.data["occurs"][0]["item"], "2036-03-14"), "")
 
     def test_event_lead_is_cleaned_the_same_way(self):
         got = [c for c in self.data["clean"] if isinstance(c["raw"], dict) and c["raw"].get("t") == "event" and "rem" in c["raw"]]
@@ -248,7 +263,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 12, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 13, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})
@@ -338,6 +353,20 @@ class StoreTest(unittest.TestCase):
         self.assertEqual(again.map[todo(1)["id"]]["text"], "第 699 版")
         self.assertEqual(again.map[note(1)["id"]]["text"], "另一項")
         self.assertFalse(os.path.exists(again.own_path + ".tmp"))
+
+    def test_a_program_left_open_for_days_tidies_its_own_file_too(self):
+        st = self.make()
+        st.put([note(1, "另一項", u=5)])
+        self.assertFalse(st.tidy())
+        for n in range(1, 700):
+            st.put([todo(1, f"第 {n} 版", u=n)])
+        rev, seen = st.rev, st.all()
+        self.assertTrue(st.tidy())
+        self.assertEqual(len(lines(st.own_path)), 3)                # 檔頭 + 兩項
+        self.assertEqual((st.rev, st.all(), st.refresh()), (rev, seen, []), "畫面、手機看到的沒有變")
+        self.assertFalse(st.tidy())
+        st.put([todo(2, "整理以後寫的", u=9)])
+        self.assertEqual(sorted(i["text"] for i in self.make(st.folder).all()), ["另一項", "整理以後寫的", "第 699 版"])
 
     def test_compaction_keeps_items_this_device_carried_over_from_others(self):
         st = self.make()

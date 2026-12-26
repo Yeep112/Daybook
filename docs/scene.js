@@ -80,6 +80,7 @@
     out["--rule"] = dark ? hex(h, 16 * k, 23) : hex(h, 28 * k, 89);
     out["--margin-wash"] = wash;
     out["--margin"] = until(h, 62 * k, dark ? 68 : 46, dark ? 1 : -1, [[sheet, 4.6], [wash, 4]]);
+    out["--margin-ink"] = until(h, 62 * k, dark ? 68 : 46, dark ? 1 : -1, [[sheet, 4.6], [wash, 4.5], [out["--wash"], 4.5], [out["--paper"], 4.5]]);      // 字用的
     out["--g1"] = dark ? hex(h, 50 * k, 25) : hex(h, 95 * k, 89);
     out["--g2"] = dark ? hex(h + 38, 45 * k, 22) : hex(h + 38, 90 * k, 91);
     out["--g3"] = dark ? hex(h - 46, 45 * k, 21) : hex(h - 46, 85 * k, 91);

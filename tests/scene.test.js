@@ -6,15 +6,22 @@ const Z = require("../docs/scene.js");
 test("從圖片來的顏色：每個色相、濃淡、深淺色，字都看得清楚", () => {
   const over = (fg, bg, k) => "#" + [1, 3, 5].map((i) => Math.round(parseInt(fg.slice(i, i + 2), 16) * k + parseInt(bg.slice(i, i + 2), 16) * (1 - k)).toString(16).padStart(2, "0")).join("");
   for (const dark of [false, true]) for (const s of [0, 15, 40, 100]) for (let h = 0; h < 360; h += 3) {
-    const c = Z.colors(h, s, dark), ink = dark ? "#e7edf0" : "#1c2a33", ink2 = dark ? "#a3b1ba" : "#51616b", at = [h, s, dark].join();
+    const c = Z.colors(h, s, dark), ink = dark ? "#e7edf0" : "#1c2a33", ink2 = dark ? "#adbbc4" : "#46555f", ink3 = dark ? "#8d9ca6" : "#5f6d78", at = [h, s, dark].join();      // 和 style.css 的一樣（下面那個測試比）
     assert.ok(Z.contrast(c["--margin"], c["--sheet"]) >= 4.5, "重點色 " + at);
     assert.ok(Z.contrast(c["--margin"], c["--margin-wash"]) >= 3.9, "重點色的底 " + at);
+    for (const g of ["--sheet", "--paper", "--wash", "--margin-wash"]) assert.ok(Z.contrast(c["--margin-ink"], c[g]) >= 4.4, "重點色的字 " + g + " " + at);
+    for (const g of ["--sheet", "--paper"]) assert.ok(Z.contrast(ink3, c[g]) >= 4.7, "最淡的小字 " + g + " " + at);
     assert.ok(Z.contrast("#ffffff", c["--h1"]) >= 5.4 && Z.contrast("#ffffff", c["--h2"]) >= 3, "最上面那塊的白字 " + at);
     for (const g of ["--g1", "--g2", "--g3", "--paper"]) {                     // 玻璃：--pane 疊在光上面
       const pane = dark ? over("#121820", c[g], .66) : over("#ffffff", c[g], .8);
-      assert.ok(Z.contrast(ink, pane) >= 7 && Z.contrast(ink2, pane) >= 4.5, "玻璃上的字 " + g + " " + at + " " + pane);
+      assert.ok(Z.contrast(ink, pane) >= 7 && Z.contrast(ink2, pane) >= 6 && Z.contrast(ink3, pane) >= 4.5, "玻璃上的字 " + g + " " + at + " " + pane);
     }
   }
+});
+
+test("上面量的淡字顏色就是樣式表裡的那一個", () => {
+  const css = require("node:fs").readFileSync(require("node:path").join(__dirname, "..", "docs", "style.css"), "utf8");
+  for (const x of ["--ink-2: #46555f", "--ink-3: #5f6d78", "--ink-2: #adbbc4", "--ink-3: #8d9ca6"]) assert.ok(css.includes(x), x);
 });
 
 test("抓得到圖裡最搶眼的顏色；灰的圖就是灰的", () => {
@@ -153,4 +160,10 @@ test("薄片的六條邊接得起來，不會尖出去", () => {
       assert.ok(q[0] > W * .5 && q[0] < W && q[1] > 0 && q[1] < H, "t" + i + " 跑出畫面 " + q);
     });
   }
+});
+
+test("時間線：一件事剛好在另一件的時間裡，也看得到（v0.46.0）", () => {
+  const l = X.strip([0, .5, 1], [{ at: .5, to: 0 }], { at: .4, to: .6 }, 400, 60, -1);
+  const bar = l.findIndex((p) => p.c === "g" && p.w === 11), dot = l.findIndex((p) => p.c === "p");
+  assert.ok(bar >= 0 && dot > bar, "長的要先畫，短的才不會被蓋住");
 });

@@ -60,7 +60,7 @@ from .store import Store, write_once
 DOCS = os.path.join(ROOT, "docs")
 PLACEHOLDER = "__DAYBOOK_PC__"
 UI_PLACEHOLDER = "__DAYBOOK_UI__"
-UI_KEY = re.compile(r"^[a-z][a-z-]{0,23}$")
+UI_KEY = re.compile(r"^[a-z][a-z0-9-]{0,23}$")
 TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".png": "image/png", ".webmanifest": "application/manifest+json; charset=utf-8"}
 BLOCKED = ("sw.js",)
@@ -117,11 +117,11 @@ class State:
         return {k: v for k, v in got.items() if isinstance(k, str) and UI_KEY.match(k) and isinstance(v, str)} if isinstance(got, dict) else {}
 
     def set_ui(self, key, value) -> bool:
-        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= (20000 if key == "decks" else 100)):      # decks：簡報上次勾選的
+        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= {"decks": 20000, "draft": 80000}.get(key, 100)):      # decks：簡報上次勾選的；draft：打到一半還沒存的字
             return False
         with self.lock:
             cur = self.ui()
-            if key not in cur and len(cur) >= 50:
+            if key not in cur and len(cur) >= 80:                # 現在用到四十個左右
                 return False
             cur[key] = value
             self.settings["ui"] = cur

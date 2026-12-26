@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import calendar
 import datetime
 import glob
 import hashlib
@@ -37,7 +38,7 @@ import time
 
 from . import files
 
-FORMAT = 12                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）
+FORMAT = 13                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
@@ -46,7 +47,7 @@ TYPES = ("todo", "note", "page", "event")
 KINDS = ("log", "exp", "idea", "meet", "lit")
 REPS = ("day", "week", "month")
 LEADS, LEAD = (0, 10, 60, -1), 10          # 行程提早幾分鐘提醒（和 core.js 的一樣）
-MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS, MAX_CAP = 500, 20000, 120, 40, 20, 200
+MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS, MAX_CAP, MAX_SKIP = 500, 20000, 120, 40, 20, 200, 120
 DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
 _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -176,6 +177,49 @@ def _wd(raw, date):
     return "" if s == str(datetime.date.fromisoformat(date).isoweekday()) else s
 
 
+def _weekly(out, raw):
+    """每週的那兩個欄位（哪幾天、每兩週）：待辦、行程一樣。"""
+    wd = _wd(raw.get("wd"), out["date"])
+    if wd:
+        out["wd"] = wd
+    if type(raw.get("ev")) is int and raw["ev"] == 2:
+        out["ev"] = 2
+
+
+def event_on(it, day) -> bool:
+    """這個行程那天有沒有（v0.46.0 起行程可以重複：date 是第一次、till 最後到哪天、skip 不去的那幾天）。和 core.js 的 eventOn 一樣（parity.json 的 occurs）。"""
+    if day in it.get("skip", ()):
+        return False
+    if day == it["date"]:
+        return True
+    rep = it.get("rep")
+    if not rep or day < it["date"] or day > it.get("till", "9999"):
+        return False
+    if rep == "day":
+        return True
+    first, d = datetime.date.fromisoformat(it["date"]), datetime.date.fromisoformat(day)
+    if rep == "month":                                     # 31 號的，短的月份就是月底
+        return d.day == min(first.day, calendar.monthrange(d.year, d.month)[1])
+    if str(d.isoweekday()) not in (it.get("wd") or str(first.isoweekday())):
+        return False
+    weeks = ((d - datetime.timedelta(days=d.isoweekday())) - (first - datetime.timedelta(days=first.isoweekday()))).days // 7
+    return it.get("ev") != 2 or weeks % 2 == 0
+
+
+def event_next(it, day) -> str:
+    """day 那天起（含）最近的一次；之後沒有了 → ""。"""
+    if not it.get("rep"):
+        return it["date"] if it["date"] >= day else ""
+    d = datetime.date.fromisoformat(max(day, it["date"]))
+    for k in range(800):
+        s = (d + datetime.timedelta(days=k)).isoformat()
+        if s > it.get("till", "9999"):
+            break
+        if event_on(it, s):
+            return s
+    return ""
+
+
 def event_due(it, now):
     """這個行程現在該不該提醒：該 → 還有幾分鐘開始（0 以下＝開始了），不該 → None。開始超過 30 分鐘就不說了。和 core.js 的 eventDue 一樣。"""
     lead = it.get("rem", LEAD)
@@ -211,11 +255,7 @@ def clean(raw):
         out.update(text=text, date=date, done=done, doneOn=(_ymd(raw.get("doneOn")) or date) if done else "",
                    rep=raw.get("rep") if date and raw.get("rep") in REPS else "", tags=tags)
         if out["rep"] == "week":
-            wd = _wd(raw.get("wd"), date)
-            if wd:
-                out["wd"] = wd
-            if type(raw.get("ev")) is int and raw["ev"] == 2:
-                out["ev"] = 2
+            _weekly(out, raw)
         if isinstance(raw.get("src"), str) and _ID.match(raw["src"]):
             out["src"] = raw["src"]
         if date and isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
@@ -249,8 +289,20 @@ def clean(raw):
         out.update(text=text, date=date, tags=[])
         if isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
             out["at"] = raw["at"]
+            if isinstance(raw.get("end"), str) and _HM.match(raw["end"]) and raw["end"] > raw["at"]:
+                out["end"] = raw["end"]                    # 到幾點（v0.46.0）：同一天、比開始晚才算
             if type(raw.get("rem")) is int and raw["rem"] in LEADS and raw["rem"] != LEAD:
                 out["rem"] = raw["rem"]                    # 提早幾分鐘提醒：10 是預設，不用記；-1＝不提醒
+        if isinstance(raw.get("rep"), str) and raw["rep"] in REPS:      # 會重複的：date 是第一次，哪幾天有由 event_on 算
+            out["rep"] = raw["rep"]
+            if out["rep"] == "week":
+                _weekly(out, raw)
+            till = _ymd(raw.get("till"))
+            if till and till >= date:
+                out["till"] = till
+            skip = sorted({d for d in raw["skip"] if _ymd(d) and d >= date and d <= out.get("till", "9999")})[-MAX_SKIP:] if isinstance(raw.get("skip"), list) else []
+            if skip:
+                out["skip"] = skip
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
@@ -280,6 +332,11 @@ def newer(a, b) -> bool:
     return str(a.get("by", "")) > str(b.get("by", ""))
 
 
+def fuller(a, b) -> bool:
+    """同一版、可是欄位比較多：另一份是舊版程式寫的，看不懂的欄位被拿掉了 → 留完整的那一份。和 core.js 的 fuller 一樣。"""
+    return a["u"] == b["u"] and a.get("by") == b.get("by") and len(a) + len(a.get("files", ())) > len(b) + len(b.get("files", ()))
+
+
 def merge(target: dict, incoming, now_ms=None, pulled=None) -> list:
     """併進 target（id → 項目）。回傳真的換上去的。時鐘快了一天以上的拉回現在（和 core.js 一樣）；
     pulled 給一個 list 的話，被拉回來的項目會放進去（呼叫的人把它們存起來，下次就不用再拉一次）。"""
@@ -292,7 +349,7 @@ def merge(target: dict, incoming, now_ms=None, pulled=None) -> list:
         late = it["u"] > limit
         if late:
             it["u"] = limit - DAY_MS
-        if newer(it, target.get(it["id"])):
+        if newer(it, target.get(it["id"])) or fuller(it, target[it["id"]]):
             target[it["id"]] = it
             applied.append(it)
             if late and pulled is not None:
@@ -497,7 +554,7 @@ class Store:
 
     def _compact_if_long(self, rows):
         """自己的檔裡同一個項目改了很多次就整理一下：每個項目只留最後一版；已經被別的檔裡更新的版本蓋過的不留。
-        rows = 剛讀到的自己那個檔。只在打開時做，而且行數真的多很多才做（平常只往後加，最安全）。"""
+        rows = 剛讀到的自己那個檔。打開時、留在背景時一天一次，而且行數真的多很多才做（平常只往後加，最安全）。"""
         latest = {}
         for raw in rows:
             it = clean(raw)
@@ -519,6 +576,15 @@ class Store:
         os.replace(tmp, path)
         self._own_lines = len(keep)
         self._seen[path] = _sig(path)
+
+    def tidy(self) -> bool:
+        """電腦版會留在背景好幾天不關：每天看一次自己的檔要不要整理（以前只有打開時才整理）。回傳有沒有整理。"""
+        with self._lock:
+            before = self._own_lines
+            if before > 2 * len(self._heads.get(self.own_path, {})) + 200:
+                self.refresh()
+                self._compact_if_long(read_lines(self.own_path))
+            return self._own_lines != before
 
     # ------------------------------------------------------------ 給畫面
     def all(self) -> list:
@@ -617,10 +683,12 @@ class Store:
         return sorted(out, key=lambda it: (it["at"], it["c"]))
 
     def coming(self, now) -> list:
-        """現在該提醒的行程 [(還有幾分鐘, 行程)]（早的在前）。now：time.time()。半夜的行程，提醒可能落在前一天，所以不能只看今天。"""
+        """現在該提醒的行程 [(還有幾分鐘, 行程)]（早的在前；會重複的，date 換成是哪一次）。now：time.time()。半夜的行程，提醒可能落在前一天，所以昨天、今天、明天都看。"""
         with self._lock:
             events = [it for it in self.map.values() if not it.get("x") and it["t"] == "event" and it.get("at")]
-        out = [(event_due(it, now), it) for it in events]
+        today = datetime.date.fromtimestamp(now)
+        days = [(today + datetime.timedelta(days=n)).isoformat() for n in (-1, 0, 1)]
+        out = [(event_due(dict(it, date=d), now), dict(it, date=d)) for it in events for d in days if event_on(it, d)]
         return sorted((x for x in out if x[0] is not None), key=lambda x: (x[1]["date"], x[1]["at"], x[1]["c"]))
 
     def notes(self, first="", last="", tag="") -> list:

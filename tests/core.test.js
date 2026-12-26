@@ -332,6 +332,9 @@ test("那天還有什麼、和誰靠太近（v0.45.0）", () => {
   assert.equal(C.clash(day, "15:30"), null, "剛好結束不算");
   assert.equal(C.clash(day, "12:00"), null);
   assert.equal(C.clash([], "12:00"), null);
+  // 自己也有「到幾點」（v0.46.0）
+  assert.deepEqual(C.clash(day, "13:00", "14:30"), { text: "系上演講", gap: 60, inside: false, over: true }, "排的這段時間裡有別的開始");
+  assert.equal(C.clash(day, "13:00", "14:00"), null, "一個接一個：不算");
 });
 
 test("一句話裡的數字加單位：標得出來、一個字都不少（v0.45.0）", () => {
@@ -359,6 +362,119 @@ test("行程提早多久提醒：和電腦在背景跳通知用同一組例子�
   assert.equal(C.leadOf(C.edit(it, { rem: -1 }, { now: 2, by: "m-1" })), -1);
   assert.equal(C.leadOf(C.edit(it, { at: "" }, { now: 2, by: "m-1" })), -1, "沒寫時間就沒有提醒");
   assert.equal(C.eventDue(C.makeTodo({ text: "待辦", date: "2036-03-12", at: "14:00" }, { now: 1, by: "m-1", today: "2036-03-12" }), new Date(2036, 2, 12, 14, 0)), null, "待辦照自己的規則");
+});
+
+test("會重複的行程：哪幾天有，和電腦版同一組例子（parity.json 的 occurs）", () => {
+  const list = require("./fixtures/parity.json").occurs;
+  assert.ok(list.length >= 9);
+  for (const c of list) {
+    assert.deepEqual(C.clean(c.item), c.item, c.name + "：例子本身是整理好的");
+    assert.deepEqual(C.eventDays(c.item, c.from, c.to), c.days, c.name);
+    for (let d = c.from; d <= c.to; d = C.addDays(d, 1)) assert.equal(C.eventOn(c.item, d), c.days.includes(d), c.name + " " + d);
+  }
+  const w = list[1].item;
+  assert.deepEqual(C.eventDays(w, "2036-03-01", "2037-01-01", 2), ["2036-03-13", "2036-03-20"], "最多給幾個");
+  assert.equal(C.eventNext(w, "2036-03-21"), "2036-03-27");
+  assert.equal(C.eventNext(w, "2036-01-01"), "2036-03-13", "還沒開始 → 第一次");
+  assert.equal(C.eventNext(C.edit(w, { till: "2036-03-28" }, { now: 9e3, dev: "d" }), "2036-06-01"), "2036-03-27", "結束了 → 最後一次");
+});
+
+test("會重複的行程：只改這一次、這次和以後、這次不去、以後都不要", () => {
+  const ctx = { now: 5000, dev: "m-1", today: "2036-03-12" }, map = {}, put = (l) => l.forEach((x) => { map[x.id] = x; }), all = (from, to) => { const out = []; for (let d = from; d <= to; d = C.addDays(d, 1)) C.dayEvents(C.live(map), [], d).forEach((e) => out.push(d.slice(5) + " " + e.at + " " + e.text)); return out; };
+  const it = C.makeEvent({ text: "小組討論", date: "2036-03-13", at: "10:00", rep: "week", rem: 60 }, ctx);
+  put([it]);
+  assert.deepEqual(all("2036-03-10", "2036-04-03"), ["03-13 10:00 小組討論", "03-20 10:00 小組討論", "03-27 10:00 小組討論", "04-03 10:00 小組討論"]);
+  let made = C.changeEvent(map, it.id, "2036-03-20", "one", { date: "2036-03-21", at: "14:00", rep: "day" }, ctx);
+  assert.equal(made.length, 2);
+  assert.ok(made.every((x) => C.clean(x) && x.u >= 5000) && made[0].u > it.u);
+  assert.equal(made[1].rep, undefined, "拿出來的那一次自己是一個，不會重複");
+  assert.equal(made[1].rem, 60, "提早多久提醒跟著");
+  put(made);
+  assert.deepEqual(all("2036-03-10", "2036-04-03"), ["03-13 10:00 小組討論", "03-21 14:00 小組討論", "03-27 10:00 小組討論", "04-03 10:00 小組討論"]);
+  assert.deepEqual(C.changeEvent({ [it.id]: it }, it.id, "2036-03-20", "one", { date: "2036-03-22" }, { ...ctx, dev: "pc-9" })[1].id, made[1].id, "兩台各自改同一次：同一個代號，不會變成兩個");
+  made = C.changeEvent(map, it.id, "2036-03-27", "on", { text: "大組討論", at: "15:00" }, ctx); put(made);
+  assert.deepEqual(all("2036-03-10", "2036-04-10"), ["03-13 10:00 小組討論", "03-21 14:00 小組討論", "03-27 15:00 大組討論", "04-03 15:00 大組討論", "04-10 15:00 大組討論"], "之前的照舊");
+  const next = made[1];
+  put(C.dropEvent(map, next.id, "2036-04-03", "one", ctx));
+  assert.deepEqual(all("2036-03-27", "2036-04-10").length, 2, "這次不去");
+  put(C.dropEvent(map, next.id, "2036-04-10", "on", ctx));
+  assert.deepEqual(all("2036-03-24", "2036-06-30"), ["03-27 15:00 大組討論"], "以後都不要，之前的留著");
+  put(C.dropEvent(map, next.id, "2036-03-27", "one", ctx));
+  assert.equal(map[next.id].x, 1, "一次都不剩就整個拿掉");
+  put(C.dropEvent(map, it.id, "2036-03-13", "on", ctx));
+  assert.equal(map[it.id].x, 1, "從第一次起都不要＝整個拿掉");
+  assert.equal(C.changeEvent({ [it.id]: it }, it.id, "2036-03-20", "one", { text: "  " }, ctx), null, "名稱不能是空的");
+  assert.equal(C.changeEvent({ [it.id]: it }, it.id, "2036-03-13", "on", { at: "09:00" }, ctx).length, 1, "第一次就是這次：直接改");
+  const one = C.makeEvent({ text: "看牙醫", date: "2036-03-13" }, ctx);
+  assert.deepEqual(C.changeEvent({ [one.id]: one }, one.id, "2036-03-13", "one", { date: "2036-03-15" }, ctx).map((x) => [x.id, x.date]), [[one.id, "2036-03-15"]], "不重複的就是它自己");
+});
+
+test("會重複的行程到處都算得到：月曆、排一週、時間線、提醒；同一天的不會算兩次", () => {
+  const ctx = { now: 5000, dev: "m-1", today: "2036-03-12" };
+  const items = [C.makeEvent({ text: "小組討論", date: "2036-03-13", at: "10:00", rep: "week" }, ctx), C.makeEvent({ text: "半夜的", date: "2036-03-01", at: "00:20", rep: "day", rem: 60, till: "2036-03-31" }, ctx), C.makeTodo({ text: "換液氮", date: "2036-03-20", at: "14:30" }, ctx)];
+  assert.equal(C.monthMarks(items, 2036, 3)["2036-03-27"].events, 2);
+  assert.equal(C.monthMarks(items, 2036, 4)["2036-04-24"].events, 1);
+  assert.equal(C.monthMarks(items, 2036, 2)["2036-02-28"], undefined);
+  assert.deepEqual(C.weekPlan(items, "2036-03-20", "2036-03-12", []).days.map((d) => d.events.length), [1, 1, 1, 2, 1, 1, 1]);
+  assert.deepEqual(C.dayTimes(items, [], "2036-03-20", "").map((x) => x.at), ["00:20", "10:00", "14:30"]);
+  const due = (y, mo, d, h, mi) => C.eventsDue(items, new Date(y, mo - 1, d, h, mi)).map((x) => [x.it.text, x.date.slice(5), x.left]);
+  assert.deepEqual(due(2036, 3, 20, 9, 52), [["小組討論", "03-20", 8]]);
+  assert.deepEqual(due(2036, 3, 21, 9, 52), []);
+  assert.deepEqual(due(2036, 3, 19, 23, 40), [["半夜的", "03-20", 40]], "明天的第一件，今天晚上就要說");
+  assert.deepEqual(due(2036, 3, 31, 23, 40), [], "三月底結束了");
+  assert.deepEqual(due(2036, 3, 20, 0, 30), [["半夜的", "03-20", -10]]);
+  assert.equal(C.search(items, "小組").length, 1, "找到的是一個，不是每一週一個");
+});
+
+test("接下來的行程：今天過了的不列，會重複的每一次都算（v0.46.0）", () => {
+  const ctx = { now: 5000, dev: "m-1", today: "2036-03-12" }, items = [C.makeEvent({ text: "小組討論", date: "2036-03-05", at: "10:00", rep: "week" }, ctx), C.makeEvent({ text: "游泳", date: "2036-03-12", at: "19:00", rep: "day" }, ctx), C.makeEvent({ text: "整天的", date: "2036-03-13" }, ctx)];
+  const outer = [{ id: "t", name: "展覽", date: "2036-03-11", to: "2036-03-13", time: "", end: "" }, { id: "u", name: "演講", date: "2036-03-12", to: "", time: "09:00", end: "11:00" }];
+  const show = (now, max) => C.upcoming(items, outer, "2036-03-12", now, 7, max).map((x) => x.day.slice(8) + x.at + x.text);
+  assert.deepEqual(show("10:30", 5), ["12展覽", "1209:00演講", "1219:00游泳", "13展覽", "13整天的"], "10 點的已經過了；演講到 11 點還在");
+  assert.deepEqual(show("20:00", 3), ["12展覽", "13展覽", "13整天的"]);
+  assert.equal(C.upcoming(items, [], "2036-03-12", "00:00", 7, 99).filter((x) => x.text === "游泳").length, 7);
+  assert.deepEqual(C.upcoming([], [], "2036-03-12", "00:00", 7, 6), []);
+  const wk = (from) => C.weekEvents(items, outer, from).filter((x) => x.e.text !== "游泳").map((x) => x.day.slice(5) + x.e.text);
+  assert.deepEqual(wk("2036-03-10"), ["03-11展覽", "03-12演講", "03-12小組討論", "03-13整天的"], "跨三天的展覽只列一次");
+  assert.deepEqual(wk("2036-03-12").slice(0, 2), ["03-12展覽", "03-12演講"], "從中間開始看也看得到");
+  assert.deepEqual(wk("2036-03-17"), ["03-19小組討論"]);
+});
+
+test("時間線下面那句話：下一件、還有多久、最長的空檔（v0.46.0）", () => {
+  const L = (...a) => a.map(([at, end, text]) => ({ at, end: end || "", text: text || at, t: "event" })), list = L(["09:30"], ["10:00", "12:00", "演講"], ["11:00"], ["15:00"], ["15:30"]);
+  let g = C.glance(list, "10:30");
+  assert.deepEqual([g.on.text, g.next.at, g.mins], ["演講", "11:00", 30]);
+  assert.deepEqual(g.gap, { from: "12:00", to: "15:00" }, "演講到 12 點，空檔從 12 點算，不是 11 點");
+  g = C.glance(list, "16:00");
+  assert.deepEqual([g.on, g.next], [null, null]);
+  g = C.glance(list, "");
+  assert.deepEqual([g.on, g.next, g.gap.from], [null, null, "12:00"], "不是今天：沒有「現在」");
+  assert.equal(C.glance(L(["09:00"], ["09:40"]), "").gap, null, "不到一小時不算空檔");
+  assert.deepEqual([C.minsSay(5), C.minsSay(60), C.minsSay(80), C.minsSay(125)], ["5 分鐘", "1 小時", "1 小時 20 分", "2 小時 5 分"]);
+});
+
+test("沒說從哪天開始的重複：待辦從今天，行程從選好的那一天", () => {
+  const T = "2036-03-12";
+  assert.equal(C.heard("每週 上課", T).loose, true);
+  assert.equal(C.heard("每天 9:00 晨會", T).loose, true);
+  assert.equal(C.heard("每週四 上課", T).loose, false);
+  assert.equal(C.heard("每週三 上課", T).loose, false, "今天剛好是星期三，也是有說");
+  assert.equal(C.heard("明天 上課", T).loose, false);
+  assert.equal(C.readEvent("每天 9:00 晨會", T, { date: "2036-03-20", at: "" }).date, "2036-03-20");
+  assert.equal(C.readEvent("每週四 9:00 晨會", T, { date: "2036-03-25", at: "" }).date, "2036-03-13");
+});
+
+test("照片牆：照月份、新的在前，種類、標籤、找的字照樣算（v0.46.0）", () => {
+  const ctx = { now: 1, dev: "m-1", today: "2036-03-12" }, N = (text, date, time, pics, kind, caps) => C.makeNote({ text, date, time, pics, kind, caps }, ctx), id = (c) => c.repeat(16);
+  const items = [N("沒有照片", "2036-03-12", "09:00"), N("早上 #A012", "2036-03-12", "09:00", [id("a"), id("b")], "exp", { [id("b")]: "光學影像" }), N("下午", "2036-03-12", "15:00", [id("c")]), N("上個月 #A012", "2036-02-20", "10:00", [id("d")]), C.makePage({ title: "記事的照片", text: "x", pics: [id("e")] }, ctx)];
+  const wall = C.photoWall(items, {});
+  assert.deepEqual(wall.map((m) => [m.mon, m.pics.map((p) => p.id[0]).join("")]), [["2036-03", "cab"], ["2036-02", "d"]]);
+  assert.equal(wall[0].pics[2].cap, "光學影像");
+  assert.equal(wall[0].pics[1].from, items[1].id);
+  assert.deepEqual(C.photoWall(items, { tag: "a012" }).map((m) => m.pics.length), [2, 1]);
+  assert.deepEqual(C.photoWall(items, { kind: "exp" }).map((m) => m.pics.length), [2]);
+  assert.deepEqual(C.photoWall(items, { q: "光學" }).map((m) => m.pics.length), [2], "照片的說明也找得到");
+  assert.deepEqual(C.photoWall(items, { q: "沒有照片" }), []);
 });
 
 test("QR code：和真的解碼器驗過的一樣（fixtures/qr.json 每一張都用 OpenCV 讀回來過）", () => {
@@ -392,6 +508,35 @@ test("找東西：看得懂日期", () => {
   assert.equal(C.readDate("2/30", t), "");
   assert.equal(C.readDate("constructor", t), "");
   assert.equal(C.readDate("量測", t), "");
+});
+
+test("找東西打日期：沒寫哪一年就是今年；剛過完年打 12/31 是上個月那天", () => {
+  assert.equal(C.readDate("12/31", "2037-01-02", true), "2036-12-31");
+  assert.equal(C.readDate("1/5", "2036-12-30", true), "2037-01-05");
+  assert.equal(C.readDate("3/15", "2036-03-12", true), "2036-03-15");
+  assert.equal(C.readDate("12/25", "2036-03-12", true), "2036-12-25", "三月打 12/25：畫面上沒寫年份的都是今年，照今年");
+  assert.equal(C.readDate("2036-12-31", "2037-12-30", true), "2036-12-31", "寫了哪一年就照寫的");
+  assert.equal(C.readDate("2/29", "2037-01-02", true), "", "今年沒有這一天");
+  assert.equal(C.readDate("12/31", "2037-01-02"), "2037-12-31", "待辦照舊：往後排");
+});
+
+test("找到的字標起來；第一行看不到的把那一段拿出來（v0.46.0）", () => {
+  const show = (t, q) => C.marks(t, q).map((m) => (m.on ? "[" + m.t + "]" : m.t)).join("");
+  assert.equal(show("量 lift-off 的 LIFT-off", "lift-off"), "量 [lift-off] 的 [LIFT-off]");
+  assert.equal(show("接觸電阻", "電阻 接觸"), "[接觸][電阻]");
+  assert.equal(show("aaa", "a aa"), "[aa][a]", "長的先");
+  assert.equal(show("沒有", "找不到"), "沒有");
+  assert.equal(show("", "x"), "");
+  assert.equal(show("a.b*c", ".b*"), "a[.b*]c", "符號就是符號");
+  let seed = 7; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, bits = ["量", "a", "B", "İ", " ", "電阻", "#A012", "\n", "😀"];
+  for (let i = 0; i < 400; i++) { let s = "", q = ""; for (let k = 0; k < 14; k++) s += bits[Math.floor(rnd() * bits.length)]; for (let k = 0; k < 3; k++) q += bits[Math.floor(rnd() * bits.length)]; assert.equal(C.marks(s, q).map((m) => m.t).join(""), s, "字不能少：" + s); }
+  const it = { title: "鍍膜機", text: "# 配方\n| 條件 | 電流 |\n| 薄 | 20 A |\n1. 開冷卻水\n2. 放樣品、關門", caps: {}, files: [{ n: "手冊.pdf" }] };
+  assert.equal(C.foundIn(it, "鍍膜", "鍍膜機", 15), "");
+  assert.match(C.foundIn(it, "冷卻水", "鍍膜機", 15), /冷卻水/);
+  assert.match(C.foundIn(it, "鍍膜 手冊", "鍍膜機", 15), /手冊\.pdf$/);
+  const long = "想試試看把 #B034 的接點做寬一點，比較接觸電阻。";
+  assert.match(C.foundIn({ text: long }, "接觸", long, 15), /^….*接觸電阻。$/, "那一行太長、被切掉的也算看不到");
+  assert.equal(C.foundIn({ text: long }, "接觸", long, 40), "");
 });
 
 test("範本：自己的蓋掉同名的內建；帶進來以後停在第一個要填的地方", () => {
@@ -561,6 +706,7 @@ test("樣品結案：一頁固定編號的記事，兩台各自結案也只有�
   assert.equal(read.text, "接觸電阻太大，見 #B034");
   assert.deepEqual([one.closed.text, one.last >= "2026-12-20", one.open, one.notes], [read.text, true, 1, 1]);
   assert.equal(s.find((x) => x.tag === "B034").closed, null);
+  assert.equal(s.find((x) => x.tag === "B034").last, C.ymd(new Date(a.u)));        // 只在別人的結論裡提到的：也要有日子（以前是空的，整頁樣品打不開）
   assert.deepEqual(C.pages(items, ""), []);
   const L = C.tagLine(items, "a012");
   assert.deepEqual([L.closed.text, L.pages.length], [read.text, 0]);
@@ -601,9 +747,9 @@ test("待辦裡直接打時間：看得懂常見的說法；是內容的就不�
   const f = (x) => { const r = C.readTodo(x, t); return r && [r.text, r.date.slice(5), r.at, r.rep]; };
   const yes = { "明天下午3點 剪頭髮": ["剪頭髮", "03-13", "15:00", ""], "明天買牛奶": ["買牛奶", "03-13", "", ""], "後天早上10點20分 看醫生": ["看醫生", "03-14", "10:20", ""], "明晚8點看電影": ["看電影", "03-13", "20:00", ""],
     "明晚看電影": ["晚上看電影", "03-13", "", ""], "週三 聚餐": ["聚餐", "03-12", "", ""], "星期一開會": ["開會", "03-17", "", ""], "下週五交報告": ["交報告", "03-21", "", ""], "3/20 聚餐": ["聚餐", "03-20", "", ""], "12月31日跨年": ["跨年", "12-31", "", ""],
-    "15:30 開會": ["開會", "03-12", "15:30", ""], "三點半 開會": ["開會", "03-12", "15:30", ""], "中午12點吃飯": ["吃飯", "03-12", "12:00", ""], "每天早上8點 吃藥": ["吃藥", "03-12", "08:00", "day"], "每週一開會": ["開會", "03-17", "", "week"], "每月 繳房租": ["繳房租", "03-12", "", "month"], "今天 買菜": ["買菜", "03-12", "", ""] };
+    "15:30 開會": ["開會", "03-12", "15:30", ""], "5點到6點開會": ["開會", "03-12", "17:00", ""], "三點半 開會": ["開會", "03-12", "15:30", ""], "中午12點吃飯": ["吃飯", "03-12", "12:00", ""], "每天早上8點 吃藥": ["吃藥", "03-12", "08:00", "day"], "每週一開會": ["開會", "03-17", "", "week"], "每月 繳房租": ["繳房租", "03-12", "", "month"], "今天 買菜": ["買菜", "03-12", "", ""] };
   Object.keys(yes).forEach((k) => assert.deepEqual(f(k), yes[k], k));
-  ["買牛奶", "明天", "明天的投影片", "今天天氣好", "今晚看電影", "每天的紀錄", "1/2匙糖", "5點到6點開會", "3點多到家", "下午茶", "13/45 x", "晚上12點 睡", "量 #A012", ""].forEach((k) => assert.equal(f(k), null, k));
+  ["買牛奶", "明天", "明天的投影片", "今天天氣好", "今晚看電影", "每天的紀錄", "1/2匙糖", "3點多到家", "下午茶", "13/45 x", "晚上12點 睡", "量 #A012", ""].forEach((k) => assert.equal(f(k), null, k));
   assert.equal(C.readTodo("1/3 看牙醫", "2036-12-24").date, "2037-01-03");              // 年底寫一月 → 明年
 });
 
@@ -954,4 +1100,62 @@ test("每週好幾天、每兩週：下一次、搬這一次、跳過、預先�
     const it = C.makeTodo(f, ctx()), want = run(f, 5), got = C.comingDates(it, it.date, C.addDays(it.date, 200)).slice(0, 5).map((d) => d.slice(5));
     assert.deepEqual(got, want, JSON.stringify(f));
   }
+});
+
+test("步驟裡寫的時間（點一下就倒數，v0.46.0）：認得的、不該認的", () => {
+  const yes = { "烤 180 °C 90 s": [90], "旋塗 4000 rpm 60 s，烤 180 °C 5 分鐘": [60, 300], "泡丙酮 1 小時 30 分鐘": [5400], "抽真空 1 h 30 min": [5400], "等半小時": [1800], "靜置一個半小時": [5400],
+    "超音波 1 分 30 秒": [90], "烤 1 分半": [90], "靜置 5–10 分鐘": [300], "泡二十五分鐘": [1500], "放三四分鐘": [180], "煮 5 分，關火": [300], "曝光 6.5 s": [7], "Bake 2 min at 120 C": [120], "Wait 10 Minutes": [600],
+    "吹乾 10 秒鐘後翻面": [10], "蒸 15 分鐘後再燜 5 分鐘": [900, 300], "烤 60 s，再烤 60 s": [60], "降溫 12 hr": [43200] };
+  Object.keys(yes).forEach((k) => assert.deepEqual(C.stepTimes(k), yes[k], k));
+  ["每 5 分鐘攪拌一次", "每隔 30 秒看一次", "第 3 分鐘加水", "下午 3 點 30 分到", "3時30分 開會", "升溫 5 °C/min", "10 度/分鐘", "速率 0.1 nm/s", "流量 200 sccm", "電感 10 H", "電導 5 S", "脈衝 100 ms", "厚 90 nm", "溫度 4.2 K",
+    "三分之一杯水", "切成 4 分之 1", "樣品 A5 min", "等 2 秒", "放 30 小時", "加 5 分量的糖", "", "開冷卻水", "13:30 開始"].forEach((k) => assert.deepEqual(C.stepTimes(k), [], k));
+  assert.deepEqual([5, 90, 3600, 5405, 86400, -3].map(C.clock), ["0:05", "1:30", "1:00:00", "1:30:05", "24:00:00", "0:00"]);
+});
+
+test("打「10:00-12:00 上課」：認得幾點到幾點，不像時間的不動（v0.46.0）", () => {
+  const T = "2036-03-12", see = (s) => { const g = C.readTodo(s, T); return g && [g.text, g.date.slice(5), g.at, g.end || "", g.rep]; };
+  const yes = { "10:00-12:00 上課": ["上課", "03-12", "10:00", "12:00", ""], "每週四 10:00-12:00 上課": ["上課", "03-13", "10:00", "12:00", "week"], "明天 14:00~15:30 開會": ["開會", "03-13", "14:00", "15:30", ""],
+    "明天下午 2 點到 4 點 開會": ["開會", "03-13", "14:00", "16:00", ""], "週五 9:00 到 10:30 組會": ["組會", "03-14", "09:00", "10:30", ""], "3/20 13:00–17:00 量測": ["量測", "03-20", "13:00", "17:00", ""],
+    "上午 9 點到 12 點 值班": ["值班", "03-12", "09:00", "12:00", ""], "10 點到 3 點 顧攤": ["顧攤", "03-12", "10:00", "15:00", ""], "3 點到 5 點 游泳": ["游泳", "03-12", "15:00", "17:00", ""], "下午 2-4 點 開會": ["開會", "03-12", "14:00", "16:00", ""],
+    "明天早上 9 點到下午 5 點 出差": ["出差", "03-13", "09:00", "17:00", ""], "週三 2-4點半 開會": ["開會", "03-12", "14:00", "16:30", ""], "12-1 點 吃飯": ["吃飯", "03-12", "12:00", "13:00", ""],
+    "明天 22:00-02:00 值班": ["值班（到 02:00）", "03-13", "22:00", "", ""], "明天 2-3 點左右 開會": ["2-3 點左右 開會", "03-13", "", "", ""] };
+  Object.keys(yes).forEach((s) => assert.deepEqual(see(s), yes[s], s));
+  ["2-3 點建議", "2-3 點建議 整理", "10:00 到學校", "9 點到 10 點之間 打電話", "10:00-", "10:00-12:00", "22:00-02:00", "3 到 5 個人 幫忙", "10:00-12:00的課", "1-2 月 出國"].forEach((s) => assert.equal(C.readTodo(s, T), null, s));
+  // 待辦沒有「到幾點」的格子：寫在字後面，不會不見
+  assert.deepEqual(C.readTodoOn("10:00-12:00 上課", T, "2036-03-20"), { text: "上課（到 12:00）", date: "2036-03-20", at: "10:00", rep: "" });
+  const row = C.readDump("看牙醫 週二 16:00-17:00", T)[0];
+  assert.deepEqual([row.text, row.date, row.at, row.end, C.endText(row)], ["看牙醫", "2036-03-18", "16:00", "17:00", "看牙醫（到 17:00）"]);
+  assert.deepEqual(C.readEvent("13:00-15:00 量測", T, { date: "2036-03-20", at: "", end: "" }), { text: "量測", date: "2036-03-20", at: "13:00", end: "15:00" });
+  assert.deepEqual([C.addMin("10:00", 90), C.addMin("23:30", 60), C.addMin("00:10", -20)], ["11:30", "23:59", "00:00"]);
+});
+
+test("行程到幾點：只改一次、搬一天都跟著；還沒結束的還在「接下來」（v0.46.0）", () => {
+  const ctx = { now: 5000, dev: "m-1", today: "2036-03-12" }, it = C.makeEvent({ text: "量測", date: "2036-03-13", at: "13:00", end: "17:00", rep: "week" }, ctx), map = { [it.id]: it };
+  const one = C.changeEvent(map, it.id, "2036-03-20", "one", { date: "2036-03-21" }, ctx), on = C.changeEvent(map, it.id, "2036-03-20", "on", { at: "14:00", end: "18:00" }, ctx);
+  assert.deepEqual([one[1].date, one[1].at, one[1].end, one[1].rep], ["2036-03-21", "13:00", "17:00", undefined]);
+  assert.deepEqual([on[1].at, on[1].end, on[1].rep, on[0].end, on[0].till], ["14:00", "18:00", "week", "17:00", "2036-03-19"]);
+  assert.equal(C.edit(it, { at: "17:30" }, ctx).end, undefined, "開始改到結束後面：結束就不算");
+  assert.deepEqual(C.upcoming([it], [], "2036-03-13", "15:00", 1, 5).map((x) => x.text), ["量測"]);
+  assert.deepEqual(C.upcoming([it], [], "2036-03-13", "17:01", 1, 5), []);
+  assert.deepEqual(C.glance(C.dayTimes([it], [], "2036-03-13", ""), "15:00").on.end, "17:00");
+});
+
+test("更多平常會打的說法：幾天後、下下週、月底、週五前、幾分鐘後、3pm；說不準的不猜（v0.46.0）", () => {
+  const T = "2036-03-12", see = (s) => { const g = C.readTodo(s, T, "15:20"); return g && [g.text, g.date.slice(2), g.at + (g.end ? "-" + g.end : ""), g.rep + (g.wd || "")].join(" | "); };      // 星期三
+  const yes = { "明早 9 點 開會": "開會 | 36-03-13 | 09:00 | ", "明早 交報告": "早上交報告 | 36-03-13 |  | ", "1 月 5 日 14:00 口試": "口試 | 37-01-05 | 14:00 | ", "下下週一 開會": "開會 | 36-03-24 |  | ",
+    "下個月 5 號 交報告": "交報告 | 36-04-05 |  | ", "這個月 20 號 交報告": "交報告 | 36-03-20 |  | ", "月底 交報告": "交報告 | 36-03-31 |  | ", "下個月底 交報告": "交報告 | 36-04-30 |  | ",
+    "明年 1/5 出國": "出國 | 37-01-05 |  | ", "2037/1/5 出國": "出國 | 37-01-05 |  | ", "2037-01-05 出國": "出國 | 37-01-05 |  | ", "2037年1月5日出國": "出國 | 37-01-05 |  | ",
+    "三天後 換水": "換水 | 36-03-15 |  | ", "3 天後 換水": "換水 | 36-03-15 |  | ", "兩週後 回診": "回診 | 36-03-26 |  | ", "一個月後 回診": "回診 | 36-04-12 |  | ", "十天後 看結果": "看結果 | 36-03-22 |  | ",
+    "30 分鐘後 關火": "關火 | 36-03-12 | 15:50 | ", "半小時後 關火": "關火 | 36-03-12 | 15:50 | ", "一個半小時後 關烤箱": "關烤箱 | 36-03-12 | 16:50 | ", "1 小時 30 分鐘後 拿出來": "拿出來 | 36-03-12 | 16:50 | ", "12 小時後 換藥": "換藥 | 36-03-13 | 03:20 | ",
+    "每天 8:00、20:00 吃藥": "8:00、20:00 吃藥 | 36-03-12 |  | day", "每週一到週五 9:00 上班": "上班 | 36-03-12 | 09:00 | week12345", "每週一、週三 運動": "運動 | 36-03-12 |  | week13", "平日 9:00 上班": "上班 | 36-03-12 | 09:00 | week12345",
+    "週五前 交報告": "交報告（週五前） | 36-03-14 |  | ", "週五前交報告": "交報告（週五前） | 36-03-14 |  | ", "3/20 前 交報告": "交報告（3/20前） | 36-03-20 |  | ", "月底以前 交報告": "交報告（月底前） | 36-03-31 |  | ", "週五前往台北": "前往台北 | 36-03-14 |  | ",
+    "3/20（四） 交報告": "交報告 | 36-03-20 |  | ", "3/20(星期四)14:00-16:00 演講": "演講 | 36-03-20 | 14:00-16:00 | ", "9am 開會": "開會 | 36-03-12 | 09:00 | ", "明天 3pm-5pm 開會": "開會 | 36-03-13 | 15:00-17:00 | ", "明天 9 點前 交件": "9 點前 交件 | 36-03-13 |  | " };
+  Object.keys(yes).forEach((s) => assert.equal(see(s), yes[s], s));
+  ["週末 大掃除", "5 號電池 買", "3 號 樣品 照相", "這個月 5 號 交報告", "下個月 31 號 交報告", "以後 再說", "之後 再整理", "週一到週五 9:00 上班", "週二、週四 上課", "明天、後天 出差", "3/20 - 3/22 出差", "平日 比較便宜", "每個月第一個週一 開會",
+    "三天的行程", "三天後的事", "30 分鐘 運動", "每 30 分鐘後 看一次", "2036 年的計畫", "2036/13/45 x", "這週很忙", "月底的報告", "今早很冷"].forEach((s) => assert.equal(C.readTodo(s, T, "15:20"), null, s));
+  assert.equal(C.readTodo("30 分鐘後 關火", T), null, "不知道現在幾點就不猜");
+  // 在別天的頁面打「30 分鐘後」：還是今天；「3 天後」從今天算
+  assert.deepEqual(C.readTodoOn("30 分鐘後 關火", T, "2036-03-20", "15:20"), { text: "關火", date: T, at: "15:50", rep: "" });
+  assert.equal(C.readTodoOn("3 天後 換水", T, "2036-03-20", "15:20").date, "2036-03-15");
+  assert.deepEqual(C.readDump("關火 30 分鐘後\n交報告 週五前", T, "15:20").map((r) => [r.text, r.date.slice(5), r.at]), [["關火", "03-12", "15:50"], ["交報告（週五前）", "03-14", ""]]);
 });

@@ -70,9 +70,27 @@ class ReminderTest(unittest.TestCase):
         self.assertEqual(r.check(self.store, self.at("00:06", "2036-03-13")), ["00:05　半夜的待辦"])      # 過了十二點，清舊紀錄時不能忘記已經說過的
         self.assertEqual(r.check(self.store, self.at("00:20", "2036-03-13")), [])
 
+    def test_a_weekly_event_is_told_every_week_except_the_skipped_one(self):
+        self.store.put([self.event(1, "小組討論", rep="week", skip=["2036-03-26"], till="2036-04-09")])
+        r = remind.Reminder(self.path)
+        told = [d for d in ("2036-03-05", "2036-03-12", "2036-03-13", "2036-03-19", "2036-03-26", "2036-04-02", "2036-04-09", "2036-04-16") if r.check(self.store, self.at("13:52", d)) == ["14:00　小組討論（還有 8 分鐘）"]]
+        self.assertEqual(told, ["2036-03-12", "2036-03-19", "2036-04-02", "2036-04-09"])
+        self.assertEqual(r.check(self.store, self.at("13:55", "2036-04-09")), [], "同一次只說一次")
+
     def test_computer_opened_late_still_tells_but_not_long_after(self):
         self.store.put([self.event(1, "組會"), self.event(2, "早上的", at="09:00")])
         self.assertEqual(remind.Reminder(self.path).check(self.store, self.at("14:05")), ["14:00　組會（開始了）"])
+
+    def test_a_step_countdown_is_told_once_even_with_the_window_closed(self):
+        r, end = remind.Reminder(self.path), int(self.at("14:00") * 1000)
+        ui = {"count0": f"pagepage0001|90|{end}|2|烤 180 °C 90 s", "count1": "", "count2": "壞掉的|x", "look": "gem"}
+        self.assertEqual(r.counts(ui, end / 1000 - 1), [])
+        self.assertEqual(r.counts(ui, end / 1000 + .4), ["時間到：烤 180 °C 90 s"])
+        self.assertEqual(r.counts(ui, end / 1000 + 1), [])
+        self.assertEqual(r.counts(dict(ui, count0=f"pagepage0001|90|{end + 60000}|2|烤 180 °C 90 s"), end / 1000 + 61), ["時間到：烤 180 °C 90 s"], "加了一分鐘：到了再說一次")
+        self.assertEqual(remind.Reminder(self.path).counts(ui, end / 1000 + 610), ["時間到（10 分鐘前）：烤 180 °C 90 s"], "電腦剛睡醒")
+        self.assertEqual(remind.Reminder(self.path).counts(ui, end / 1000 + 7200), [], "早就過了的不說")
+        self.assertEqual(r.counts(dict(ui, count0=""), end / 1000 + 90), [], "停掉了")
 
     def test_many_at_once_become_one(self):
         self.store.put([todo(i, f"第{i}項", date="2036-03-12", at="09:00") for i in range(5)])
@@ -370,6 +388,13 @@ class TrayTest(AppCase):
         store.put([todo(1, "換液氮", date="2036-03-12", at="10:01")])
         self.run_app({"background": True}, {60: lambda t: t.callback("quit")})
         self.assertEqual(FakeTray.made[0].notes, ["10:01　換液氮"])
+
+    def test_a_new_day_while_staying_open_backs_up_first_then_tidies(self):
+        days, order, real = iter(["20360312"] + ["20360313"] * 9999), [], time.strftime
+        with mock.patch.object(app.time, "strftime", side_effect=lambda f, *a: next(days) if f == "%Y%m%d" and not a else real(f, *a)), \
+                mock.patch.object(app, "backup", side_effect=lambda *a, **k: order.append("backup")), mock.patch.object(Store, "tidy", side_effect=lambda: order.append("tidy")):
+            self.run_app({"background": True}, {60: lambda t: t.callback("quit")})
+        self.assertEqual(order, ["backup", "backup", "tidy"], "打開時備份一次；換日再備份、然後整理")
 
     def test_no_icon_when_it_does_not_stay(self):
         self.assertEqual(app.start(background=True, tray=FakeTray, opener=lambda *a: None), 0)

@@ -40,7 +40,7 @@ class DemoTest(unittest.TestCase):
         path = demo.write(folder, DAY, NOW)
         self.assertEqual(os.path.basename(path), "daybook-demo.jsonl")
         with open(path, encoding="utf-8") as f:
-            self.assertEqual(json.loads(f.readline()), {"daybook": 12, "device": "demo"})
+            self.assertEqual(json.loads(f.readline()), {"daybook": 13, "device": "demo"})
         st = Store(folder, "pc-x", clock=lambda: NOW / 1000).load()
         self.assertEqual(len(st.all()), len(demo.items(DAY, NOW)))
         self.assertEqual(os.listdir(folder), ["daybook-demo.jsonl"])          # 只是讀，不會另外寫檔
