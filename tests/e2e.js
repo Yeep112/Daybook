@@ -114,6 +114,8 @@ async function until(page, fn, arg) {
   }
 }
 
+/** 等動畫真的做完（還沒開始的也算還沒完）。只比「位置沒變」不行：慢的 WebKit 上動畫還沒開始，位置也不會變。 */
+const settled = (page) => until(page, () => !document.getAnimations().some((a) => a.playState !== "finished" && a.playState !== "idle" && a.effect && a.effect.getComputedTiming().endTime !== Infinity));
 const texts = (page, sel) => page.$$eval(sel, (els) => els.map((e) => e.textContent));
 /** 等畫面好了。沒有好就說卡在哪一步（iPhone 的 Safari 才有的問題，本機看不到）。 */
 /** fresh：真的第一次打開（不跳過新手步驟）。其他流程一律當成「記實驗、已經用過」的人。 */
@@ -2753,12 +2755,7 @@ async function tidyFlow(kind, browser, base) {
     ["s:1. 開機", "c:・先看水", "s:2. 抽真空", "s:3. 等 10 分鐘", "r:項目 ｜ 值", "r:功率 ｜ 50 W", "h:注意", "p:・手套"]);
   ok(label + "：壞掉的檔有說是哪一個", /壞的\.docx/.test(await page.textContent("#toast")));
   const spot = (i) => page.evaluate((i) => { const r = document.querySelector(`.tidy-row[data-i="${i}"] .grip`).getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; }, i);
-  for (let k = 0, last = ""; k < 50; k++) {                                              // 小視窗還在滑上來的時候量到的位置會不對（雲端的 WebKit 比較慢）：等它停好
-    const now = (await spot(0)).concat(await spot(3)).join();
-    if (now === last) break;
-    last = now;
-    await page.waitForTimeout(120);
-  }
+  await settled(page);                                                                    // 小視窗還在滑上來的時候量到的位置會不對
   const [x0, y0] = await spot(0), [, y3] = await spot(3);
   await page.mouse.move(x0, y0); await page.mouse.down(); await page.mouse.move(x0, y0 + 30, { steps: 3 }); await page.mouse.move(x0, y3 + 12, { steps: 6 });
   await shot(page, kind + "-匯入-換順序");
