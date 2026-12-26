@@ -491,7 +491,7 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .nudge p { font-size: 14px; color: var(--ink-2); }
 .nudge .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .ev-head .grow { flex: 1 1 auto; }
-.row.label.back .body { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.row.label.back .body, .row.label.with-btn .body { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* 寫日誌：還沒開始寫時只有一行，開始寫才出現種類和「記下來」 */
 .composer:not(.open) .tools > :not(.photo-btn, .icon-btn) { display: none; }

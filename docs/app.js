@@ -1085,7 +1085,7 @@
         h("button", { class: "btn small", type: "button", text: "加行程", onclick: function () { openQuick("event"); } }))));
       evs.forEach(function (e) { add(rows, eventRow(e)); });
     }
-    var todoHead = label("待辦", left ? left + " 項還沒做" : (t.done.length ? "都做完了" : ""), rel === 0 ? "back" : "");
+    var todoHead = label("待辦", left ? left + " 項還沒做" : (t.done.length ? "都做完了" : ""), rel === 0 ? "with-btn" : "");
     if (rel === 0) add(todoHead.lastChild, [h("span", { class: "grow" }), h("button", { class: "btn small", type: "button", "data-dump-open": "day", text: "一次記好幾件", onclick: openDump })]);
     add(rows, todoHead);
 
