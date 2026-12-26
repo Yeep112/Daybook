@@ -1235,8 +1235,8 @@
       { title: names.mine || "和我的關係", sub: sub, lines: c.length ? c : [empty], pics: [] }];
   }
   // ---- 三頁整理可以自己改（v0.31.0）：改過的記在那一篇裡「# 三頁整理」小標下面，還是一般的字（舊版看到的是一個不認得的小標，原樣留著） ----
-  var DECK_HEAD = "三頁整理", DECK_ESC = /^ *(?:#|##)/, DECK_UN = /^ +(?:#|##)/;
-  /** 改過的三頁：[{ title, lines }]；沒有改過 → null。 */
+  var DECK_HEAD = "三頁整理", DECK_ESC = /^ *(?:#|圖檔[：:])/, DECK_UN = /^ +(?:#|圖檔[：:])/, DECK_PICS = /^圖檔[：:]\s*(（不放）|[0-9a-z]{6,40}(?:\s+[0-9a-z]{6,40})*)\s*$/;
+  /** 改過的三頁：[{ title, lines, pics? }]；沒有改過 → null。pics（v0.33.0）：這一格選的圖（截圖的代號，可以是空的＝不放）；沒有這個欄位＝照預設（舊版記的）。 */
   function litDeckRead(d) {
     var sec = null, out = [], cur = null;
     (d.more || []).forEach(function (x) { if (!sec && x.head === DECK_HEAD) sec = x; });
@@ -1244,6 +1244,7 @@
     String(sec.text || "").split("\n").forEach(function (l) {
       var m = /^##\s?(.*)$/.exec(l);
       if (m) { out.push(cur = { title: m[1].trim(), lines: [] }); return; }
+      if (cur && !cur.lines.length && cur.pics === undefined && (m = DECK_PICS.exec(l))) { cur.pics = m[1] === "（不放）" ? [] : m[1].split(/\s+/); return; }
       if (cur) cur.lines.push(DECK_UN.test(l) ? l.slice(1) : l);
     });
     out.forEach(function (pg) { while (pg.lines.length && !pg.lines[pg.lines.length - 1].trim()) pg.lines.pop(); });
@@ -1256,14 +1257,19 @@
     var text = pages.map(function (pg) {
       var lines = (pg.lines || []).map(function (l) { l = String(l).replace(/\r/g, ""); return DECK_ESC.test(l) ? " " + l : l; });
       while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-      return ["## " + String(pg.title || "").replace(/\s+/g, " ").trim()].concat(lines).join("\n");
+      var pics = Array.isArray(pg.pics) ? ["圖檔：" + (pg.pics.length ? pg.pics.join(" ") : "（不放）")] : [];          // 「## 標題」下面第一行；舊版（v0.32.0 以前）會把它當成一般的一行
+      return ["## " + String(pg.title || "").replace(/\s+/g, " ").trim()].concat(pics, lines).join("\n");
     }).join("\n");
     d.more.push({ head: DECK_HEAD, text: text });
     return d;
   }
-  /** 兩份三頁是不是一樣（只比標題和每一行；後面的空行不算）。 */
+  /** 這一篇有截圖的圖：[{ no: "2"、"S1", file: 截圖的代號, text: 圖說 }]，照「圖」那一格的順序。三頁整理選圖用。 */
+  function litShots(d) {
+    return litFigs(((d && d.fields) || {}).figs || "").filter(function (x) { return x.file && figNo(x.head); }).map(function (x) { return { no: figNo(x.head), file: x.file, text: litLine(x.head).text }; });
+  }
+  /** 兩份三頁是不是一樣（比標題、每一行、選的圖；後面的空行不算）。 */
   function litDeckSame(a, b) {
-    function norm(ps) { return JSON.stringify((ps || []).map(function (pg) { var l = (pg.lines || []).map(String); while (l.length && !l[l.length - 1].trim()) l.pop(); return [String(pg.title || "").replace(/\s+/g, " ").trim(), l]; })); }
+    function norm(ps) { return JSON.stringify((ps || []).map(function (pg) { var l = (pg.lines || []).map(String); while (l.length && !l[l.length - 1].trim()) l.pop(); return [String(pg.title || "").replace(/\s+/g, " ").trim(), l, (pg.pics || []).join(" ")]; })); }
     return norm(a) === norm(b);
   }
   /** 三頁裡的一行是什麼：{ k: "gap"（空行）| "head"（【小標】）| "item"（・一句）| "note"（→ 我的話）| "text", t: 字, p: 後面的頁碼（"3"、"補充 3"，沒有就 ""） }。存成網頁檔、PDF 用。 */
@@ -1913,7 +1919,7 @@
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
-    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
+    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,

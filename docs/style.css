@@ -1155,7 +1155,7 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 /* v0.31.0：三頁整理——可以改的三格；列印成手機比例的頁面（一頁一格、字大），在電腦「列印 → 存成 PDF」就是手機看的 PDF */
 .deck-edit { margin: 10px 0 14px; }
 .deck-edit .lab { display: flex; align-items: baseline; gap: 8px; }
-.deck-edit .lab .say { font-weight: 400; }
+.deck-edit .lab .say { font-weight: 400; margin-left: 8px; }
 .deck-edit textarea { width: 100%; min-height: 9em; margin-top: 6px; line-height: 1.55; }
 .deck-acts { flex-wrap: wrap; row-gap: 8px; }
 @page phone { size: 80mm 142mm; margin: 6mm; }
@@ -1181,3 +1181,12 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .deck-tools { flex-wrap: wrap; gap: 6px; margin-top: 8px; }
 .deck-tools .btn[disabled] { opacity: .45; }
 .pick-main { max-height: 50vh; overflow: auto; margin-top: 8px; }
+
+/* v0.33.0：三頁整理——每一行左邊的把手（按住拖，可以拖到別格）、每一格選圖 */
+.deck-row { display: flex; align-items: flex-start; gap: 2px; margin-top: 4px; }
+.deck-row .deck-line { flex: 1; min-width: 0; margin: 0; }
+.deck-row .grip { width: 30px; height: 40px; padding: 10px 4px 10px 6px; border: 0; background: none; box-shadow: none; border-radius: 8px; }
+.deck-row.drag { opacity: .55; }
+.deck-row.drag .grip { cursor: grabbing; }
+.deck-pics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.deck-pics .chip[disabled] { opacity: .45; }

@@ -543,3 +543,18 @@ test("已經在文獻裡的那一篇看起來是不是補充資料：標題寫�
   assert.ok(!C.litLooksSupp(rd({ title: "A made-up title", fields: { figs: "- Fig. 1：a 〔p.1〕\n- Fig. S1：b 〔補充 p.2〕" } })));
   assert.ok(!C.litLooksSupp(rd({ title: "A made-up title", fields: { figs: "- Fig. S1：only one 〔p.1〕" } })) && !C.litLooksSupp(rd({ title: "A made-up title", fields: {} })));
 });
+
+// ---- v0.33.0：三頁整理每一格選的圖也記著
+test("每一格選的圖記在「## 標題」下面一行：讀寫不掉字、選了不放和沒選過分得出來、「圖檔：」開頭的內文不會被當成選圖；舊的（沒有這一行）照讀", () => {
+  const d = C.litRead(mk({ title: "Made-up junctions", fields: { figs: "- Fig. 1：沒有截圖 〔p.1〕\n- Fig. 2：有 〔p.2〕\n  圖檔：abcdef1234\n- Fig. S1：補充的 〔補充 p.3〕\n  我：話\n  圖檔：abcdef5678\n自己加的一行" } }, 1e12));
+  assert.deepEqual(C.litShots(d), [{ no: "2", file: "abcdef1234", text: "Fig. 2：有" }, { no: "S1", file: "abcdef5678", text: "Fig. S1：補充的" }]);
+  const pages = [{ title: "一", lines: ["圖檔：abcdef9999", "・一句"], pics: ["abcdef5678"] }, { title: "二", lines: [" 圖檔：前面有空格", "# 井字"], pics: [] }, { title: "三", lines: ["沒有選過"] }];
+  C.litDeckWrite(d, pages);
+  assert.equal(d.more.filter((x) => x.head === "三頁整理")[0].text, "## 一\n圖檔：abcdef5678\n 圖檔：abcdef9999\n・一句\n## 二\n圖檔：（不放）\n  圖檔：前面有空格\n # 井字\n## 三\n沒有選過");
+  const back = C.litDeckRead(C.litRead({ title: "x", text: C.litWrite(d) }));
+  assert.deepEqual(back, [{ title: "一", lines: ["圖檔：abcdef9999", "・一句"], pics: ["abcdef5678"] }, { title: "二", lines: [" 圖檔：前面有空格", "# 井字"], pics: [] }, { title: "三", lines: ["沒有選過"] }]);
+  assert.ok(C.litDeckSame(back, pages) && !C.litDeckSame(pages, [pages[0], Object.assign({}, pages[1], { pics: ["abcdef1234"] }), pages[2]]));
+  // v0.32.0 記的（沒有圖檔那一行）照讀
+  const old = { more: [{ head: "三頁整理", text: "## 一\n・一句\n## 二\n另一句" }], fields: {} };
+  assert.deepEqual(C.litDeckRead(old), [{ title: "一", lines: ["・一句"] }, { title: "二", lines: ["另一句"] }]);
+});

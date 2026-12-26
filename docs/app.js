@@ -3886,13 +3886,16 @@
       dlg.classList.add("card-dlg");
       var withLook = h("input", { type: "checkbox" }), state0 = h("p", { class: "say small", role: "status", "data-deck-say": "1" });
       withLook.checked = !!S.info.template;
-      function start(i) { var sv = saved && saved[i]; return { title: sv ? sv.title : fresh[i].title, lines: (sv ? sv.lines : fresh[i].lines).slice() }; }
+      // shots：這一篇有截圖的圖。每一格可以自己選最多兩張（v0.33.0）；沒選過就是預設（第 2 格放前兩張）。記著的代號已經不在的就不算。
+      var shots = C.litShots(d).filter(function (x) { return (cur.files || []).some(function (f) { return f.id === x.file; }); }), PICS = 2;
+      function okPics(list) { var out = []; (list || []).forEach(function (id) { if (out.length < PICS && out.indexOf(id) < 0 && shots.some(function (x) { return x.file === id; })) out.push(id); }); return out; }
+      function start(i) { var sv = saved && saved[i]; return { title: sv ? sv.title : fresh[i].title, lines: (sv ? sv.lines : fresh[i].lines).slice(), pics: okPics(sv && sv.pics ? sv.pics : fresh[i].pics) }; }
       // model：現在三格的字（畫面上兩種改法都改它）。rowsMode：一行一列（可以上下移、移到別格）或整格文字（一次貼一大段、大改）。sel：現在點的是哪一行。
       var model = fresh.map(function (f, i) { return start(i); }), rowsMode = true, sel = null, bodies = [], titles = [];
-      function now() { return fresh.map(function (f, i) { return { title: model[i].title.replace(/\s+/g, " ").trim() || f.title, sub: f.sub, lines: model[i].lines.slice(), pics: f.pics }; }); }
+      function now() { return fresh.map(function (f, i) { return { title: model[i].title.replace(/\s+/g, " ").trim() || f.title, sub: f.sub, lines: model[i].lines.slice(), pics: model[i].pics.slice() }; }); }
       function say() {
         var same = C.litDeckSame(now(), fresh);
-        state0.textContent = same ? "現在是照筆記排的（照抄，只換排法）。" + (rowsMode ? "點一行，再按下面的上移、下移、移到別格；字可以直接改。" : "可以直接改字、貼一大段。") : "這三格你改過了。按「記下來」或存檔，改過的會記在這一" + W.lit.unit + "裡；按「照筆記重排」回到筆記的字。";
+        state0.textContent = same ? "現在是照筆記排的（照抄，只換排法）。" + (rowsMode ? "抓著左邊的把手拖，或點一行再按下面的上移、下移、移到別格；字可以直接改。" : "可以直接改字、貼一大段。") : "這三格你改過了。按「記下來」或存檔，改過的會記在這一" + W.lit.unit + "裡；按「照筆記重排」回到筆記的字。";
         reset.hidden = same;
       }
       function touched() { api.dirty(); say(); }
@@ -3917,17 +3920,59 @@
         else return;
         touched(); paint(true);
       }
+      /** 抓著把手拖一行：可以拖到別格；靠近視窗上下邊會自己捲。放開才改 model。 */
+      function drag(e, i, k) {
+        if (e.button) return;
+        e.preventDefault();
+        var el = e.currentTarget.parentNode, y = e.clientY, moved = false;
+        sel = { i: i, k: k }; mark();
+        el.classList.add("drag");
+        var timer = root.setInterval(function () { var r = dlg.getBoundingClientRect(); if (y < r.top + 36) dlg.scrollTop -= 9; else if (y > r.bottom - 36) dlg.scrollTop += 9; else return; place(); }, 16);
+        function place() {
+          var best = 0, gap = Infinity;
+          bodies.forEach(function (b, j) { var r = b.getBoundingClientRect(), dist = y < r.top ? r.top - y : y > r.bottom ? y - r.bottom : 0; if (dist < gap) { gap = dist; best = j; } });
+          var body = bodies[best], next = [].filter.call(body.querySelectorAll(".deck-row"), function (row) { if (row === el) return false; var r = row.getBoundingClientRect(); return y < r.top + r.height / 2; })[0] || body.querySelector(".deck-tools");
+          if (next !== el.nextSibling || el.parentNode !== body) { body.insertBefore(el, next); moved = true; }
+        }
+        function on(ev) { y = ev.clientY; ev.preventDefault(); place(); }
+        function end(ev) {
+          root.clearInterval(timer);
+          root.removeEventListener("pointermove", on); root.removeEventListener("pointerup", end); root.removeEventListener("pointercancel", end);
+          var top0 = dlg.scrollTop, j = bodies.indexOf(el.parentNode), at = [].indexOf.call(el.parentNode.querySelectorAll(".deck-row"), el);
+          if (ev.type === "pointerup" && moved && j >= 0 && (j !== i || at !== k)) {
+            var line = model[i].lines.splice(k, 1)[0];
+            model[j].lines.splice(at, 0, line);
+            sel = { i: j, k: at };
+            touched();
+          }
+          paint(); dlg.scrollTop = top0;
+        }
+        root.addEventListener("pointermove", on, { passive: false }); root.addEventListener("pointerup", end); root.addEventListener("pointercancel", end);
+      }
+      /** 這一格的圖：從有截圖的圖裡點，最多兩張。 */
+      function picsRow(i) {
+        if (!shots.length) return null;
+        var m = model[i], full = m.pics.length >= PICS;
+        return h("div", { class: "deck-pics", "data-deck-pics": String(i) }, h("span", { class: "say small", text: "這一格的圖" + (full ? "（最多 " + PICS + " 張，要換先點掉一張）" : "") + "：" }),
+          shots.map(function (x) {
+            var on = m.pics.indexOf(x.file) >= 0;
+            return h("button", { class: "chip" + (on ? " on" : ""), type: "button", "aria-pressed": on ? "true" : "false", "data-deck-pic": x.file, disabled: !on && full, text: "Fig. " + x.no, title: x.text,
+              "aria-label": "Fig. " + x.no + (on ? "：已經放在這一格，點一下拿掉" : full ? "：這一格已經有 " + PICS + " 張" : "：放進這一格"),
+              onclick: function () { var q = m.pics.indexOf(x.file); if (q >= 0) m.pics.splice(q, 1); else if (m.pics.length < PICS) m.pics.push(x.file); touched(); paint(); } });
+          }));
+      }
       function fit(el) { if (!el.scrollHeight) return; el.style.height = "auto"; el.style.height = el.scrollHeight + 2 + "px"; }
       function fitAll() { [].forEach.call(dlg.querySelectorAll("textarea.deck-line"), fit); }
       refit = fitAll;
       function paint(focus) {
         model.forEach(function (m, i) {
-          var body = bodies[i];
+          var body = bodies[i], lab = dlg.querySelector('[data-deck-page="' + i + '"] .lab .say');
+          if (lab) lab.textContent = m.pics.length ? m.pics.length + " 張截圖" : "";
           body.textContent = "";
           if (!rowsMode) {
             var ta = h("textarea", { class: "box-input", rows: "8", "data-deck-text": String(i), value: m.lines.join("\n"), "aria-label": "第 " + (i + 1) + " 格的內容（一行一句）" });
             ta.addEventListener("input", function () { m.lines = ta.value.replace(/\r/g, "").split("\n"); touched(); });
-            add(body, ta);
+            add(body, [ta, picsRow(i)]);
             return;
           }
           m.lines.forEach(function (l, k) {
@@ -3938,13 +3983,16 @@
               if (parts.length > 1) { [].splice.apply(m.lines, [k, 1].concat(parts)); sel = { i: i, k: k + parts.length - 1 }; touched(); paint(true); return; }
               m.lines[k] = inp.value; fit(inp); touched();
             });
+            var grip = h("button", { class: "grip", type: "button", "data-deck-grip": i + "-" + k, title: "拖曳換順序", "aria-label": "第 " + (i + 1) + " 格第 " + (k + 1) + " 行：按住拖到要的位置（也可以點這一行，用下面的上移、下移）" }, svg("grip"));
+            grip.addEventListener("pointerdown", function (e) { drag(e, i, k); });
             inp.addEventListener("focus", function () { sel = { i: i, k: k }; mark(); });
-            add(body, inp);
+            add(body, h("div", { class: "deck-row" }, grip, inp));
           });
           function bt(what, text, label, to) { return h("button", { class: "btn small", type: "button", "data-deck-do": what, "data-deck-to": to === undefined ? "" : String(to), text: text, "aria-label": label, onclick: function () { act(i, what, to); } }); }
           add(body, h("div", { class: "acts deck-tools", "data-deck-tools": String(i) }, bt("up", "上移", "點到的那一行往上移"), bt("down", "下移", "點到的那一行往下移"),
             model.map(function (x, j) { return j === i ? null : bt("to", "移到第 " + (j + 1) + " 格", "點到的那一行移到第 " + (j + 1) + " 格的最後", j); }),
             bt("del", "刪掉", "刪掉點到的那一行"), bt("add", "加一行", "在點到的那一行下面加一行（沒有點就加在最後）")));
+          add(body, picsRow(i));
         });
         mark();
         fitAll();                                              // 當場量（不等下一個畫面：測試把時鐘停住時不會有下一個畫面）；視窗還沒放上去時量不到，打開以後再量一次
@@ -3962,17 +4010,17 @@
         litEdit = null;
         return fits;
       }
-      var reset = h("button", { class: "btn small", type: "button", "data-deck-reset": "1", text: "照筆記重排", onclick: function () { fresh.forEach(function (f, i) { model[i] = { title: f.title, lines: f.lines.slice() }; titles[i].value = f.title; }); sel = null; api.dirty(); paint(); say(); } });
+      var reset = h("button", { class: "btn small", type: "button", "data-deck-reset": "1", text: "照筆記重排", onclick: function () { fresh.forEach(function (f, i) { model[i] = { title: f.title, lines: f.lines.slice(), pics: okPics(f.pics) }; titles[i].value = f.title; }); sel = null; api.dirty(); paint(); say(); } });
       var mode = h("button", { class: "btn small", type: "button", "data-deck-mode": "1", text: "改成整格文字", "aria-label": "換一種改法：一行一列，或整格文字", onclick: function () { rowsMode = !rowsMode; sel = null; mode.textContent = rowsMode ? "改成整格文字" : "改成一行一列"; paint(); say(); } });
-      add(dlg, [h("p", { class: "say small", text: "這一" + W.lit.unit + "的重點排成三格，句子後面是論文的頁碼。圖放在第 2 格（「圖」那一格前兩張有截圖的）。" }), state0]);
+      add(dlg, [h("p", { class: "say small", text: "這一" + W.lit.unit + "的重點排成三格，句子後面是論文的頁碼。圖一開始放在第 2 格（前兩張有截圖的），每一格下面可以自己選。" }), state0]);
       fresh.forEach(function (f, i) {
         var title = h("input", { class: "box-input", type: "text", "data-deck-title": String(i), value: model[i].title, "aria-label": "第 " + (i + 1) + " 格的標題" }), body = h("div", { class: "deck-body" });
         title.addEventListener("input", function () { model[i].title = title.value; touched(); });
         titles.push(title); bodies.push(body);
-        add(dlg, h("div", { class: "deck-edit", "data-deck-page": String(i) }, h("label", { class: "lab" }, h("span", { text: "第 " + (i + 1) + " 格" }), f.pics.length ? h("span", { class: "say small", text: f.pics.length + " 張截圖" }) : null), title, body));
+        add(dlg, h("div", { class: "deck-edit", "data-deck-page": String(i) }, h("label", { class: "lab" }, h("span", { text: "第 " + (i + 1) + " 格" }), h("span", { class: "say small", text: model[i].pics.length ? model[i].pics.length + " 張截圖" : "" })), title, body));
       });
       paint();
-      if (!fresh[1].pics.length) add(dlg, h("p", { class: "say small", text: "第 2 格現在沒有圖：在「圖」那一格放截圖，這裡才會有圖。" }));
+      if (!shots.length) add(dlg, h("p", { class: "say small", text: "這一" + W.lit.unit + "還沒有截圖：在「圖」那一格放截圖，這裡才能選圖。" }));
       function busy(btn, work) { btn.disabled = true; return work().then(function () { btn.disabled = false; }, function (x) { btn.disabled = false; toast(x && x.message ? x.message : "做不出來"); }); }
       function kept() { if (!keep()) toast("這一" + W.lit.unit + "的字太多了，改過的三格記不進去（這次照樣可以存檔）", "", null, 7000); }
       var canPpt = S.mode === "pc" && !S.demo, coarse = T.coarse();
