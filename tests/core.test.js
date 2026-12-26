@@ -199,7 +199,36 @@ test("月曆：格子和記號", () => {
   const map = {};
   put(map, [C.makeNote({ text: "a", date: "2026-12-23" }, ctx()), C.makeTodo({ text: "b", date: "2026-12-25" }, ctx()),
             C.makeNote({ text: "c", date: "2027-01-02" }, ctx())]);
-  assert.deepEqual(C.monthMarks(C.live(map), 2026, 12), { "2026-12-23": { open: 0, done: 0, notes: 1 }, "2026-12-25": { open: 1, done: 0, notes: 0 } });
+  assert.deepEqual(C.monthMarks(C.live(map), 2026, 12), { "2026-12-23": { open: 0, done: 0, notes: 1, events: 0 }, "2026-12-25": { open: 1, done: 0, notes: 0, events: 0 } });
+});
+
+test("行程：自己打的和 Tallomi 的排在一起；整天的在前、跨天的每天都有；不算待辦、不算標籤", () => {
+  const map = {}, more = C.cleanOuter([{ id: "7@a", name: "聚餐", date: "2036-03-12", time: "18:30", end: "20:00" }, { id: "8", name: "出國", date: "2036-02-28", to: "2036-03-13" },
+    { id: "9", name: "聚餐", date: "2036-03-12", to: "x", time: "9:00", amount: 500 }, { id: "9", name: "重複", date: "2036-03-12" }, { id: "", name: "a", date: "2036-03-12" }, { id: "10", name: " ", date: "2036-03-12" }, null, 3]);
+  assert.deepEqual(more[2], { id: "9", name: "聚餐", date: "2036-03-12", to: "", time: "", end: "" });
+  assert.equal(more.length, 3);
+  const e = C.makeEvent({ text: " 看牙醫 #A012 ", date: "2036-03-12", at: "10:00" }, ctx());
+  put(map, [e, C.makeEvent({ text: "別天", date: "2036-03-14" }, ctx()), C.makeTodo({ text: "待辦", date: "2036-03-12" }, ctx())]);
+  const items = C.live(map);
+  assert.deepEqual(C.dayEvents(items, more, "2036-03-12").map((x) => [x.at, x.text, x.from || ""]), [["", "出國", "tallomi"], ["", "聚餐", "tallomi"], ["10:00", "看牙醫 #A012", ""], ["18:30", "聚餐", "tallomi"]]);
+  const mk = C.monthMarks(items, 2036, 3, more);
+  assert.equal(mk["2036-03-12"].events, 4);
+  assert.equal(mk["2036-03-01"].events, 1);
+  assert.equal(C.monthMarks(items, 2036, 2, more)["2036-02-29"].events, 1);
+  assert.equal(C.monthMarks(items, 2036, 4, more)["2036-04-01"], undefined);
+  assert.deepEqual([C.allTags(items), C.stats(items, "2036-03-12").today, C.dayTodos(items, "2036-03-12", "2036-03-12").open.length], [[], 1, 1]);
+  const pick = { date: "2036-03-20", at: "08:00" }, say = (t) => { const g = C.readEvent(t, "2036-03-12", pick); return [g.text, g.date, g.at]; };      // 2036/3/12 是星期三
+  assert.deepEqual(say("14:00 組會"), ["組會", "2036-03-20", "14:00"]);
+  assert.deepEqual(say("明天 10:00 看牙醫"), ["看牙醫", "2036-03-13", "10:00"]);
+  assert.deepEqual(say("今天 10:00 看牙醫"), ["看牙醫", "2036-03-12", "10:00"]);
+  assert.deepEqual(say("今晚 看電影"), ["今晚 看電影", "2036-03-12", "08:00"]);
+  assert.deepEqual(say("週三 組會"), ["組會", "2036-03-12", "08:00"]);
+  assert.deepEqual(say("3/12 組會"), ["組會", "2036-03-12", "08:00"]);
+  assert.deepEqual(say("看牙醫"), ["看牙醫", "2036-03-20", "08:00"]);
+  assert.equal(C.makeEvent({ text: "沒日期" }, ctx()), null);
+  assert.equal(C.edit(e, { at: "" }, ctx({ now: T0 + 9 })).at, undefined);
+  assert.equal(C.search(items, "牙醫").length, 1);
+  assert.ok(!C.toMarkdown(items).includes("聚餐"));
 });
 
 test("匯出再匯入：內容一樣、已刪除的也帶著；不是 Daybook 的檔說得清楚", () => {

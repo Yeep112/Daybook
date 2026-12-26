@@ -24,6 +24,8 @@ API（都回 JSON）：
   GET／POST /api/phone {do}    手機同步的設定（開、關、配對碼、移除某一支；phone.py）
   POST /api/background-run {on}  關掉視窗後留在背景（提醒用）
   POST /api/open-in {app, sample}  請別的 Yeep 軟體打開這個樣品
+  GET  /api/tallomi?sig=       使用者自己的 Tallomi 的行程（名稱、日期、時間；沒變就不重送）；沒有連著 → sig 是空的（tallomi.py）
+  POST /api/tallomi {date｜name}  請 Tallomi 打開哪一天，或帶名字去「記一筆」（沒有金額）
   POST /api/pptx {from, to, tag, ids, week, look}   日誌做成 PowerPoint（ids：照這個順序放這幾筆；week：前面加一頁回顧；look：用自己的範本）
   POST /api/template {name, data}   簡報的範本（只存在這台電腦；沒有 data → 拿掉）
   GET／POST /api/photos       照片佔多少；刪掉沒有人用的
@@ -52,7 +54,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
-from . import ROOT, __version__, files, hub, lock, magic, paths, slides, template
+from . import ROOT, __version__, files, hub, lock, magic, paths, slides, tallomi, template
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -423,11 +425,22 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json({"error": "none"}, 404)
         if path == "/api/magic":                               # Magic Tool 裡這個樣品的步驟（只讀這台電腦上的檔）
             return self._json({"steps": magic.steps((query.get("tag") or [""])[0])})
+        if path == "/api/tallomi":                             # 使用者自己的 Tallomi 的行程：畫面開著時幾秒問一次，只看幾個小檔有沒有變
+            return self._json(self._outer((query.get("sig") or [""])[0]))
         if path == "/api/phone":
             return self._json(st.phone.info() if st.phone else {})
         if path == "/api/ping":
             return self._json({"app": "daybook", "version": __version__})
         return self._json({"error": "not found"}, 404)
+
+    def _outer(self, sig) -> dict:
+        got = tallomi.read()
+        if not got:
+            return {"sig": ""}
+        if sig != got["sig"]:                                  # 他剛在 Tallomi 打開：我們的也馬上放過去，不用等下一次改東西
+            tallomi.write(self.st.store, bool(self.st.phone and self.st.phone.on))
+        out = {"sig": got["sig"], "rev": self.st.store.rev, "go": tallomi.take() or None}
+        return out if sig == got["sig"] else dict(got, **out)
 
     def _file(self, full):
         try:
@@ -524,6 +537,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"info": st.info()})
         if path == "/api/open-in":                             # 用別的 Yeep 軟體打開這個樣品（只傳編號）
             return self._json({"ok": hub.open_in(body.get("app"), body.get("sample"))})
+        if path == "/api/tallomi":                             # 請 Tallomi 打開哪一天、或帶名字去「記一筆」
+            return self._json({"how": tallomi.ask(body.get("date"), body.get("name"))})
         if path == "/api/photos":                              # 刪掉沒有人用的（使用者選的那幾張）
             try:
                 n = st.store.drop_photos(body.get("ids"))

@@ -262,6 +262,12 @@ node tests/e2e.js shots                       # 真的用瀏覽器走一遍（�
   Windows 另外「真的開一次視窗」（`tools/window_check.py`，不擋發佈，但每版要去看它的結果和截圖）。
 - 畫面改了：手機（390 寬）和電腦（1280 寬）都要看截圖；任何寬度（320～1920）都不能有東西超出畫面（`tests/e2e.js` 的 `overflow`）。深色、淺色都看。
 - Claude 的環境只有 Chromium；WebKit、真的 Windows 視窗只有雲端測得到，所以雲端的結果要真的去看（`gh run view`），不能只看本機。
+46. 行程、和 Tallomi 互相顯示（v0.36.0，`daybook/tallomi.py`、`core.js` 的 `event`／`dayEvents`／`readEvent`；使用者 2026-12-26 兩次同意，範圍寫在 `docs/隱私.md`）：
+    - 給過去的**只有** `t:"event"` 的名稱、日期、時間；要多給任何一樣（標籤、日誌、待辦、金額…）都是新的隱私改動，要再問兩次。金額只在 Tallomi 打、只在 Tallomi 看。
+    - `<Yeep>/share/tallomi-events.json` 在＝他在 Tallomi 打開了；不在就不寫任何檔、畫面上什麼都不多（別的使用者看不到這個功能，`hasEvents()`）。這個檔在設定、測試裡都用 `YEEP_SHARE_DIR` 或 `YEEPHUB_STATUS_DIR/_share`，不碰真的。
+    - Tallomi 來的行程只放在 `S.tal`（手機另外存一份在 `meta` 的 `tal`），**不能**變成項目：不進資料檔、備份檔、匯出、簡報、Yeep Hub 卡片。哪一邊打的就在哪一邊改。
+    - 檔案格式（兩邊一樣）：`{"yeepshare":1,"app","at","phone","items":[{"id","name","date","to","time","end"}]}`；Tallomi 那邊是 `app/daybook.py`。改格式要兩個軟體一起改。
+    - 行程不重複、沒有標籤、不能放照片檔案；舊版（FORMAT 8 以前）看不懂 `event` 會略過，手機換成新版時 `sync.js` 用 `mem.fmt` 重拿一次。
 
 ## 和 Yeep Hub 的關係
 

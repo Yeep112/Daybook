@@ -35,12 +35,12 @@ import time
 
 from . import files
 
-FORMAT = 8                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個。舊的檔照讀
+FORMAT = 9                                  # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
 PREFIX, SUFFIX = "daybook-", ".jsonl"
-TYPES = ("todo", "note", "page")
+TYPES = ("todo", "note", "page", "event")
 KINDS = ("log", "exp", "idea", "meet", "lit")
 REPS = ("day", "week", "month")
 MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS, MAX_CAP = 500, 20000, 120, 40, 20, 200
@@ -144,7 +144,7 @@ def spare(lost, now_ms, device) -> dict:
     if lost["t"] == "page":
         one["title"] = (lost.get("title") or "沒有標題")[:100] + "（同時改的另一版）"
     else:
-        one["text"] = lost["text"][:19000 if lost["t"] == "note" else 480] + "（同時改的另一版）"
+        one["text"] = lost["text"][:{"note": 19000, "event": 100}.get(lost["t"], 480)] + "（同時改的另一版）"
     return one
 
 
@@ -211,6 +211,14 @@ def clean(raw):
             caps = _caps(raw.get("caps"), pics)
             if caps:
                 out["caps"] = caps
+    elif t == "event":                                     # 行程：一行字、哪一天、幾點（可以沒有）。和 Tallomi 互相顯示的只有這種（tallomi.py）
+        text = re.sub(r"\s+", " ", _s(raw.get("text"), MAX_TODO)).strip()[:MAX_TITLE].strip()
+        date = _ymd(raw.get("date"))
+        if not text or not date:
+            return None
+        out.update(text=text, date=date, tags=[])
+        if isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
+            out["at"] = raw["at"]
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)

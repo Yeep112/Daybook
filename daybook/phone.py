@@ -9,7 +9,7 @@
 
   GET  /、畫面的檔案、sw.js                 手機加到主畫面、離線能開
   POST /sync/pair {code, name}              → {token}
-  POST /sync/run  {epoch, rev, items}       手機改過的送進來、把手機沒有的帶回去
+  POST /sync/run  {epoch, rev, items, tal}  手機改過的送進來、把手機沒有的帶回去（tal：Tallomi 的行程，有連著才有）
   POST /sync/have {ids}                     → {missing}：電腦還沒有哪幾張照片
   GET／POST /sync/pic                       照片
   POST /sync/same {pics: {id: sha256}, files: {id: sha256}}   → {same}：電腦上有一模一樣的（手機要拿掉自己那份之前問）
@@ -28,7 +28,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import autostart, files, paths, server, tailnet
+from . import autostart, files, paths, server, tailnet, tallomi
 from .store import clean, made_apart, newer, spare, ver, words
 
 PORT = 48788
@@ -229,6 +229,10 @@ class Phone:
             rev = body.get("rev")
             same = body.get("epoch") == st.store.epoch and isinstance(rev, int) and 0 <= rev <= st.store.rev
             out = {"epoch": st.store.epoch, "rev": st.store.rev, "full": not same, "items": st.store.since(rev) if same else st.store.all()}
+        if isinstance(body.get("tal"), str):                   # Tallomi 的行程（tallomi.py）：手機說它有的是哪一份，不一樣才給；沒有連著 → sig 是空的，手機就清掉
+            tal = tallomi.read() or {"sig": ""}
+            if tal["sig"] != body["tal"]:
+                out["tal"] = tal
         if changed:
             st.changed()
         return out

@@ -26,6 +26,7 @@
   "/api/put",
   "/api/raise",
   "/api/reset-folder",
+  "/api/tallomi",
   "/api/template"
  ],
  "配對過的手機（使用者自己的 Tailscale）": [
@@ -77,5 +78,27 @@
   "running",
   "items",
   "updated"
- ]
+ ],
+ "和 Tallomi 互相看的小檔（<Yeep>/share，只有這台電腦；他在 Tallomi 打開了才有）": {
+  "daybook-events.json": [
+   "app",
+   "at",
+   "items",
+   "phone",
+   "yeepshare"
+  ],
+  "每一個行程": [
+   "date",
+   "end",
+   "id",
+   "name",
+   "time",
+   "to"
+  ],
+  "to-tallomi.json": [
+   "at",
+   "date",
+   "name"
+  ]
+ }
 }

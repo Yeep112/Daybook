@@ -24,7 +24,15 @@
     _rev: 0,
     _channel: null,
     _ui: null,               // 電腦版的偏好（外觀…）：程式存在 settings.json，送頁面時一起帶過來
-    _held: {}                // 選好、還沒按「記下來」的照片
+    _held: {},               // 選好、還沒按「記下來」的照片
+    tal: { sig: "", at: 0, phone: 0, items: [] }            // 使用者自己的 Tallomi 的行程（daybook/tallomi.py；sig 是空的 = 沒有連著）。只給畫面看：不是項目、不進備份檔
+  };
+
+  S.setTal = function (raw) {
+    var on = !!(raw && raw.sig);
+    if (!on && !S.tal.sig) return;
+    S.tal = on ? { sig: String(raw.sig).slice(0, 80), at: +raw.at || 0, phone: +raw.phone || 0, items: C.cleanOuter(raw.items) } : { sig: "", at: 0, phone: 0, items: [] };
+    changed("tal");
   };
 
   // ------------------------------------------------------------ 共用
@@ -364,7 +372,17 @@
     });
   };
 
+  /** 電腦版：Tallomi 的行程有沒有變（幾個小檔的時間，很輕）；手機剛同步進來的、Tallomi 要這裡打開的那一天，也順便知道。 */
+  S.askTal = function () {
+    if (S.mode !== "pc") return Promise.resolve(null);
+    return api("/api/tallomi?sig=" + encodeURIComponent(S.tal.sig)).then(function (r) {
+      if (r.sig !== S.tal.sig) S.setTal(r);
+      return (r.sig && r.rev > S._rev ? S.refresh() : Promise.resolve(0)).then(function () { if (r.go) S.go = r.go; return r.go || null; });
+    }, function () { return null; });
+  };
+
   S.pc = {
+    tallomi: function (want) { return api("/api/tallomi", want); },
     alive: function () {
       return api("/api/alive", { w: S._win }).then(function (r) { if (r.rev > S._rev) return S.refresh(); }).catch(function () {});     // 手機剛同步進來的
     },

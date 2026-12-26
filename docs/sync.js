@@ -60,7 +60,7 @@
     unsent().some(function (it) { list.push(it); size += JSON.stringify(it).length; return size > CHUNK; });
     var sent = {}, base = {};                                   // base：上次看到電腦那邊是哪一版（兩邊都改過的，電腦會把沒留下的做成副本）
     list.forEach(function (it) { sent[it.id] = it; if (mem.pc[it.id]) base[it.id] = mem.pc[it.id]; });
-    return call("sync/run", { epoch: mem.epoch, rev: mem.rev, items: list, base: base }, 60000).then(json).then(function (got) {
+    return call("sync/run", { epoch: mem.epoch, rev: mem.rev, items: list, base: base, tal: S.tal.sig }, 60000).then(json).then(function (got) {
       if (got.full) { mem.pc = {}; mem.pics = {}; }             // 電腦重開過、或換了資料夾：以它現在有的重新對一次
       list.forEach(function (it) { mem.pc[it.id] = stamp(it); });
       (got.items || []).forEach(function (raw) {                // 電腦那邊比較舊的（時鐘不一樣被拉回來）不算，免得一直重送
@@ -68,6 +68,7 @@
         if (it && !(sent[it.id] && it.u < sent[it.id].u)) mem.pc[it.id] = stamp(it);
       });
       mem.epoch = got.epoch; mem.rev = got.rev;
+      if (got.tal) { S.setTal(got.tal); S.meta("tal", S.tal.sig ? S.tal : null).catch(function () {}); }      // Tallomi 的行程：手機留著上次拿到的，離線也看得到
       return S.take(got.items).then(keep).then(function () { return round < 40 && unsent().length ? items(round + 1) : null; });
     });
   }
@@ -203,6 +204,13 @@
     });
   };
 
+  /** 和 Tallomi 連著、畫面開著：只問有沒有新的行程、新的項目（照片、檔案照原本的一分鐘一次）。 */
+  function peek() {
+    if (!Y.on || !Y.paired || Y.busy || !S.tal.sig || root.document.visibilityState !== "visible") return;
+    Y.busy = true;
+    items(0).then(null, function () { /* 連不到：平常的同步會說 */ }).then(function () { Y.busy = false; if (again) { again = false; Y.soon(); } });
+  }
+
   /** 剛改了東西：等一下（連續打字時不會每次都送）再同步。 */
   Y.soon = function () {
     if (!Y.on || !Y.paired) return;
@@ -222,7 +230,7 @@
     }).then(function () { return Y.now(); });
   };
 
-  Y.forget = function () { mem = null; Y.paired = false; Y.last = 0; Y.problem = ""; return S.meta("sync", null).then(function () { tell(); }); };
+  Y.forget = function () { S.setTal(null); S.meta("tal", null).catch(function () {}); mem = null; Y.paired = false; Y.last = 0; Y.problem = ""; return S.meta("sync", null).then(function () { tell(); }); };
 
   /** 開始；fn 在狀態變了的時候叫（fn("photo") = 拿到新照片）。 */
   Y.start = function (fn) {
@@ -230,6 +238,10 @@
     tell = fn || tell;
     return S.meta("sync").then(function (got) {
       if (got && got.token) { mem = got; mem.pics = mem.pics || {}; Y.paired = true; Y.last = mem.last || 0; }
+      if (mem && mem.fmt !== C.FORMAT) { mem.fmt = C.FORMAT; mem.epoch = ""; }      // 這支手機剛換成認得新種類的版本：以前略過的要重拿一次
+      return mem ? S.meta("tal").then(function (t) { S.setTal(t); }, function () { /* 沒有就等同步 */ }) : null;
+    }).then(function () {
+      root.setInterval(peek, 15000);
       root.addEventListener("online", function () { Y.now(); });
       root.document.addEventListener("visibilitychange", function () { if (root.document.visibilityState === "visible") Y.now(); });
       root.setInterval(function () { if (root.document.visibilityState === "visible") Y.now(); }, 60000);

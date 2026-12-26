@@ -4,7 +4,7 @@
  * 電腦版的 daybook/store.py 有同一套「誰比較新」的規則（newer），兩邊要一致（tests/test_store.py 會比）。
  *
  * 一個項目（item）：
- *   共用   id（小寫英數 8～32 字）、t（todo 待辦／note 日誌／page 記事本）、u（最後改的時間，毫秒）、
+ *   共用   id（小寫英數 8～32 字）、t（todo 待辦／note 日誌／page 記事本／event 行程）、u（最後改的時間，毫秒）、
  *          by（哪台裝置改的）、c（建立時間）、x（1 = 已刪除，只留這幾個欄位）
  *   todo   text、date（YYYY-MM-DD，"" = 沒排日期）、done、doneOn（哪一天做完）、rep（""／day／week／month）、
  *          src（從哪一項重複來的）、tags
@@ -12,6 +12,7 @@
  *          amt 金額（可以沒有）, auto 1 = 自動扣款, grp pay 繳費／inv 投資（可以沒有）}
  *   note   date、time（HH:MM）、kind（log／exp／idea／meet／lit）、text、tags
  *   page   title、text、pin、tags
+ *   event  行程（v0.36.0）：text（一行，最多 120 字）、date、at（HH:MM，可以沒有）。和 Tallomi 互相顯示的只有這種（daybook/tallomi.py）；沒有標籤、不能放照片和檔案
  * 合併：同一個 id 留 u 比較大的；u 一樣比 by（字串大的贏）。刪除也是一筆（x = 1），所以刪掉的不會被舊資料救回來。
  */
 (function (root, factory) {
@@ -21,8 +22,8 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 8;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個
-  var TYPES = ["todo", "note", "page"];
+  var FORMAT = 9;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）
+  var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
     { id: "exp", name: "實驗" },
@@ -281,6 +282,12 @@
       o.time = isHm(raw.time) ? raw.time : hm(new Date(o.c));
       o.kind = kindName(raw.kind) === KINDS[0].name ? "log" : raw.kind;
       o.tags = tagsOf(o.text);
+    } else if (o.t === "event") {
+      o.text = str(raw.text, MAX.todo).replace(/\s+/g, " ").trim().slice(0, MAX.title).trim();
+      if (!o.text || !isYmd(raw.date)) return null;
+      o.date = raw.date;
+      if (isHm(raw.at)) o.at = raw.at;
+      o.tags = [];
     } else {
       o.title = str(raw.title, MAX.title).trim();
       o.text = str(raw.text, MAX.text);
@@ -348,6 +355,10 @@
 
   function makePage(f, ctx) {
     return clean(stamp({ id: newId(), t: "page", c: ctx.now, title: f.title || "", text: f.text || "", pin: !!f.pin, tpl: !!f.tpl, pics: f.pics, files: f.files, caps: f.caps }, null, ctx));
+  }
+
+  function makeEvent(f, ctx) {
+    return clean(stamp({ id: newId(), t: "event", c: ctx.now, text: f.text, date: f.date, at: f.at }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -773,12 +784,42 @@
     return s;
   }
 
-  /** 月曆上的記號：{ "2026-12-23": { open, done, notes } }，只給那個月。 */
-  function monthMarks(items, year, month) {
+  /** 這一天的行程：自己打的，加上 Tallomi 那邊的（more：[{ id, name, date, to, time, end }]，只有名稱、日期、時間）。
+   *  回傳 [{ text, date, to, at, end, it 自己的那一項／from "tallomi" }]：整天的在前，再照時間。 */
+  function dayEvents(items, more, day) {
+    var out = [];
+    items.forEach(function (it) { if (it.t === "event" && it.date === day) out.push({ text: it.text, date: it.date, to: "", at: it.at || "", end: "", it: it }); });
+    (more || []).forEach(function (x) {
+      if (x.date > day || (x.to || x.date) < day) return;
+      var first = x.date === day;
+      out.push({ text: x.name, date: x.date, to: x.to || "", at: first ? x.time || "" : "", end: first ? x.end || "" : "", from: "tallomi" });
+    });
+    return out.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.text < b.text ? -1 : a.text > b.text ? 1 : 0; });
+  }
+
+  /** Tallomi 的行程，再檢查一次（從電腦來的、手機存著的）：看不懂的丟掉。 */
+  function cleanOuter(raw) {
+    var seen = {};
+    return (Array.isArray(raw) ? raw : []).slice(0, 3000).map(function (x) {
+      if (!x || typeof x !== "object" || typeof x.id !== "string" || !x.id || seen[x.id] || !isYmd(x.date)) return null;
+      var name = str(x.name, MAX.todo).replace(/\s+/g, " ").trim().slice(0, MAX.title);
+      if (!name) return null;
+      seen[x.id] = 1;
+      return { id: x.id.slice(0, 60), name: name, date: x.date, to: isYmd(x.to) && x.to > x.date ? x.to : "", time: isHm(x.time) ? x.time : "", end: isHm(x.end) ? x.end : "" };
+    }).filter(Boolean);
+  }
+
+  /** 月曆上的記號：{ "2026-12-23": { open, done, notes, events } }，只給那個月。more：Tallomi 的行程。 */
+  function monthMarks(items, year, month, more) {
     var prefix = year + "-" + pad(month) + "-", out = {};
-    function slot(d) { return out[d] || (out[d] = { open: 0, done: 0, notes: 0 }); }
+    function slot(d) { return out[d] || (out[d] = { open: 0, done: 0, notes: 0, events: 0 }); }
+    (more || []).forEach(function (x) {
+      var d = x.date < prefix + "01" ? prefix + "01" : x.date, end = x.to || x.date;
+      for (var k = 0; k < 31 && d <= end && d.indexOf(prefix) === 0; k++) { slot(d).events += 1; d = addDays(d, 1); }
+    });
     items.forEach(function (it) {
       if (it.t === "note" && it.date.indexOf(prefix) === 0) slot(it.date).notes += 1;
+      else if (it.t === "event") { if (it.date.indexOf(prefix) === 0) slot(it.date).events += 1; }
       else if (it.t === "todo") {
         if (it.done) { if (it.doneOn.indexOf(prefix) === 0) slot(it.doneOn).done += 1; }
         else if (it.date && it.date.indexOf(prefix) === 0) slot(it.date).open += 1;
@@ -1890,6 +1931,14 @@
     return o;
   }
 
+  /** 行程打的字：「明天 10:00 看牙醫」。沒寫哪一天的（「14:00 組會」）用選好的那一天，不是今天。pick = { date, at }。 */
+  function readEvent(text, today, pick) {
+    var got = readTodo(text, today), next;
+    if (!got) return { text: text, date: /^\s*今[天晚日]/.test(text) ? today : pick.date, at: pick.at };
+    next = got.date === today && !/^\s*今[天晚日]/.test(text) ? readTodo(text, addDays(today, 1)) : null;      // 換一天看：跟著變的就是沒寫
+    return { text: got.text, date: next && next.date === addDays(today, 1) ? pick.date : got.date || pick.date, at: got.at || pick.at };
+  }
+
   /** 以前的今天：一年前、半年前、一個月前、一週前，找到第一個有寫日誌的。回傳 { say, date, note } 或 null。 */
   function lookBack(items, today) {
     var by = {}, list = [], y;
@@ -1924,7 +1973,7 @@
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, readEvent: readEvent, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, pages: pages, search: search, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown

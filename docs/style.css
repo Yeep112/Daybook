@@ -277,6 +277,8 @@ main { outline: none; }
 .cal-day .dot { width: 4px; height: 4px; border-radius: 50%; background: var(--ink-3); }
 .cal-day .dot.open { background: var(--margin); }
 .cal-day .dot.done { background: var(--ok); }
+.cal-day .dot.event { background: #3b73d1; }
+:root[data-theme="dark"] .cal-day .dot.event { background: #8fb4f5; }
 
 .toast {
   position: fixed; left: 50%; transform: translateX(-50%); z-index: 60; bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 14px);
@@ -488,6 +490,7 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .nudge b { font-size: 16px; }
 .nudge p { font-size: 14px; color: var(--ink-2); }
 .nudge .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.ev-head .grow { flex: 1 1 auto; }
 .row.label.back .body { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
 /* 寫日誌：還沒開始寫時只有一行，開始寫才出現種類和「記下來」 */

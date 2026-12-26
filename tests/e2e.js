@@ -80,8 +80,14 @@ async function shot(page, name) {
   }
 }
 
-/** 這一頁有沒有東西超出畫面（左右）。 */
+/** 這一頁有沒有東西超出畫面（左右）。選單的光點彈過去的那一下會衝出去一點：量到有東西就等動畫做完再量一次。 */
 async function overflow(page) {
+  const first = await over(page);
+  if (!first.length) return first;
+  await new Promise((r) => setTimeout(r, 700));
+  return over(page);
+}
+async function over(page) {
   return page.evaluate(() => {
     const w = document.documentElement.clientWidth, out = [];
     if (document.documentElement.scrollWidth > w) out.push("頁面寬 " + document.documentElement.scrollWidth + " > " + w);
@@ -308,7 +314,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 8]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 9]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -884,7 +890,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [8, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [9, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -3263,6 +3269,162 @@ else: open(f, "w").write(a[-1])
   }
 }
 
+/** 和使用者自己的 Tallomi 互相顯示行程（daybook/tallomi.py）：另一邊用編的小檔代替。真的今天（給過去的只有今天前後）。 */
+async function talFlow(kind, browser) {
+  const label = kind + " 行程";
+  console.log(label + "：和 Tallomi 互相顯示");
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-tal-")), box = path.join(tmp, "share"), theirs = path.join(box, "tallomi-events.json"), oursAt = path.join(box, "daybook-events.json");
+  const port = await new Promise((r) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_MAGIC: "", DAYBOOK_TAILSCALE: "", DAYBOOK_RUN_VALUE: "off",
+    YEEP_SHARE_DIR: box, DAYBOOK_PHONE_PORT: String(port), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
+  fs.mkdirSync(path.join(tmp, "home"), { recursive: true }); fs.mkdirSync(box);
+  const token = "t".repeat(40), hash = require("crypto").createHash("sha256").update(token).digest("hex");
+  fs.writeFileSync(path.join(tmp, "home", "settings.json"), JSON.stringify({ device: "pc-tal", phone: { on: true, url: "https://my-pc.tail1234.ts.net:8444/", devices: [{ id: "aaaa0001", name: "測試手機", hash, since: "2026-01-01", seen: 1 }] } }));
+  const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env }), problems = [];
+  let ctx = null, mob = null;
+  const day = (n) => { const d = new Date(Date.now() + n * 86400000); return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); };
+  const today = day(0), tell = (items) => { fs.writeFileSync(theirs + ".t", JSON.stringify({ yeepshare: 1, app: "tallomi", at: Date.now(), phone: 443, items })); fs.renameSync(theirs + ".t", theirs); };
+  const mine = () => (fs.existsSync(oursAt) ? JSON.parse(fs.readFileSync(oursAt, "utf8")).items.map((x) => [x.name, x.date, x.time]) : null);
+  const soon = async (fn) => { const end = Date.now() + 20000; for (;;) { const got = fn(); if (got) return got; if (Date.now() > end) return got; await new Promise((r) => setTimeout(r, 60)); } };
+  const evs = (page) => texts(page, ".row.event .text");
+  try {
+    const url = await new Promise((resolve, reject) => {
+      let buf = "";
+      proc.stdout.on("data", (d) => { buf += d; const m = buf.match(/http:\/\/127\.0\.0\.1:\d+\/\?k=\S+/); if (m) resolve(m[0]); });
+      proc.stderr.on("data", (d) => { buf += d; });
+      proc.on("exit", () => reject(new Error("python -m daybook 一開就結束了：" + buf)));
+    });
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const a = await ctx.newPage();
+    watch(a, label + " 電腦", url.split("?")[0], problems);
+    await a.goto(url);
+    await ready(a);
+    await addTodo(a, "換液氮");
+    eq(label + "：沒有連著 → 畫面上沒有行程", await a.locator(".ev-head").count(), 0);
+    await a.keyboard.press("Escape");
+    await a.evaluate(() => document.activeElement && document.activeElement.blur());
+    await a.keyboard.press("n");
+    await a.waitForSelector(".dialog .seg");
+    eq(label + "：沒有連著 → 記一筆還是兩種", await texts(a, ".dialog .seg button"), ["待辦", "日誌"]);
+    await a.keyboard.press("Escape");
+    ok(label + "：沒有連著 → 沒有寫任何檔", !fs.readdirSync(box).length, fs.readdirSync(box));
+
+    // 他在 Tallomi 打開了
+    tell([{ id: "7@" + today, name: "聚餐", date: today, to: "", time: "18:30", end: "20:00" }, { id: "8@x", name: "出差", date: day(1), to: day(3), time: "", end: "" }]);
+    await a.evaluate(() => window.dispatchEvent(new Event("focus")));
+    await until(a, () => document.querySelectorAll(".row.event").length === 1);
+    eq(label + "：Tallomi 的行程出現在今天，寫著是 Tallomi 的", [await evs(a), await texts(a, ".row.event .kind"), await texts(a, ".row.event .gut")], [["聚餐"], ["Tallomi"], ["18:30"]]);
+    ok(label + "：自己的檔也放過去了（還沒有行程）", JSON.stringify(await soon(mine)) === "[]");
+    ok(label + "：月曆有記號", await a.locator(".cal-day .dot.event").count() >= 1);
+    await a.click(".row.event .body");
+    await a.waitForSelector(".dialog");
+    ok(label + "：點下去說要在 Tallomi 改，沒有刪除", /要在 Tallomi 修改或刪除/.test(await a.textContent(".dialog")) && !(await a.locator('.dialog button:has-text("刪除")').count()));
+    await a.click('.dialog button:has-text("到 Tallomi 修改")');
+    const asked = await soon(() => fs.existsSync(path.join(box, "to-tallomi.json")) && JSON.parse(fs.readFileSync(path.join(box, "to-tallomi.json"), "utf8")));
+    eq(label + "：請 Tallomi 打開那一天", asked && asked.date, today);
+    await a.keyboard.press("Escape");
+
+    // 在 Daybook 打一個
+    await a.click('button:has-text("加行程")');
+    await a.waitForSelector(".dialog .seg");
+    await a.fill(".dialog textarea", "明天 10:00 看牙醫");
+    await shot(a, kind + "-行程-記一筆");
+    await a.click('.dialog button:has-text("記下來")');
+    eq(label + "：Daybook 打的馬上放到給 Tallomi 的檔", await soon(() => { const m = mine(); return m && m.length ? m : null; }), [["看牙醫", day(1), "10:00"]]);
+    ok(label + "：給 Tallomi 的檔沒有待辦", !fs.readFileSync(oursAt, "utf8").includes("換液氮"));
+    await goto(a, "", "#/day/" + day(1));
+    await until(a, () => document.querySelectorAll(".row.event").length === 2);
+    eq(label + "：明天有兩個：整天的在前", await evs(a), ["出差", "看牙醫"]);
+    eq(label + "：電腦沒有超出畫面", await overflow(a), []);
+    await shot(a, kind + "-行程-電腦");
+    await a.click('.row.event .body[aria-label^="修改行程"]');
+    await a.fill('.dialog input[aria-label="行程"]', "看牙醫（改）");
+    await a.fill('.dialog input[aria-label="時間"]', "11:15");
+    await a.click('.dialog button:has-text("儲存")');
+    eq(label + "：改了也跟著改", await soon(() => { const m = mine(); return m && m[0] && m[0][2] === "11:15" ? m : null; }), [["看牙醫（改）", day(1), "11:15"]]);
+
+    // Tallomi 那邊新加的：視窗開著、不用動，幾秒內就出現；也可以請 Daybook 打開某一天
+    tell([{ id: "9@x", name: "新加的", date: day(1), to: "", time: "09:00", end: "" }]);
+    await until(a, () => [...document.querySelectorAll(".row.event .text")].some((e) => e.textContent === "新加的"));
+    eq(label + "：不用動，自己換成新的", await evs(a), ["新加的", "看牙醫（改）"]);
+    fs.writeFileSync(path.join(box, "to-daybook.json"), JSON.stringify({ at: Date.now(), date: day(5) }));
+    await until(a, (d) => location.hash === "#/day/" + d, day(5));
+    ok(label + "：Tallomi 請它打開哪一天就到那一天", true);
+
+    // 每月固定 → 記到 Tallomi：只帶名字
+    await a.evaluate((t) => { const S = DaybookStore, C = DaybookCore; return S.save([C.makeTodo({ text: "房租", date: t, rep: "month", fix: { day: +t.slice(8), mon: t.slice(0, 7), amt: 12000, grp: "pay" } }, S.ctx())]).then(() => 0); }, today);
+    await goto(a, "", "#/monthly");
+    await a.click('button:has-text("記到 Tallomi")');
+    const named = await soon(() => { const d = JSON.parse(fs.readFileSync(path.join(box, "to-tallomi.json"), "utf8")); return d.name ? d : null; });
+    eq(label + "：記到 Tallomi 只帶名字，沒有金額", [named && named.name, JSON.stringify(named).includes("12000")], ["房租", false]);
+    ok(label + "：沒有打開小視窗（按鈕和整列分得開）", !(await a.locator(".dialog").count()));
+    await shot(a, kind + "-行程-每月固定");
+
+    // 手機：同步拿到的留著，離線也看得到；從手機打的也過去
+    const host = "https://my-pc.tail1234.ts.net:8444/", local = "http://127.0.0.1:" + port + "/";
+    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei", serviceWorkers: "block" });
+    let away = false;
+    await mob.route(host + "**", async (route) => {
+      if (away && route.request().url().includes("/sync/")) return route.abort();
+      const q = route.request(), r = await fetch(local + q.url().slice(host.length), { method: q.method(), headers: { "X-Daybook-Phone": q.headers()["x-daybook-phone"] || "", "Content-Type": "application/json" }, body: q.postData() || undefined });
+      return route.fulfill({ status: r.status, headers: { "content-type": r.headers.get("content-type") || "" }, body: Buffer.from(await r.arrayBuffer()) });
+    });
+    const b = await mob.newPage();
+    watch(b, label + " 手機", host, problems);
+    await b.goto(host);
+    await ready(b);
+    await b.evaluate((t) => DaybookStore.meta("sync", { token: t, epoch: "", rev: 0, pc: {}, pics: {}, last: 0 }).then(() => 0), token);
+    await b.goto(host + "#/day/" + day(1));
+    await b.reload();
+    await ready(b);
+    await until(b, () => document.querySelectorAll(".row.event").length === 2);
+    eq(label + "：手機也有兩邊的行程", await evs(b), ["新加的", "看牙醫（改）"]);
+    eq(label + "：手機沒有超出畫面", await overflow(b), []);
+    await shot(b, kind + "-行程-手機");
+    await b.click('.row.event.outer .body');
+    await b.waitForSelector(".dialog a");
+    eq(label + "：手機到 Tallomi 是一條連結（同一台電腦）", await b.getAttribute(".dialog a", "href"), "https://my-pc.tail1234.ts.net/#/calendar/" + day(1));
+    await shot(b, kind + "-行程-手機點開");
+    await b.click('.dialog button:has-text("關閉")');
+    await goto(b, "", "#/monthly");
+    eq(label + "：手機的記到 Tallomi 只帶名字", decodeURIComponent(await b.getAttribute("a.to-tal", "href")), "https://my-pc.tail1234.ts.net/#/add?note=房租");
+    await goto(b, "", "#/day/" + day(1));
+    away = true;
+    await b.reload();
+    await ready(b);
+    await until(b, () => document.querySelectorAll(".row.event").length === 2);
+    ok(label + "：連不到電腦也看得到上次的", true);
+    await b.click('button:has-text("加行程")');
+    await b.fill(".dialog textarea", "14:00 組會");
+    await b.click('.dialog button:has-text("記下來")');
+    await until(b, () => document.querySelectorAll(".row.event").length === 3);
+    away = false;
+    await b.evaluate(() => DaybookSync.now().then(() => 0));
+    ok(label + "：離線打的，連上之後過去", !!(await soon(() => (mine() || []).some((x) => x[0] === "組會" && x[2] === "14:00"))), mine());
+    const file = await b.evaluate(() => JSON.stringify(DaybookCore.exportData(DaybookStore.map, {})));
+    ok(label + "：備份檔有自己打的、沒有 Tallomi 的", file.includes("組會") && !file.includes("新加的"));
+
+    // 他在 Tallomi 關掉了：這裡跟著沒有，自己打的還在
+    await until(a, () => DaybookStore.items().some((x) => x.text === "組會"));      // 連著的時候電腦的視窗自己會知道手機送了新的
+    fs.unlinkSync(theirs);
+    await goto(a, "", "#/day/" + day(1));
+    await until(a, () => [...document.querySelectorAll(".row.event .text")].every((e) => e.textContent !== "新加的"));
+    await b.evaluate(() => DaybookSync.now().then(() => 0));
+    await until(b, () => [...document.querySelectorAll(".row.event .text")].every((e) => e.textContent !== "新加的"));
+    eq(label + "：關掉以後兩邊都只剩自己打的", [await evs(a), await b.evaluate(() => DaybookStore.meta("tal").then((t) => t || null))], [["看牙醫（改）", "組會"], null]);
+    await addTodo(a, "再記一項");
+    ok(label + "：關掉以後給 Tallomi 的檔也刪了", !!(await soon(() => !fs.existsSync(oursAt))));
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems.filter((p) => !/Failed to load resource|ERR_FAILED|Could not connect|due to access control|network connection was lost/.test(p)), []);
+  } finally {
+    if (ctx) await ctx.close().catch(() => {});
+    if (mob) await mob.close().catch(() => {});
+    proc.removeAllListeners("exit");
+    proc.kill();
+    await new Promise((r) => setTimeout(r, 300));
+    fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+}
+
 (async () => {
   const server = await staticServer();
   const base = "http://127.0.0.1:" + server.address().port + "/";
@@ -3271,6 +3433,7 @@ else: open(f, "w").write(a[-1])
       const browser = await launch(kind);
       try {
         if (process.env.E2E_ONLY === "sync") { await syncFlow(kind, browser); continue; }      // 開發中只跑這一段；交付前要全部
+        if (process.env.E2E_ONLY === "tal") { await talFlow(kind, browser); continue; }
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
         if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
@@ -3296,6 +3459,7 @@ else: open(f, "w").write(a[-1])
         await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
         await syncFlow(kind, browser);
+        await talFlow(kind, browser);
       } finally {
         await browser.close();
       }

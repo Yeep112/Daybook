@@ -25,7 +25,7 @@ import time
 import urllib.error
 import urllib.request
 
-from . import ROOT, __version__, autostart, hub, paths, shortcut, taskbar, window
+from . import ROOT, __version__, autostart, hub, paths, shortcut, tallomi, taskbar, window
 from .phone import Phone
 from .server import State, serve
 from .remind import Reminder
@@ -129,8 +129,11 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
     except OSError:
         pass
     state = State(store, settings)
-    state.on_change = lambda: hub.write_status(state.store, running=not background or window_open(state, time.time()))
-    state.on_focus = hub.take_open
+    def told():                                               # 資料變了：Yeep Hub 卡片的數字、給 Tallomi 的行程（他在 Tallomi 打開了才有）
+        hub.write_status(state.store, running=not background or window_open(state, time.time()))
+        tallomi.write(state.store, state.phone.on)
+    state.on_change = told
+    state.on_focus = lambda: hub.take_open() or tallomi.take()
     state.phone = Phone(state)
     state.auto = autostart
     if state.phone.on:
@@ -148,7 +151,8 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
         pass
     hub.announce()
     hub.write_status(store, running=not background)
-    state.go = hub.take_open()
+    state.go = hub.take_open() or tallomi.take()
+    tallomi.write(store, state.phone.on)
     todo = []                                                 # 小圖示選了什麼：交給下面的迴圈做
     icon, remind = None, Reminder()
     proc, fresh, checked, again, day = None, NewVersion(), 0.0, False, time.strftime("%Y%m%d")
@@ -193,6 +197,8 @@ def start(no_window=False, seconds=0, out=print, opener=None, sleep=time.sleep, 
                 proc = (opener or window.open_ui)(url, os.path.join(paths.home(), "window"))
                 state.bye, state.started = 0.0, now
                 taskbar.tag_window()
+            if now - checked > 20:                            # Tallomi 剛打開（關掉）同步、過了一天：沒變就不寫
+                tallomi.write(state.store, state.phone.on)
             if now - checked > 20:                            # 提醒：有小圖示就跳通知（視窗開著時畫面自己也會說）
                 for line in remind.check(state.store, now):
                     if icon is not None:
