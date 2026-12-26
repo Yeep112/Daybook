@@ -40,7 +40,8 @@ class PortableTest(unittest.TestCase):
             for bad in ("tests", ".git", "收更新", "worklog", "CLAUDE", "__pycache__", ".jsonl"):
                 self.assertFalse([n for n in names if bad in n], bad)
             self.assertEqual(z.read("Daybook/python/python312._pth").split(), [b"python312.zip", b".", b"#import", b"site", b".."])
-            self.assertEqual(z.read("Daybook/Daybook.bat"), open(os.path.join(ROOT, "開啟 Daybook.bat"), "rb").read())
+            with open(os.path.join(ROOT, "開啟 Daybook.bat"), "rb") as f:
+                self.assertEqual(z.read("Daybook/Daybook.bat"), f.read())
             self.assertIn("v" + mp.version(), z.read("Daybook/請先看這裡.txt").decode("utf-8-sig"))
         self.assertEqual(os.listdir(self.out), [mp.NAME])
 
@@ -54,9 +55,10 @@ class PortableTest(unittest.TestCase):
     def test_bats_use_the_python_that_comes_along_first(self):
         for name in ("開啟 Daybook.bat", "安裝捷徑.bat", "設定防火牆.bat"):
             with open(os.path.join(ROOT, name), "rb") as f:
-                text = f.read().decode("ascii")
+                raw = f.read()
+            text = raw.decode("ascii")
             self.assertLess(text.index(r"%~dp0python\python"), text.index("where py"))
-            self.assertIn(b"\r\n", open(os.path.join(ROOT, name), "rb").read())
+            self.assertIn(b"\r\n", raw)
 
     def test_release_is_only_made_after_publishing(self):
         with open(os.path.join(ROOT, ".github", "workflows", "release.yml"), encoding="utf-8") as f:

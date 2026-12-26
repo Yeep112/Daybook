@@ -2426,24 +2426,27 @@
     var here = editor, work = Promise.resolve();
     function savePics() {                                      // 一次選好幾張：照順序一張一張存，不會互相蓋掉
       here.picBusy++;
-      work = work.then(function () { return F.keep(here.files); }).then(function () {
-        here.files = F.real(here.files);
-        var v = here.pics, w = here.files, cur = here.id ? S.map[here.id] : null;
+      var f0, v, w;
+      work = work.then(function () { f0 = here.files; return F.keep(f0); }).then(function () {
+        w = F.real(f0); here.files = F.real(here.files); v = here.pics;
+        return S.keepPics(v);
+      }).then(function () {
+        // 等檔案、照片都存好了才看「現在是哪一版」（v0.40.0）：以前先組好再等，中間標題的自動儲存（flushEditor）會先存進去，
+        // 新的一頁就變成兩頁、舊的一頁會因為比較舊而沒存到這張照片。從這裡到 save 之間不能再等任何東西。
+        var cur = here.id ? S.map[here.id] : null;
         if (cur ? cur.x : !v.length && !w.length) return null;
         var next = cur ? C.edit(cur, { title: here.title, text: here.text, pics: v, files: w }, S.ctx()) : C.makePage({ title: here.title, text: here.text, tpl: here.tpl, pics: v, files: w }, S.ctx());
         if (!next) { toast("這一頁只有照片和檔案，不能全部拿掉。要拿掉整頁請按垃圾桶"); here.pics = cur ? cur.pics || [] : []; here.files = cur ? cur.files || [] : []; return null; }
-        return S.keepPics(v).then(function () {
-          if (!cur) {
-            here.id = next.id;
-            if (editor === here) {
-              state.pageId = state.pageEdit = next.id;
-              try { root.history.replaceState(null, "", "#/book/" + next.id); } catch (e) { /* 網址沒換也沒關係 */ }
-              here.onCreated();
-            }
+        if (!cur) {
+          here.id = next.id;
+          if (editor === here) {
+            state.pageId = state.pageEdit = next.id;
+            try { root.history.replaceState(null, "", "#/book/" + next.id); } catch (e) { /* 網址沒換也沒關係 */ }
+            here.onCreated();
           }
-          here.dirty = false;
-          return save([next]);
-        }).then(function () { saved.textContent = "已儲存"; });
+        }
+        here.dirty = false;
+        return save([next]).then(function () { saved.textContent = "已儲存"; });
       }).catch(function (e) { toast("照片或檔案存不進去" + (e && e.message ? "：" + e.message : "，空間可能不夠")); here.files = here.files.filter(function (f) { return !F.held_(f.id); }); }).then(function () { here.picBusy--; if (editor === here) { pics.paint(); files.paint(); } });
     }
     var pics = picBox(function () { return here.pics; }, function (v) { here.pics = v; savePics(); }, text, function () { return here.id; });
@@ -4749,7 +4752,7 @@
     var was = vaultUnlocked() || vault.step || vault.code;
     vaultStash();
     root.clearTimeout(vault.timer);
-    vault.keys = {}; vault.open = {}; vault.form = {}; vault.show = {}; vault.wide = {}; vault.code = ""; vault.step = ""; vault.msg = ""; vault.busy = false; vault.bad = 0;
+    vault.keys = {}; vault.open = {}; vault.form = {}; vault.show = {}; vault.wide = {}; vault.code = ""; vault.step = ""; vault.msg = ""; vault.busy = false; vault.bad = 0; vault.q = "";
     if (was && !quiet && state.view === "vault") render(true);
   }
   function vaultTouch() {
@@ -4955,6 +4958,18 @@
     mine.sort(function (a, b) { var x = (vault.open[a.id].d.n || "").toLowerCase(), y = (vault.open[b.id].d.n || "").toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
     if (msg) body([msg]);
     if (!mine.length) add(rows, hint("還沒有東西。按右上的「加一筆」。"));
+    // 找（v0.40.0）：八筆以上才有。只在已經解開的名稱、帳號裡找；打的字只放記憶體，鎖回去就清掉。只藏起來、不重畫（注音打到一半才不會斷）
+    var found = [], none = h("p", { class: "say small", "data-vault-none": "1", hidden: true, text: "沒有找到。這裡只找名稱和帳號。" });
+    function sift() {
+      var q = String(vault.q || "").trim().toLowerCase(), n = 0;
+      found.forEach(function (r) { var yes = !q || r.key.indexOf(q) >= 0; r.el.hidden = !yes; if (yes) n++; });
+      none.hidden = !q || n > 0;
+    }
+    if (mine.length >= 8) {
+      var find = h("input", { class: "line-input", type: "search", "data-keep": "vault-q", "data-vault-q": "1", placeholder: "找名稱或帳號", "aria-label": "在上鎖的空間裡找", value: vault.q || "", autocomplete: "off" });
+      find.addEventListener("input", function () { vault.q = find.value; vaultTouch(); sift(); });
+      body([find, none]);
+    } else vault.q = "";
     mine.forEach(function (it) {
       var d = vault.open[it.id].d, wide = !!vault.wide[it.id], shown = !!vault.show[it.id];
       var top = tap(h("div", { class: "vault-top tap", "data-vault-item": it.id, role: "button", "aria-expanded": wide ? "true" : "false" }, h("span", { class: "title-line", text: d.n || "（沒有名稱）" }), d.u ? h("span", { class: "say small", text: "　" + d.u }) : null),
@@ -4969,8 +4984,11 @@
           h("button", { class: "btn small danger", type: "button", "data-vault-del": it.id, text: "刪掉", onclick: function () {
             confirmBox("刪掉「" + cut(d.n || "這一筆", 30) + "」？", "刪掉以後這裡看不到了。已經同步、備份出去的舊檔裡還會有加密過的那一份。", "刪掉", function () { save([C.remove(S.map[it.id], S.ctx())]); delete vault.open[it.id]; render(true); });
           } })));
-      add(rows, h("div", { class: "row vault-row" }, h("div", { class: "gut" }, icon("lock")), h("div", { class: "body vault-body" }, top, more)));
+      var line = h("div", { class: "row vault-row" }, h("div", { class: "gut" }, icon("lock")), h("div", { class: "body vault-body" }, top, more));
+      found.push({ el: line, key: ((d.n || "") + "\n" + (d.u || "")).toLowerCase() });
+      add(rows, line);
     });
+    sift();
     if (other > 0) body([h("p", { class: "say small", "data-vault-other": "1", text: "還有 " + other + " 筆是用另一組解鎖密碼鎖的（多半是另一台裝置上先設的）。" }),
       vaultEnter(h("div", { class: "vault-form" }, vaultField("pass", "另一組解鎖密碼", {}, true)), function () { more2.click(); }),
       h("div", { class: "acts" }, more2 = h("button", { class: "btn", type: "button", "data-vault-more": "1", text: "也解開", onclick: function () {

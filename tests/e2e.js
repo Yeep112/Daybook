@@ -898,6 +898,34 @@ async function vaultFlow(kind, browser, base) {
     await tapOn("[data-vault-save]");
     await page.waitForSelector("[data-vault-item]");
     ok(label + "：存起來以後就不再提打到一半的", !(await stored()).includes(HALF));
+    // ---- v0.40.0：八筆以上才有「找名稱或帳號」；只找解開的，鎖回去就清掉
+    eq(label + "：只有幾筆的時候沒有搜尋", await page.locator("[data-vault-q]").count(), 0);
+    await page.evaluate(async () => {                       // 直接用同一把鑰匙加七筆（編的）
+      const C = DaybookCore, S = DaybookStore, V = DaybookVault, kid = C.vaultParts(S.map).keys[0];
+      const key = await V.open(kid.text, "another made-up canoe 3141"), made = [];
+      for (let i = 1; i <= 7; i++) { const id = C.vaultNewId(); made.push(C.makeVaultItem(id, await V.seal(key, kid.id, id, { n: i === 4 ? "編的門禁 D4" : "made-up box " + i, u: i === 5 ? "Special-User" : "", p: "pp-" + i, m: "note" + i }), S.ctx())); }
+      await S.save(made);
+    });
+    await page.waitForSelector("[data-vault-q]");
+    const seen = () => page.evaluate(() => [...document.querySelectorAll("[data-vault-item]")].filter((e) => e.offsetParent).map((e) => e.querySelector(".title-line").textContent));
+    eq(label + "：八筆以上有搜尋，一開始全部都在", (await seen()).length, 8);
+    await page.fill("[data-vault-q]", "門禁");
+    eq(label + "：找名稱（中文）", await seen(), ["編的門禁 D4"]);
+    await page.fill("[data-vault-q]", "special");
+    eq(label + "：找帳號，大小寫都可以", await seen(), ["made-up box 5"]);
+    await page.fill("[data-vault-q]", "pp-3");
+    ok(label + "：密碼、備註不會被搜尋到，而且說只找名稱和帳號", (await seen()).length === 0 && await page.locator("[data-vault-none]").isVisible());
+    await page.waitForTimeout(260);
+    eq(label + "：搜尋的畫面沒有超出畫面", await overflow(page), []);
+    await page.fill("[data-vault-q]", "box");
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-上鎖的空間-搜尋");
+    await hide(true); await page.waitForSelector("[data-vault-unlock]"); await hide(false);
+    await page.fill('[data-vault-in="pass"]', NEW);
+    await tapOn("[data-vault-unlock]");
+    await page.waitForSelector("[data-vault-q]", { timeout: 60000 });
+    eq(label + "：鎖回去以後，搜尋打的字也清掉了", await page.inputValue("[data-vault-q]"), "");
+    await page.evaluate(() => { const C = DaybookCore, S = DaybookStore; return S.save(C.vaultParts(S.map).items.slice(0, 7).map((i) => C.remove(i, S.ctx()))); });
+    await until(page, () => !document.querySelector("[data-vault-q]"));
     // 什麼都沒打就切出去：不用留
     await tapOn("[data-vault-add]");
     await hide(true);
@@ -1259,9 +1287,21 @@ async function sampleFlow(kind, browser, base) {
   await page.waitForSelector(".page-title");
   await page.fill(".page-title", "儀器照片");
   const three = [await PNG(page, 900, 600), await PNG(page, 600, 900), await PNG(page, 500, 500)];
+  // v0.40.0：照片故意存得慢，標題的自動儲存（0.6 秒）一定會在中間發生——以前會變成兩頁（一頁只有標題、一頁只有照片）
+  await page.evaluate(() => { const S = DaybookStore, old = S.keepPics; window.__slow = () => { S.keepPics = old; }; S.keepPics = (ids) => new Promise((ok) => setTimeout(ok, 450)).then(() => old.call(S, ids)); });
   await page.setInputFiles('.head-tools input[accept="image/*"]', three);
   await until(page, () => { const p = DaybookStore.items().find((i) => i.title === "儀器照片"); return p && p.pics && p.pics.length === 3 && document.querySelectorAll(".editor .held").length === 3; });
   eq(label + "：沒有多出別的頁", await page.evaluate(() => DaybookStore.items().filter((i) => i.t === "page").length), 2);
+  await page.click(".editor .held:nth-child(3) .drop");
+  await until(page, () => DaybookStore.items().find((i) => i.title === "儀器照片").pics.length === 2);
+  // 已經有的頁：打字的同時加照片，最後那一張也要記進去、字也不能少
+  await page.fill(".page-title", "儀器照片");
+  await page.fill(".page-text", "先打的字");
+  await page.setInputFiles('.head-tools input[accept="image/*"]', [three[2]]);
+  await until(page, () => { const l = DaybookStore.items().filter((i) => i.t === "page" && i.title === "儀器照片"); return l.length === 1 && l[0].pics.length === 3 && l[0].text === "先打的字"; });
+  await page.waitForTimeout(900);
+  eq(label + "：打字和加照片同時發生：還是同一頁，照片和字都在", await page.evaluate(() => DaybookStore.items().filter((i) => i.title === "儀器照片").map((i) => [i.pics.length, i.text])), [[3, "先打的字"]]);
+  await page.evaluate(() => window.__slow());
   await page.click(".editor .held:nth-child(3) .drop");
   await until(page, () => DaybookStore.items().find((i) => i.title === "儀器照片").pics.length === 2);
   await page.fill(".page-text", "接頭在左邊");
@@ -3674,6 +3714,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
         if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "samples") { await sampleFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "vault") { await vaultFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }

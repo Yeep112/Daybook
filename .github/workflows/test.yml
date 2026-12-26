@@ -69,6 +69,10 @@ jobs:
       - name: 全部測試（電腦版；Windows 上會真的建捷徑、讀回工作列身分）
         run: python -m unittest discover -s tests -t . -v
 
+      - name: 同樣的測試，假裝在什麼都有的電腦上再跑一次（使用者的電腦上有 Tallomi、Magic Tool…，雲端沒有；v0.40.0）
+        if: matrix.python == '3.14'
+        run: python -m tests.rich_pc
+
       - name: 自我檢查（在暫存資料夾真的開一次伺服器）
         run: python -m daybook --selftest
 
