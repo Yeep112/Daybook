@@ -92,6 +92,7 @@ async function over(page) {
     const w = document.documentElement.clientWidth, out = [];
     if (document.documentElement.scrollWidth > w) out.push("頁面寬 " + document.documentElement.scrollWidth + " > " + w);
     document.querySelectorAll("#shell *, #layer *, #toast").forEach((el) => {
+      if (el.closest("svg.cry") && el.tagName !== "svg") return;      // 頁首晶體的格子畫到外面，由外框切掉；外框自己還是會量
       if (el.classList.contains("moire")) return;              // 「今天」最上面的花紋故意比外框大，由外框切掉（整頁的寬度上面量過了）
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") return;
@@ -1592,6 +1593,56 @@ async function planFlow(kind, browser, base) {
     await page.click('[data-week-tab="week"]');
     await until(page, () => !document.querySelector(".plan-board") && !!document.querySelector('[data-week-tab="week"][aria-pressed="true"]'));
     eq(label + "：回顧那一頁右邊的月曆回來", await page.evaluate(() => document.documentElement.classList.contains("wide-view")), false);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
+/** v0.44.0：頁首的晶體。每一頁、每種風格、窄到寬都走一遍：有畫出來、按鈕不壓在一起、點得到說明、關得掉。 */
+async function artFlow(kind, browser, base) {
+  const PAGES = ["todos", "journal", "lit", "samples", "tag/A012", "book", "cv", "monthly", "plan", "week", "vault", "settings"];
+  for (const size of [{ name: "窄手機", w: 320, h: 640 }, { name: "手機", w: 390, h: 844 }, { name: "平板", w: 820, h: 1100 }, { name: "電腦", w: 1280, h: 860 }]) {
+    const label = kind + " 頁首的晶體（" + size.name + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.w < 1000, isMobile: size.w < 1000, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base + "?demo=lab");
+    await page.waitForSelector(".sheet");
+    for (const look of ["", "book", "cute"]) {
+      await page.evaluate((l) => { DaybookStore.setPref("look", l); document.documentElement.setAttribute("data-look", l || "gem"); }, look);
+      const bad = [], wide = [];
+      for (const p of PAGES) {
+        await page.evaluate((p) => { location.hash = "#/" + p; }, p);
+        await until(page, (p) => location.hash === "#/" + p && !!document.querySelector(".head-art path") && document.querySelector(".head-art").dataset.seen !== "1", p);
+        const r = await page.evaluate(() => {
+          const art = document.querySelector(".head-art"), head = art.parentNode, box = head.getBoundingClientRect(), out = [];
+          art.dataset.seen = "1";
+          if ([...art.querySelectorAll("path")].some((x) => /NaN|undefined/.test(x.getAttribute("d")))) out.push("形狀壞掉");
+          const b = [...head.querySelectorAll(".btn, .icon-btn, .seg, .title, .pair-tab, .subtitle, .date-sub")].filter((x) => x.offsetParent).map((x) => [x.textContent.slice(0, 8) || x.getAttribute("aria-label"), x.getBoundingClientRect()]);
+          b.forEach(([n, q], i) => {
+            if (q.right > box.right + 1 || q.bottom > box.bottom + 1 || q.left < box.left - 1) out.push(n + " 超出頁首");
+            b.slice(i + 1).forEach(([m, z]) => { if (q.left < z.right - 2 && z.left < q.right - 2 && q.top < z.bottom - 3 && z.top < q.bottom - 3 && !n.includes(m) && !m.includes(n)) out.push(n + " 和 " + m + " 疊在一起"); });
+          });
+          return out;
+        });
+        if (r.length) bad.push(p + "：" + r.join("、"));
+        const o = await overflow(page);
+        if (o.length) wide.push(p + "：" + JSON.stringify(o).slice(0, 120));
+      }
+      eq(label + "：" + (look || "水晶") + "，每一頁都有、東西沒有疊在一起", bad, []);
+      eq(label + "：" + (look || "水晶") + "，每一頁都沒有超出畫面", wide, []);
+    }
+    await page.evaluate(() => { DaybookStore.setPref("look", ""); document.documentElement.setAttribute("data-look", "gem"); location.hash = "#/journal"; });
+    await until(page, () => document.querySelector(".pair-tab.title") && document.querySelector(".pair-tab.title").textContent === "日誌" && !!document.querySelector(".head-art"));
+    await page.evaluate(() => { const a = document.querySelector(".head-art").getBoundingClientRect(); document.elementFromPoint(a.right - 20, a.top + 20).closest(".head-art").click(); });
+    ok(label + "：點一下說它代表什麼", /一格一天/.test(await page.textContent("#toast")), await page.textContent("#toast"));
+    await page.evaluate(() => { location.hash = "#/settings"; });
+    await page.waitForSelector('.set .chip[data-v="0"]');
+    await page.click('.set:has-text("頁首的晶體") .chip[data-v="0"]');
+    await until(page, () => !document.querySelector(".head-art"));
+    ok(label + "：設定可以關掉", !(await page.$(".has-art")));
     eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -3957,6 +4008,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "vault") { await vaultFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "dump") { await dumpFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "art") { await artFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "tidy") { await tidyFlow(kind, browser, base); continue; }
@@ -3972,6 +4024,7 @@ async function talFlow(kind, browser) {
         await vaultFlow(kind, browser, base);
         await dumpFlow(kind, browser, base);
         await planFlow(kind, browser, base);
+        await artFlow(kind, browser, base);
         await drawFlow(kind, browser, base);
         await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);

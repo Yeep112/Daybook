@@ -102,7 +102,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件（唯一的例外是 `docs/vendor/pdfjs/`，見第 45 條）、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`crop.js`（在圖上框一個範圍）、`vault.js`（上鎖的空間的加密）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
+8. 畫面（`docs/`）不用任何套件（唯一的例外是 `docs/vendor/pdfjs/`，見第 45 條）、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`crop.js`（在圖上框一個範圍）、`vault.js`（上鎖的空間的加密）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`crystal.js`（頁首的晶體）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -291,6 +291,14 @@
     - 下一次一律走 `core.nextOf`／`makeNext`（打勾、搬這一次、跳過都用），不要自己算日期；`comingDates` 只拿來顯示，不會先排出來。`tests/core.test.js` 用亂數比「先列的」和「真的一次一次做完的」要一樣。
     - 「這次跳過」不算做完、不留紀錄，要能復原。一鍵收拾（`nudge`）碰到重複的也只動這一次。
     - `readTodo` 認「每週一三五」「每週一到五」「隔週五」；「每週三天」「每週一二次」「每週末」說不準，不猜、字不動。
+
+51. 頁首的晶體（v0.44.0，`docs/crystal.js`、`app.js` 的 `crystal`／`dress`；使用者 2026-12-26「所有介面都可以繼續美化創新」）：
+    - **圖案一定要代表資料**，不是裝飾：一個形狀對應一種東西，`dress` 的第三個參數用一句話說清楚（點一下會看到）。新的一頁也要有自己的，不要重複用別頁的。
+    - `crystal.js` 只算形狀、不碰畫面，不放字、不放圖片；同樣顏色的併成一條路徑，一張最多 90 條、2.6 萬字（測試會擋）。筆數都要有上限。
+    - 只有筆數、日期、讀到哪、字數、編號算出來的形狀；名稱和內容不放進 SVG。「上鎖的空間」是固定圖案，`lock(w, h)` 不能多一個參數（連筆數都不能看出來）。
+    - 晶體在右邊，標題、說明、按鈕在左邊往下排，不能疊在一起（`tests/e2e.js` 的 `artFlow` 每一頁、三種風格、四種寬度都量）。關掉（偏好 `art` ＝ `"0"`）時完全不算。
+    - 顏色只用 `--h1`、`--h2`、`--margin`、`--late`、`--rule`、`--sheet`，換顏色、深色、跟著圖片才會一起變。
+    - 「待辦」「日誌」的大標題就是切換（`pairTabs`）；現在這一頁的是 `h1`，另一個是連結。
 
 ### 測試（交付前全部要過）
 
