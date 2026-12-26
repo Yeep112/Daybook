@@ -3328,11 +3328,15 @@ async function pcFlow(browser) {
     await shot(page, "pc-day");
 
     // 關掉視窗（頁面離開時會說再見）→ 程式自己結束
+    const bye = [];                                                // 沒過的時候要看得出是「再見」沒送到，還是程式沒聽
+    ctx.on("request", (r) => { if (/\/api\/(bye|alive)$/.test(r.url())) bye.push("送出 " + r.url().slice(-5)); });
+    ctx.on("requestfinished", (r) => { if (/\/api\/(bye|alive)$/.test(r.url())) bye.push("送到 " + r.url().slice(-5)); });
+    ctx.on("requestfailed", (r) => { if (/\/api\/(bye|alive)$/.test(r.url())) bye.push("沒送到 " + r.url().slice(-5)); });
     await page.goto("about:blank");
     await ctx.close();
     const t0 = Date.now();
     while (exited === null && Date.now() - t0 < 20000) await new Promise((r) => setTimeout(r, 100));
-    eq("電腦版：關掉視窗，程式就結束", exited, 0);
+    ok("電腦版：關掉視窗，程式就結束", exited === 0, { exited, bye });
     ok("電腦版：結束後不留「正在執行」的記號", !fs.existsSync(path.join(tmp, "home", "run.json")));
     eq("電腦版：沒有錯誤訊息、沒有連到別的地方", problems, []);
   } finally {
