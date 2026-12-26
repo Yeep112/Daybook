@@ -57,7 +57,11 @@ const ALL = {
   wave: (n) => X.wave(many(7, (i) => ({ n: (i * n) % 9, done: i })), 3, W, H),
   dial: (n) => X.dial(28 + (n % 4), n % 29, many(n, (i) => ({ day: 1 + (i * 7) % 31, done: i % 2, late: i % 3 === 0 })), W, H),
   spans: (n) => X.spans(many(n, (i) => [i / (n + 1), 1]), W, H),
-  flake: (n) => X.flake("樣品" + n, n * 3, W, H), lock: () => X.lock(W, H), twist: () => X.twist(W, H), cube: (n) => X.cube(n % 4), mini: (n) => X.mini(["sop", "par", ""][n % 3], n)
+  flake: (n) => X.flake("樣品" + n, n * 3, W, H), lock: () => X.lock(W, H), twist: () => X.twist(W, H), cube: (n) => X.cube(n % 4),
+  cover: (n) => X.flake("樣品" + n, n * 3, 210, 150, "mid"), narrow: (n) => X.flake("樣品" + n, n * 3, W, H, "narrow"),
+  chain: (n) => X.chain(many(n || 1, (i) => i < n / 3), 300, n % 3).list,
+  strip: (n) => X.strip([0, .5, 1], many(n, (i) => ({ at: i / n, to: i % 3 ? 0 : (i + .5) / n })), n % 2 ? { at: .4, lead: n / 100 } : { at: .2, to: .6 }, W, 38),
+  seed: (n) => X.seed(["todos", "done", "journal", "lit", "samples", "book", "monthly"][n % 7], 240, 124, n % 7), mini: (n) => X.mini(["sop", "par", ""][n % 3], n), doing: (n) => X.mini("sop", n + 2, n)
 };
 
 test("頁首的晶體：沒有資料、很多資料都畫得出來，數字都是好的、很輕、每次一樣", () => {
@@ -81,6 +85,53 @@ test("頁首的晶體：資料變了形狀才跟著變；上鎖的空間那一�
   assert.equal(X.lock.length, 2, "只有寬和高：不能把筆數、名稱傳進去");
   assert.equal(X.cube(0).filter((x) => x.c === "g").length, 0);
   assert.equal(X.cube(3).filter((x) => x.c === "g").length, 3);
+});
+
+test("樣品的封面和點進去的頁首是同一塊薄片（v0.45.0）", () => {
+  const nums = (l) => l.find((x) => x.c === "m").d.match(/-?\d+(\.\d+)?/g).map(Number);
+  const shape = (l) => {                                       // 只看樣子：平移、放大縮小都不算（長寬可以各自縮放）
+    const a = nums(l), xs = a.filter((_, i) => !(i % 2)), ys = a.filter((_, i) => i % 2), f = (v) => { const lo = Math.min(...v), hi = Math.max(...v); return v.map((n) => (n - lo) / (hi - lo)); };
+    return f(xs).concat(f(ys));
+  };
+  for (const name of ["a012", "b034", "c007", "雙層石墨烯", "x"]) for (const where of ["mid", "narrow"]) {
+    const head = shape(X.flake(name, 6, W, H)), cover = shape(X.flake(name, 6, where === "mid" ? 210 : W, H, where));
+    head.forEach((v, i) => assert.ok(Math.abs(v - cover[i]) < .02, name + " " + where + " 第 " + i + " 個點 " + v + " " + cover[i]));
+    assert.equal(X.flake(name, 6, W, H).filter((x) => x.c === "m").length, X.flake(name, 6, 210, H, "mid").filter((x) => x.c === "m").length, "台階一樣多");
+  }
+  for (let i = 0; i < 200; i++) {                              // 封面整塊都看得到；手機的頁首不會跑到字那邊
+    const a = nums(X.flake("t" + i, 9, 210, 150, "mid")), b = nums(X.flake("t" + i, 9, W, H, "narrow"));
+    for (let k = 0; k < a.length; k += 2) assert.ok(a[k] > 4 && a[k] < 206 && a[k + 1] > 4 && a[k + 1] < 146, "t" + i);
+    for (let k = 0; k < b.length; k += 2) assert.ok(b[k] > W * .64 && b[k] < W && b[k + 1] > 0 && b[k + 1] < H, "t" + i);
+  }
+});
+
+test("照著做的步驟：做幾步亮幾格、下一步只有一格、排不下就換排（v0.45.0）", () => {
+  const cells = (l, c, s) => l.filter((x) => x.c === c && !!x.s === s).reduce((n, x) => n + (x.d.match(/Z/g) || []).length, 0);
+  for (const [n, done, wide] of [[1, 0, 300], [3, 1, 300], [7, 7, 300], [26, 9, 300], [60, 59, 300], [200, 3, 560], [500, 0, 300]]) {
+    const g = X.chain(many(n, (i) => i < done), wide), all = Math.min(200, n);
+    assert.equal(cells(g.list, "g", false), done, n + " 步做完 " + done);
+    assert.equal(cells(g.list, "m", true), done < all ? 1 : 0, "下一步");
+    assert.equal(cells(g.list, "n", true), Math.max(0, all - done - 1), "還沒做的");
+    const at = g.list.map((x) => x.d).join("").match(/-?\d+(\.\d+)?/g).map(Number);
+    at.forEach((v, i) => assert.ok(v >= 0 && v <= (i % 2 ? g.h : g.w) + .01, n + " 步：" + v + " 超出 " + g.w + "×" + g.h));
+    assert.ok(g.w <= wide + 1, n + " 步太寬：" + g.w);
+  }
+  const mid = X.chain([true, false, true, false], 300, 2).list;
+  assert.equal(cells(mid, "g", false), 2, "跳著做也照實");
+  assert.equal(mid.filter((x) => x.k === 1).length, 1, "剛按的那一格自己一條，才能跳一下");
+});
+
+test("時間線、空的那一頁：全部在框裡；沒有選就沒有大的那一個（v0.45.0）", () => {
+  assert.ok(!X.strip([0, 1], [{ at: .5 }], null, W, 38).some((x) => x.c === "g"));
+  assert.ok(X.strip([0, 1], [{ at: .5 }], { at: 1.4, lead: .2 }, W, 38).map((x) => x.d).join("").match(/M(-?\d+(\.\d+)?)/g).every((x) => +x.slice(1) >= 0 && +x.slice(1) <= W));
+  for (const k of ["todos", "journal", "lit", "samples", "book", "monthly"]) for (let n = 0; n < 7; n++) {
+    const l = X.seed(k, 240, 124, n), live = l.filter((x) => x.c === "g" || (x.c === "m" && !x.s));
+    assert.ok(live.length >= 1, k + " 有一顆亮的");
+    assert.ok(l.some((x) => x.c === "n"), k + " 有以後的樣子");
+    l.map((x) => x.d).join("").replace(/M(-?[\d.]+) (-?[\d.]+)/g, (_a, x, y) => { assert.ok(+x > -10 && +x < 250 && +y > -10 && +y < 134, k + " " + n + "：" + x + "," + y); return ""; });
+  }
+  const left = (n) => X.seed("journal", 240, 124, n).filter((x) => x.k === 5).reduce((s, x) => s + (x.d.match(/Z/g) || []).length, 0);
+  assert.deepEqual([left(0), left(6)], [70, 76], "日誌：還沒到的那幾天不畫");
 });
 
 test("薄片的六條邊接得起來，不會尖出去", () => {

@@ -1,4 +1,5 @@
 """電腦版的資料：每台各寫各的檔、合起來看；和畫面（docs/core.js）對同一組資料有一樣的結果。"""
+import time
 import json
 import os
 import shutil
@@ -32,6 +33,21 @@ class ParityTest(unittest.TestCase):
         for case in self.data["clean"]:
             if case["expect"] is not None:
                 self.assertEqual(S.clean(case["expect"]), case["expect"], case["name"])
+
+    def test_event_reminders_follow_the_same_rule(self):
+        self.assertGreaterEqual(len(self.data["remind"]), 12)
+        for case in self.data["remind"]:
+            raw = {"id": "aaaaaaaa9003", "t": "event", "u": 2000, "by": "m-1", "text": "組會", "date": "2036-03-12", "at": case["item"].get("at", "14:00")}
+            if case["item"]["rem"] is not None:
+                raw["rem"] = case["item"]["rem"]
+            now = time.mktime(time.strptime(case["now"], "%Y-%m-%d %H:%M:%S"))
+            self.assertEqual(S.event_due(S.clean(raw), now), case["left"], case["name"])
+
+    def test_event_lead_is_cleaned_the_same_way(self):
+        got = [c for c in self.data["clean"] if isinstance(c["raw"], dict) and c["raw"].get("t") == "event" and "rem" in c["raw"]]
+        self.assertGreaterEqual(len(got), 6)
+        for case in got:
+            self.assertEqual(S.clean(case["raw"]).get("rem"), case["expect"].get("rem"), case["name"])
 
     def test_file_names_are_cleaned_the_same_way(self):
         for case in self.data["clean"]:
@@ -232,7 +248,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 11, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 12, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})

@@ -392,14 +392,14 @@
   function crystal(list, w, hgt, cls) {
     var s = doc.createElementNS(SVG, "svg"), id = "cg" + (++cryN), g = doc.createElementNS(SVG, "linearGradient"), defs = doc.createElementNS(SVG, "defs");
     function set(el, o) { for (var k in o) el.setAttribute(k, o[k]); return el; }
-    set(s, { viewBox: "0 0 " + w + " " + hgt, "aria-hidden": "true", "class": "cry" + (cls ? " " + cls : ""), preserveAspectRatio: "xMaxYMid slice" });
+    set(s, { viewBox: "0 0 " + w + " " + hgt, "aria-hidden": "true", "class": "cry" + (cls ? " " + cls : ""), preserveAspectRatio: cls ? "xMidYMid meet" : "xMaxYMid slice" });         // 封面、小圖：整塊都要看得到
     set(g, { id: id, gradientUnits: "userSpaceOnUse", x1: w > 200 ? w * .4 : 0, y1: 0, x2: w, y2: hgt });
     ["a", "b"].forEach(function (c, i) { g.appendChild(set(doc.createElementNS(SVG, "stop"), { offset: i, "class": "cg-" + c })); });
     defs.appendChild(g); s.appendChild(defs);
     list.forEach(function (x) {
       var p = set(doc.createElementNS(SVG, "path"), { d: x.d, opacity: x.o, "class": (x.s ? "cs-" : "cf-") + x.c + " ck" + x.k });
       if (x.s) p.setAttribute("stroke-width", x.w);
-      if (x.c === "g") p.setAttribute(x.s ? "stroke" : "fill", "url(#" + id + ")");
+      if (x.c === "g" && cls !== "flat") p.style.setProperty(x.s ? "stroke" : "fill", "url(#" + id + ")");      // 要用 style：寫成屬性會被樣式表的顏色蓋掉
       s.appendChild(p);
     });
     return s;
@@ -414,7 +414,7 @@
   /** 這一週每天幾項：還沒做的（含之後的重複）、做完的。 */
   function weekWave(w, today) {
     var now = -1, days = w.days.map(function (d, i) { if (d.date === today) now = i; return { n: d.open.length + d.soon.length + d.events.length, done: d.done }; });
-    return X.wave(days, now, 420, 150);
+    return X.wave(days, now, 420, 150, root.innerWidth < 760);
   }
 
   function checkBox(it, row) {
@@ -473,6 +473,7 @@
       });
       add(wrap, dateInput);
     }
+    wrap.show = function () { dateInput.value = get() || ""; paint(); };
     dateInput.addEventListener("change", function () {
       if (C.isYmd(dateInput.value) || dateInput.value === "") { set(dateInput.value); if (api) api.dirty(); paint(); }
     });
@@ -514,11 +515,11 @@
         add(weekBox, h("p", { class: "say small", "data-then": "1", text: "這次 " + C.fmtShort(f.date) + "（" + C.weekday(f.date) + "），接下來 " + then.map(function (d) { return C.fmtShort(d) + "（" + C.weekday(d) + "）"; }).join("、") + "…" }));
       }
       var err = h("p", { class: "say", hidden: true, text: "待辦不能是空的。要拿掉請按「刪除」。" });
-      var at = remindRow(function () { return f.at; }, function (v) { f.at = v; api.dirty(); }, function () { return !!f.date; });
+      var at = remindRow(function () { return f.at; }, function (v) { f.at = v; api.dirty(); line.paint(); }, function () { return !!f.date; }), line = dayStrip(function () { return { id: it.id, date: f.date, at: f.at }; });
       add(dlg, [ta, err,
         h("label", { class: "lab", text: "哪一天" }),
-        whenChips(function () { return f.date; }, function (v) { f.date = v; if (!v) f.rep = ""; paintRep(); at.paint(); }, api),
-        at.el,
+        whenChips(function () { return f.date; }, function (v) { f.date = v; if (!v) f.rep = ""; paintRep(); at.paint(); line.paint(); }, api),
+        at.el, line.el,
         h("label", { class: "lab", text: "重複（做完以後自動排下一次）" }), repWrap, weekBox,
         h("div", { class: "acts" },
           h("button", { class: "btn primary", type: "button", text: "儲存", onclick: function () {
@@ -537,38 +538,75 @@
 
   /** 提醒時間那一列。手機的網站 App 沒有推播伺服器就跳不出通知，所以講明白是誰會提醒。 */
   function remindRow(get, set, dated) {
-    var t = h("input", { class: "pick", type: "time", "aria-label": "提醒時間", value: get() }), say = h("p", { class: "say small" });
-    var off = h("button", { class: "btn small", type: "button", text: "不用提醒", onclick: function () { t.value = ""; set(""); paint(); } }), keep = h("div");
+    var t = h("input", { class: "pick", type: "time", "aria-label": "提醒時間", value: get() }), who = remindSay();
+    var off = h("button", { class: "btn small", type: "button", text: "不用提醒", onclick: function () { t.value = ""; set(""); paint(); } });
     function paint() {
       t.disabled = !dated();
       off.hidden = !get();
-      keep.textContent = "";
-      say.textContent = !dated() ? "先選好哪一天，才能設提醒。" : !get() ? "" : S.mode !== "pc" ? (Y.paired ? "到時間由電腦跳通知；手機開著 Daybook 時也會說。" : "Daybook 開著的時候會說。要跳通知需要電腦版。")
-        : S.info.stay ? "到時間會跳 Windows 通知。" : "Daybook 開著的時候會說。";
-      if (S.mode === "pc" && dated() && get() && !S.info.stay && S.info.canStay) {
-        add(keep, h("button", { class: "btn small", type: "button", text: "關掉視窗也要提醒", onclick: function () {
-          S.pc.background(true).then(function () { toast("好了：Daybook 會留在右下角，到時間跳通知"); paint(); }).catch(function () { toast("沒有設定成功"); });
-        } }));
-      }
+      who.paint(!dated() ? "先選好哪一天，才能設提醒。" : "", dated() && !!get());
     }
     t.addEventListener("change", function () { set(C.isHm(t.value) ? t.value : ""); paint(); });
     paint();
-    return { el: h("div", null, h("label", { class: "lab", text: "提醒" }), h("div", { class: "row-line" }, t, off, keep), say), paint: paint };
+    return { el: h("div", null, h("label", { class: "lab", text: "提醒" }), h("div", { class: "row-line" }, t, off, who.keep), who.say), paint: paint };
   }
 
-  var told = {};
+  /** 到時間是誰會說：電腦的通知、或畫面開著時自己說。on 才寫；need 是還缺什麼。 */
+  function remindSay() {
+    var say = h("p", { class: "say small" }), keep = h("div");
+    function paint(need, on) {
+      keep.textContent = "";
+      say.textContent = need || (!on ? "" : S.mode !== "pc" ? (Y.paired ? "到時間由電腦跳通知；手機開著 Daybook 時也會說。" : "Daybook 開著的時候會說。要跳通知需要電腦版。")
+        : S.info.stay ? "到時間會跳 Windows 通知。" : "Daybook 開著的時候會說。");
+      if (S.mode === "pc" && on && !S.info.stay && S.info.canStay) {
+        add(keep, h("button", { class: "btn small", type: "button", text: "關掉視窗也要提醒", onclick: function () {
+          S.pc.background(true).then(function () { toast("好了：Daybook 會留在右下角，到時間跳通知"); paint(need, on); }).catch(function () { toast("沒有設定成功"); });
+        } }));
+      }
+    }
+    return { say: say, keep: keep, paint: paint };
+  }
+
+  /** 行程提早多久提醒（v0.45.0）。get() 是現在的行程樣子（沒寫時間就整列不出現）；set(分鐘)。 */
+  var LEADS = [[0, "準時"], [10, "早 10 分鐘"], [60, "早 1 小時"], [-1, "不用提醒"]];
+  function leadName(n) { return LEADS.filter(function (x) { return x[0] === n; })[0][1]; }
+  function leadRow(get, set) {
+    var chips = h("div", { class: "chips", role: "group", "aria-label": "提醒" }), who = remindSay(), el = h("div", { class: "lead-row" }, h("label", { class: "lab", text: "提醒" }), chips, h("div", { class: "row-line" }, who.keep), who.say);
+    function paint() {
+      var now = C.leadOf({ t: "event", at: get().at, rem: get().rem });
+      el.hidden = !get().at;
+      chips.textContent = "";
+      LEADS.forEach(function (x) { add(chips, h("button", { class: "chip", type: "button", "data-lead": String(x[0]), "aria-pressed": now === x[0] ? "true" : "false", text: x[1], onclick: function () { set(x[0]); paint(); } })); });
+      who.paint("", !!get().at && now >= 0);
+    }
+    paint();
+    return { el: el, paint: paint };
+  }
+
+  var told = null;                                             // 說過的 { id: 哪一天幾點 }；手機記在這台裝置（一小時內開好幾次，不要每次都說）
+  function toldOf() {
+    if (!told) try { told = JSON.parse(S.getPref("told", "") || "{}") || {}; } catch (e) { told = {}; }
+    return told;
+  }
   function remindHere() {                                      // 畫面開著時自己說（電腦在背景跑的話，由右下角的通知說）
     if (S.mode === "pc" && S.info.stay) return;
-    var today = S.today(), hm = C.hm(new Date()), list = S.items().filter(function (it) {
-      return it.t === "todo" && !it.done && it.date === today && it.at && it.at <= hm && C.diffMin(it.at, hm) < 60 && told[it.id] !== today + it.at;
+    var today = S.today(), now = new Date(), hm = C.hm(now), list = [];
+    S.items().forEach(function (it) {
+      if (!it.at) return;
+      var left = it.t === "event" ? C.eventDue(it, now) : null, mark = it.date + it.at + (it.t === "event" ? it.rem : "");
+      if (it.t === "todo" ? !it.done && it.date === today && it.at <= hm && C.diffMin(it.at, hm) < 60 : left !== null) if (toldOf()[it.id] !== mark) list.push({ it: it, left: left, mark: mark });
     });
     if (!list.length) return;
-    list.forEach(function (it) { told[it.id] = today + it.at; });
-    toast("提醒　" + (list.length > 1 ? "有 " + list.length + " 項到時間了：" : "") + list[0].text.slice(0, 60), "知道了", function () { go("#/day"); }, 300000);           // 人可能不在螢幕前：留 5 分鐘
+    list.forEach(function (x) { told[x.it.id] = x.mark; });
+    if (S.mode !== "pc") {
+      Object.keys(told).forEach(function (k) { if (String(told[k]).slice(0, 10) < today) delete told[k]; });
+      S.setPref("told", JSON.stringify(told));
+    }
+    var one = list[0], say = one.it.text.slice(0, 60) + (one.left === null ? "" : "　" + one.it.at + (one.left > 0 ? "，還有 " + (one.left === 60 ? "1 小時" : one.left + " 分鐘") : "，開始了"));
+    toast("提醒　" + (list.length > 1 ? "有 " + list.length + " 項到時間了：" : "") + say, "知道了", function () { go(one.it.date === today ? "#/day" : "#/day/" + one.it.date); }, 300000);           // 人可能不在螢幕前：留 5 分鐘
   }
 
   function addTodo(text, date) {
-    var got = C.readTodo(text, S.today()), it = C.makeTodo(got ? { text: got.text, date: got.date || date, at: got.at, rep: got.rep, wd: got.wd, ev: got.ev, fix: got.fix } : { text: text, date: date }, S.ctx());
+    var got = C.readTodoOn(text, S.today(), date), it = C.makeTodo(got ? { text: got.text, date: got.date, at: got.at, rep: got.rep, wd: got.wd, ev: got.ev, fix: got.fix } : { text: text, date: date }, S.ctx());
     if (!it) return false;
     fresh = it.id;
     save([it]);
@@ -937,6 +975,7 @@
     if (e.to) meta.push(h("span", { text: C.fmtShort(e.date) + " 到 " + C.fmtShort(e.to) }));
     else if (e.end) meta.push(h("span", { text: "到 " + e.end }));
     if (!it) meta.push(h("span", { class: "kind", text: "Tallomi" }));
+    else if (C.leadOf(it) >= 0) meta.push(h("span", { class: "rep" }, icon("bell"), leadName(C.leadOf(it))));
     var row = h("div", { class: "row note event" + (it ? "" : " outer"), "data-id": it ? it.id : undefined }, h("div", { class: "gut", text: e.at || "整天" }),
       tap(h("div", { class: "body", "aria-label": (it ? "修改行程：" : "Tallomi 的行程：") + e.text }, h("div", { class: "text", text: e.text }), meta.length ? h("div", { class: "meta" }, meta) : null, it ? twinBtn(it) : null),
         function () { if (it) openEvent(it.id); else openOuter(e); }));
@@ -948,8 +987,9 @@
   function openEvent(id) {
     var it = S.map[id];
     if (!it || it.x) return;
-    var f = { text: it.text, date: it.date, at: it.at || "" };
+    var f = { text: it.text, date: it.date, at: it.at || "", rem: it.rem };
     openDialog("修改行程", function (dlg, api) {
+      var lead = leadRow(function () { return f; }, function (n) { f.rem = n; api.dirty(); day.paint(); }), day = dayStrip(function () { return { id: it.id, date: f.date, at: f.at, lead: C.leadOf({ t: "event", at: f.at, rem: f.rem }) }; });
       var input = h("input", { class: "box-input", type: "text", maxlength: String(C.MAX.title), "data-first": true, "aria-label": "行程", value: f.text }), err = h("p", { class: "say", hidden: true, text: "要有名稱。要拿掉請按「刪除」。" });
       input.addEventListener("input", function () { f.text = input.value; api.dirty(); });
       function submit() {
@@ -959,17 +999,74 @@
         save([next]);
       }
       input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } });
-      add(dlg, [input, err, h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), dayTime(f, api),
+      add(dlg, [input, err, h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), dayTime(f, api, function () { lead.paint(); day.paint(); }), day.el, lead.el,
         talOn() ? h("p", { class: "say small", text: "Tallomi 的月曆也會跟著改。" }) : null,
         h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "儲存", onclick: submit }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("span", { class: "grow" }),
           h("button", { class: "btn danger", type: "button", text: "刪除", onclick: function () { closeDialog(); removeWithUndo(it, "這個行程"); } }))]);
     });
   }
-  function dayTime(f, api) {
+  function dayTime(f, api, then) {
     var d = h("input", { class: "pick", type: "date", "aria-label": "日期", value: f.date }), t = h("input", { class: "pick", type: "time", "aria-label": "時間", value: f.at });
-    d.addEventListener("change", function () { if (C.isYmd(d.value)) { f.date = d.value; if (api) api.dirty(); } });
-    t.addEventListener("change", function () { f.at = C.isHm(t.value) ? t.value : ""; if (api) api.dirty(); });
-    return h("div", { class: "row-line" }, d, t);
+    d.addEventListener("change", function () { if (C.isYmd(d.value)) { f.date = d.value; if (api) api.dirty(); if (then) then("date"); } });
+    t.addEventListener("change", function () { f.at = C.isHm(t.value) ? t.value : ""; if (api) api.dirty(); if (then) then("at"); });
+    var el = h("div", { class: "row-line" }, d, t);
+    el.show = function (x) { if (d.value !== x.date) d.value = x.date; if (t.value !== x.at) t.value = x.at; };
+    return el;
+  }
+
+  /** 視窗裡的一條時間線（v0.45.0）：打到哪、線就跟著動。read() → null（不用顯示）或 { ax: 刻度的字, ticks, marks, me, say, near }；一天、一個月、幾年共用。 */
+  function stripBox(kind, read) {
+    var el = h("div", { class: "strip-box", "data-strip": kind });
+    function paint() {
+      var x = read();
+      el.textContent = "";
+      el.hidden = !x;
+      if (!x) return;
+      add(el, [crystal(X.strip(x.ticks, x.marks, x.me, 420, 38), 420, 38, isGem() ? "mid" : "flat"), h("div", { class: "strip-ax", "aria-hidden": "true" }, x.ax.map(function (t) { return h("span", { text: t }); })),
+        x.say ? h("p", { class: "say small" + (x.near ? " near" : ""), role: x.near ? "status" : null, text: x.say }) : null]);
+    }
+    paint();
+    return { el: el, paint: paint };
+  }
+  /** 那天還有什麼：有寫時間的都在線上，正在改的那一個是大的；和別的靠太近就說。get() → { id, date, at, lead 提早幾分鐘 }。 */
+  function dayStrip(get) {
+    function pos(t) { return (+t.slice(0, 2) * 60 + +t.slice(3)) / 1440; }
+    return stripBox("day", function () {
+      var f = get(), list = C.isYmd(f.date) ? C.dayTimes(S.items(), S.tal.items, f.date, f.id) : [], near = f.at ? C.clash(list, f.at) : null, day = C.isYmd(f.date) ? C.fmtRel(f.date, S.today()) : "";
+      if (!day || (!f.at && !list.length)) return null;
+      return { ax: ["0 時", "6", "12", "18", "24"], ticks: [0, .25, .5, .75, 1], marks: list.map(function (x) { return { at: pos(x.at), to: x.end ? pos(x.end) : 0 }; }), me: f.at ? { at: pos(f.at), lead: Math.max(0, f.lead || 0) / 1440 } : null, near: !!near,
+        say: day + (f.at ? " " + f.at + "，" : "") + (near ? (near.inside ? "正好在「" + cut(near.text, 20) + "」的時間裡" : near.gap ? "和「" + cut(near.text, 20) + "」只差 " + near.gap + " 分鐘" : "和「" + cut(near.text, 20) + "」同一個時間")
+          : (!f.at ? "" : f.date === S.today() ? "今天" : "那天") + (list.length ? "還有：" + list.slice(0, 3).map(function (x) { return x.at + " " + cut(x.text, 14); }).join("、") + (list.length > 3 ? "，和另外 " + (list.length - 3) + " 項" : "") : "沒有別的事排了時間")) };
+    });
+  }
+  /** 每月固定：這個月哪幾天已經有別的（正在改的是大的）。get() → { id, day }。 */
+  function monthStrip(get) {
+    return stripBox("month", function () {
+      var f = get(), list = S.items().filter(function (x) { return x.t === "todo" && x.rep === "month" && !x.done && !x.of && x.date && x.id !== f.id; }).map(function (x) { return { day: x.fix ? x.fix.day : +x.date.slice(8), text: x.text }; }).sort(function (a, b) { return a.day - b.day; });
+      var same = list.filter(function (x) { return x.day === f.day; }), show = same.length ? same : list;
+      function name(d) { return d === 31 ? "月底" : d + " 日"; }
+      return { ax: ["1 日", "10", "20", "月底"], ticks: [0, 9 / 30, 19 / 30, 1], marks: list.map(function (x) { return { at: (x.day - 1) / 30 }; }), me: { at: (f.day - 1) / 30 },
+        say: !list.length ? "" : (same.length ? "同一天還有：" : "別的：") + show.slice(0, 3).map(function (x) { return (same.length ? "" : name(x.day) + " ") + cut(x.text, 12); }).join("、") + (show.length > 3 ? "，和另外 " + (show.length - 3) + " 項" : "") };
+    });
+  }
+  /** 期間 → [從第幾個月, 到第幾個月]（還在做的到這個月）；看不懂 → null。 */
+  function cvRange(span) {
+    function at(m) { return +m.slice(0, 4) * 12 + +m.slice(5, 7); }
+    var p = C.cvSpan(span);
+    return p.ok ? [at(p.from), Math.max(at(p.from) + 1, (p.to ? at(p.to) : at(S.today())) + 1)] : null;
+  }
+  /** 經歷：這一項在哪一段（和別的一起看）。get() → { id, span }。 */
+  function cvStrip(get) {
+    return stripBox("years", function () {
+      var f = get(), me = cvRange(f.span), list = C.cvs(S.items()).filter(function (x) { return x.id !== f.id; }).map(function (x) { return cvRange(C.cvRead(x).span); }).filter(Boolean), all = list.concat(me ? [me] : []);
+      if (!me) return null;
+      var lo = Math.min.apply(null, all.map(function (x) { return x[0]; })), hi = Math.max.apply(null, all.map(function (x) { return x[1]; }));
+      lo = Math.floor((lo - 1) / 12) * 12 + 1; hi = Math.max(lo + 12, Math.ceil((hi - 1) / 12) * 12 + 1);         // 從一月到一月
+      function pos(v) { return (v - lo) / (hi - lo); }
+      var years = (hi - lo) / 12, ticks = [];
+      for (var i = 0; i <= years; i++) ticks.push(i / years);
+      return { ax: [String((lo - 1) / 12), String((hi - 1) / 12)], ticks: ticks, marks: list.map(function (x) { return { at: pos(x[0]), to: pos(x[1]) }; }), me: { at: pos(me[0]), to: pos(me[1]) }, say: "" };
+    });
   }
 
   function openOuter(e) {
@@ -1288,7 +1385,7 @@
 
     dress(head, function () {
       var since = C.addDays(today, -30);
-      return X.todos({ late: b.late.length, open: b.today.length + b.tomorrow.length + b.later.length + b.someday.length, done: b.done.filter(function (x) { return x.doneOn > since; }).length }, 420, 150);
+      return X.todos({ late: b.late.length, open: b.today.length + b.tomorrow.length + b.later.length + b.someday.length, done: b.done.filter(function (x) { return x.doneOn > since; }).length }, 420, 150, root.innerWidth < 760);
     }, "一格一項：空心是還沒做的，實心是這 30 天做完的，正中間紅的是過了日子的。");
     var rows = h("div", { class: "rows" });
     var input = h("input", { class: "line-input", type: "text", "data-keep": "list-todo", enterkeyhint: "done", maxlength: String(C.MAX.todo),
@@ -1327,7 +1424,7 @@
     section("之後", b.later, { date: true });
     section("沒排日期", b.someday, {});
     if (!b.late.length && !b.today.length && !b.tomorrow.length && !b.later.length && !b.someday.length) {
-      add(rows, b.done.length ? blank("check", "都做完了", "想到什麼再加就好。") : blank("todos", "還沒有要做的事", "不急著做的也可以先丟進來，例如「" + W.someday + "」，選「沒排日期」就不會催你。", "加一項", function () { var el = $main.querySelector('[data-keep="list-todo"]'); el.focus(); }));
+      add(rows, b.done.length ? blank("done", "都做完了", "想到什麼再加就好。") : blank("todos", "還沒有要做的事", "不急著做的也可以先丟進來，例如「" + W.someday + "」，選「沒排日期」就不會催你。", "加一項", function () { var el = $main.querySelector('[data-keep="list-todo"]'); el.focus(); }));
     }
     if (b.done.length) {
       var open = !!state.fold.todosDone, limit = state.fold.todosDoneLimit || 50;
@@ -1423,7 +1520,8 @@
       input.addEventListener("input", function () { f.text = input.value; api.dirty(); if (!picked) { var g = C.guessGrp(f.text); if (g !== f.grp) { f.grp = g; paint(); } } });
       amt.addEventListener("input", function () { f.amt = amt.value; api.dirty(); });
       amt.addEventListener("blur", function () { var n = C.readAmt(amt.value); if (n) amt.value = C.fmtAmt(n); });
-      day.addEventListener("change", function () { f.day = +day.value; api.dirty(); paint(); });
+      var line = monthStrip(function () { return { id: it ? it.id : "", day: f.day }; });
+      day.addEventListener("change", function () { f.day = +day.value; api.dirty(); paint(); line.paint(); });
       function submit() {
         var n = C.readAmt(f.amt);
         if (!f.text.trim()) { err.textContent = "先寫是什麼，例如「房租」。"; err.hidden = false; input.focus(); return; }
@@ -1440,7 +1538,7 @@
       }
       input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } });
       amt.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); submit(); } });
-      add(dlg, [input, err, h("div", { class: "two" }, h("div", null, h("label", { class: "lab", text: "每月幾號" }), day), h("div", null, h("label", { class: "lab", text: "金額（元）" }), amt)),
+      add(dlg, [input, err, h("div", { class: "two" }, h("div", null, h("label", { class: "lab", text: "每月幾號" }), day), h("div", null, h("label", { class: "lab", text: "金額（元）" }), amt)), line.el,
         h("label", { class: "lab", text: "哪一種" }), grpBox, h("label", { class: "lab", text: "怎麼付" }), autoBox, h("p", { class: "say small", text: "自動扣款的：前一天提醒你帳戶留錢，過了那天就當作扣好了。" }), fromBox,
         it && it.done ? null : remind.el,
         it && !it.done ? h("p", { class: "say small", text: "改了以後，之後每個月都用新的；以前的紀錄不變。" }) : null,
@@ -1462,12 +1560,12 @@
   function pageRow(p, face) {
     var has = C.pageKinds(p), first = p.title || C.plain(p.text).trim().split("\n")[0] || "（空白）";
     var rest = p.title ? p.text.trim() : p.text.trim().split("\n").slice(1).join("\n").trim();
-    var kind = has.sop ? "sop" : has.par ? "par" : "";
-    var row = h("div", { class: "row page tap" + (face ? " card" : ""), "data-id": p.id }, face ? h("div", { class: "face" }, crystal(X.mini(kind, has.sop || has.par), 140, 46)) : null,
+    var kind = has.sop ? "sop" : has.par ? "par" : "", all = Math.min(200, has.sop || 0), did = all ? unpackRun(readRun(p.id, all).on, all).filter(Boolean).length : 0;       // 今天做到第幾步
+    var row = h("div", { class: "row page tap" + (face ? " card" : ""), "data-id": p.id }, face ? h("div", { class: "face" }, crystal(X.mini(kind, has.sop || has.par, did), 140, 46)) : null,
       h("div", { class: "gut" }, p.pin ? icon("pin") : null),
       h("div", { class: "body" }, h("div", { class: "title-line", text: first }),
         rest ? h("div", { class: "excerpt", text: C.plain(rest).slice(0, 200) }) : null,
-        h("div", { class: "meta" }, has.sop ? h("span", { text: has.sop + " 步" }) : null, has.par ? h("span", { text: W.par.name + " " + has.par + " 列" }) : null, p.tpl ? h("span", { class: "kind", text: "日誌範本" }) : null, p.pics ? h("span", { text: p.pics.length + " 張照片" }) : null, p.files ? h("span", { text: p.files.length + " 個檔案" }) : null, h("span", { text: C.fmtRel(C.ymd(new Date(p.u)), S.today()) + "改的" })), twinBtn(p)));
+        h("div", { class: "meta" }, did && did < all ? h("span", { class: "doing", text: "做到 " + did + "／" + all }) : has.sop ? h("span", { text: has.sop + " 步" + (did ? "，今天做完了" : "") }) : null, has.par ? h("span", { text: W.par.name + " " + has.par + " 列" }) : null, p.tpl ? h("span", { class: "kind", text: "日誌範本" }) : null, p.pics ? h("span", { text: p.pics.length + " 張照片" }) : null, p.files ? h("span", { text: p.files.length + " 個檔案" }) : null, h("span", { text: C.fmtRel(C.ymd(new Date(p.u)), S.today()) + "改的" })), twinBtn(p)));
     return tap(row, function () { go("#/book/" + p.id); });
   }
 
@@ -1574,9 +1672,10 @@
   }
 
   /** 樣品總覽：每個樣品一列，最近動過的在前；30 天沒動的收在下面。 */
-  /** 空的那一頁：畫一張小圖、說一句、給一顆可以按的。 */
-  function blank(ico, title, say, btn, fn) {
-    return h("div", { class: "blank" }, h("span", { class: "blank-ico" }, svg(ico)), h("b", { text: title }), h("p", { text: say }), btn ? h("button", { class: "btn primary", type: "button", text: btn, onclick: fn }) : null);
+  /** 空的那一頁：這一頁以後會長成的樣子（虛線）和第一顆種子（亮的）、一句話、一顆可以按的。kind 是 crystal.js 的 seed。 */
+  function blank(kind, title, say, btn, fn) {
+    var n = kind === "monthly" ? +S.today().slice(8) : (C.parseYmd(S.today()).getDay() + 6) % 7;
+    return h("div", { class: "blank" }, S.getPref("art", "") === "0" ? null : h("div", { class: "seed" }, crystal(X.seed(kind, 240, 124, n), 240, 124, "mid")), h("b", { text: title }), h("p", { text: say }), btn ? h("button", { class: "btn primary", type: "button", text: btn, onclick: fn }) : null);
   }
 
   // 水晶外觀的摩爾紋：同一張不重畫
@@ -1598,12 +1697,14 @@
     if (sceneList.length > 80) delete scenes[sceneList.shift()];
     return c;
   }
+  /** 樣品自己的形狀（和點進去的頁首是同一塊）：名字決定輪廓，寫了幾筆決定幾層台階。 */
+  function ownShape(s, w, hgt, cls) { return crystal(X.flake(s.tag.toLowerCase(), s.notes, w, hgt, "mid"), w, hgt, cls); }
   function cover(s) {                                          // 樣品卡片上面那一塊：最近的照片；沒有照片就用編號算出來的花紋
     var box = h("div", { class: "cover" });
-    if (!s.pic) { add(box, scene("#" + s.tag.toLowerCase(), 320, 200, 2, 4, true)); return box; }
+    if (!s.pic) { box.classList.add("own"); add(box, ownShape(s, 210, 150, "flat")); return box; }
     var img = h("img", { alt: "", decoding: "async" });
     if (covers[s.pic]) img.src = covers[s.pic];
-    else S.pic(s.pic, false, true).then(function (b) { return b || S.pic(s.pic, true); }).then(function (b) { if (b) img.src = covers[s.pic] || (covers[s.pic] = root.URL.createObjectURL(b)); else { img.remove(); add(box, scene("#" + s.tag.toLowerCase(), 320, 200, 2, 4, true)); } }).catch(function () {});
+    else S.pic(s.pic, false, true).then(function (b) { return b || S.pic(s.pic, true); }).then(function (b) { if (b) img.src = covers[s.pic] || (covers[s.pic] = root.URL.createObjectURL(b)); else { img.remove(); box.classList.add("own"); add(box, ownShape(s, 210, 150, "flat")); } }).catch(function () {});
     add(box, img);
     return box;
   }
@@ -1636,7 +1737,7 @@
       if (s.pics) meta.push(h("span", { text: s.pics + " 張照片" }));
       return tap(h("div", { class: "row sample tap" + (s.closed ? " ended" : ""), "aria-label": "打開 #" + s.tag }, isGem() ? cover(s) : null, h("div", { class: "gut", text: C.fmtShort(s.last) }),
         h("div", { class: "body" }, h("div", { class: "what" }, h("div", { class: "title-line", text: "#" + s.tag }), say ? h("div", { class: "excerpt", text: say }) : null, h("div", { class: "meta" }, meta)),
-          s.pic ? thumb(s.pic, "#" + s.tag + " 最近的照片", function () { goTag(s.tag); }) : null)), function () { goTag(s.tag); });
+          s.pic ? thumb(s.pic, "#" + s.tag + " 最近的照片", function () { goTag(s.tag); }) : isGem() ? null : h("span", { class: "thumb own" }, ownShape(s, 72, 72, "mid")))), function () { goTag(s.tag); });
     }
     now.forEach(function (s) { add(rows, one(s)); });
     if (old.length) {
@@ -1649,7 +1750,7 @@
       add(rows, foldRow("endedSamples", shut, W.ended + " " + ended.length + " 個"));
       if (shut) C.sortSamples(ended, how).forEach(function (s) { add(rows, one(s)); });
     }
-    if (!list.length) add(rows, q ? hint("沒有符合的。") : blank(W.ico, "還沒有" + W.unit, "寫東西時打上 #" + W.tag + "，之後跟它有關的待辦、日誌、照片都會自動收在這裡，不用自己整理。", "寫第一筆", function () { if (!draft.quickText.trim()) draft.quickText = "#"; openQuick("note"); }));
+    if (!list.length) add(rows, q ? hint("沒有符合的。") : blank("samples", "還沒有" + W.unit, "寫東西時打上 #" + W.tag + "，之後跟它有關的待辦、日誌、照片都會自動收在這裡，不用自己整理。", "寫第一筆", function () { if (!draft.quickText.trim()) draft.quickText = "#"; openQuick("note"); }));
     add(rows, endRow());
     return h("section", { class: "sheet" }, head, rows);
   }
@@ -1678,7 +1779,7 @@
             S.pc.openIn(a.id, L.name).then(function (r) { toast(r.ok ? "已傳給 " + a.name + "：打開或切到它，就會開 " + L.name : "傳不過去"); }).catch(function () { toast("傳不過去"); });
           } });
         }) : null));
-    dress(head, function () { return X.flake(L.name.toLowerCase(), S.items().filter(function (x) { return x.t === "note" && C.hasTag(x, L.name); }).length, 420, 150); }, "#" + L.name + " 自己的形狀：名字決定的，每次都一樣；裡面的台階越多，寫得越多。");
+    dress(head, function () { return X.flake(L.name.toLowerCase(), S.items().filter(function (x) { return x.t === "note" && C.hasTag(x, L.name); }).length, 420, 150, root.innerWidth < 760 ? "narrow" : ""); }, "#" + L.name + " 自己的形狀：名字決定的，每次都一樣；裡面的台階越多，寫得越多。");
     var rows = h("div", { class: "rows" });
     if (L.closed) {
       add(rows, h("div", { class: "row closed" }, h("div", { class: "gut" }, icon("check")), h("div", { class: "body" },
@@ -2442,10 +2543,13 @@
     if (ta) { grow(ta); caretAt(ta, ta.value.length); }
   }
 
+  /** 回上一層：每一頁都長一樣。 */
+  function backBtn(name, fn) { return h("button", { class: "btn small back", type: "button", onclick: fn }, icon("left"), name); }
+
   function viewRead(p) {
     var bl = C.blocks(p.text), steps = [], body = h("div", { class: "editor read" }), name = p.title || "這一頁";
     bl.forEach(function (b) { if (b.k === "steps") steps = steps.concat(b.items); });
-    var n = Math.min(steps.length, 200), on = unpackRun(readRun(p.id, n).on, n), at = 0;
+    var n = Math.min(steps.length, 200), on = unpackRun(readRun(p.id, n).on, n), at = 0, items = [], pop = -1;
     var bar = h("div", { class: "run", role: "status" });
     function paintBar() {
       var k = on.filter(Boolean).length;
@@ -2453,14 +2557,15 @@
       bar.hidden = !n;
       bar.classList.toggle("going", k > 0);
       if (!n) return;
-      add(bar, [h("div", { class: "run-track" }, h("i")), h("div", { class: "run-line" }, h("span", { text: k === 0 ? n + " 個步驟，做完一步點一下" : k === n ? "全部做完了" : "做到 " + k + "／" + n }),
+      var grid = X.chain(on, Math.min(560, root.innerWidth - 84), pop), art = crystal(grid.list, grid.w, grid.h, isGem() ? "mid" : "flat"), nextAt = k ? on.indexOf(false) : -1;
+      art.setAttribute("width", grid.w); art.setAttribute("height", grid.h);
+      items.forEach(function (li, i) { li.classList.toggle("next", i === nextAt); });
+      add(bar, [h("div", { class: "run-art" }, art), h("div", { class: "run-line" }, h("span", { text: k === 0 ? n + " 個步驟，做完一步點一下" : k === n ? "全部做完了" : "做到 " + k + "／" + n }),
         k ? h("button", { class: "btn small", type: "button", text: "從頭", onclick: function () { on = on.map(function () { return false; }); writeRun(p.id, n, ""); render(true); } }) : null,
         k ? h("button", { class: "btn small" + (k === n ? " primary" : ""), type: "button", text: "記進日誌", onclick: function () {
           toJournal("照「" + name + "」做" + (k === n ? "完 " + n + " 步" : "到第 " + k + " 步") + "。\n");
         } }) : null)]);
-      bar.querySelector(".run-track i").style.width = Math.round(k / n * 100) + "%";
     }
-    add(body, h("h1", { class: "read-title", text: p.title || "沒有標題" }));
     if (p.pics) add(body, h("div", { class: "thumbs" }, p.pics.map(function (id, i) { return thumb(id, "照片 " + (i + 1), function () { openPhotos(p.pics, i, p.id); }); })));
     add(body, [fileRows(p.files), takeAll(p.files, p.pics)]);
     add(body, bar);
@@ -2471,11 +2576,12 @@
       else if (b.k === "steps") add(body, h("ol", { class: "steps-list" }, b.items.map(function (t, k) {
         var i = at++, li = h("li"), btn = h("button", { class: "step-no", type: "button", role: "checkbox", "aria-label": "第 " + (k + 1) + " 步：" + t.slice(0, 60) }, h("b", { text: String(k + 1) }), svg("check"));
         function paint() { li.className = on[i] ? "on" : ""; btn.setAttribute("aria-checked", on[i] ? "true" : "false"); }
-        function flip() { if (i >= n) return; on[i] = !on[i]; T.tick(); writeRun(p.id, n, packRun(on)); paint(); paintBar(); if (on.every(Boolean)) burst(); }
+        function flip() { if (i >= n) return; on[i] = !on[i]; pop = on[i] ? i : -1; T.tick(); writeRun(p.id, n, packRun(on)); paint(); paintBar(); if (on.every(Boolean)) burst(); }
         btn.addEventListener("click", function (e) { e.stopPropagation(); flip(); });
         li.addEventListener("click", flip);
         add(li, [btn, h("div", null, rich(t))]);
         paint();
+        items[i] = li;
         return li;
       })));
       else {
@@ -2488,9 +2594,10 @@
     paintBar();
     var pin = iconBtn("pin", "釘選在最上面", function () { save([C.edit(S.map[p.id], { pin: !p.pin }, S.ctx())]); toast(p.pin ? "已取消釘選" : "已釘選在最上面"); });
     pin.setAttribute("aria-pressed", p.pin ? "true" : "false");
-    var head = h("header", { class: "sheet-head" },
-      h("div", { class: "head-main" }, h("button", { class: "btn small", type: "button", onclick: function () { go("#/book"); } }, icon("left"), "記事本")),
-      h("div", { class: "head-tools" }, pin, h("button", { class: "btn primary", type: "button", text: "改內容", onclick: function () { state.pageEdit = p.id; render(false); } })));
+    var head = h("header", { class: "sheet-head read-head" },
+      h("div", { class: "head-main" }, backBtn("記事本", function () { go("#/book"); })),
+      h("div", { class: "head-tools" }, pin, h("button", { class: "btn primary", type: "button", text: "改內容", onclick: function () { state.pageEdit = p.id; render(false); } })),
+      h("h1", { class: "read-title", text: p.title || "沒有標題" }));
     return h("section", { class: "sheet" }, head, body);
   }
 
@@ -2780,7 +2887,7 @@
     paintStart();
     title.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); text.focus(); } });
     var head = h("header", { class: "sheet-head" },
-      h("div", { class: "head-main" }, h("button", { class: "btn small", type: "button", onclick: function () { go("#/book"); } }, icon("left"), "記事本")),
+      h("div", { class: "head-main" }, backBtn("記事本", function () { go("#/book"); })),
       h("div", { class: "head-tools" }, saved, pics.button, files.button, tplBtn, pinBtn, delBtn));
     root.setTimeout(function () { if (doc.contains(text)) { grow(text); if (isNew) title.focus(); } }, 0);
     return h("section", { class: "sheet" }, head, h("div", { class: "editor" }, title, pics.strip, files.list, asTpl || (p && p.tpl) ? null : tools, starts, text));
@@ -2943,9 +3050,13 @@
   // ------------------------------------------------------------ 這版有哪些新功能（version.js，由 release.json 產生）
   function openNews() {
     openDialog("這版有哪些新功能", function (dlg) {
-      (root.DAYBOOK_NEWS || []).slice(0, 5).forEach(function (v) {
-        add(dlg, h("h3", { class: "news-v", text: "v" + v.version + "　" + v.date }));
-        add(dlg, h("ul", { class: "news" }, v.notes.map(function (n) { return h("li", { text: n }); })));
+      (root.DAYBOOK_NEWS || []).slice(0, 6).forEach(function (v, i) {
+        var list = h("ul", { class: "news", hidden: i > 0 }, v.notes.map(function (n) { return h("li", { text: n }); }));
+        if (!i) { add(dlg, [h("h3", { class: "news-v", text: "v" + v.version + "　" + v.date }), list]); return; }
+        var first = v.notes[0].split(/[：。；（]/)[0], arrow = icon("down"), row = tap(h("div", { class: "news-old tap", "aria-expanded": "false" }, h("b", { text: "v" + v.version }), h("span", { text: first.length < 5 ? v.notes[0] : first }), arrow), function () {
+          list.hidden = !list.hidden; row.setAttribute("aria-expanded", list.hidden ? "false" : "true");
+        });
+        add(dlg, [row, list]);
       });
       add(dlg, h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", "data-first": true, text: "關閉", onclick: closeDialog })));
     });
@@ -3006,7 +3117,7 @@
   function openQuick(kind, on) {
     if (kind) draft.quick = kind;
     if (draft.quick === "event" && !hasEvents()) draft.quick = "todo";
-    var day = on || (state.view === "day" ? state.day : S.today()), date = day, ev = { date: day, at: "" }, dayText = C.fmtRel(day, S.today());
+    var day = on || (state.view === "day" ? state.day : S.today()), picks = { date: day, at: "" }, said = { date: "", at: "" }, over = { date: false, at: false }, fixed = false, ev = { rem: undefined }, lead = null, line = null, when = null, dayText = C.fmtRel(day, S.today());
     openDialog("記一筆", function (dlg, api) {
       var ta = h("textarea", { class: "box-input", rows: "2", "data-first": true, "aria-label": "內容", value: draft.quickText });
       var pics = picBox(function () { return draft.quickPics; }, function (v) { draft.quickPics = v; }, ta), files = fileBox(function () { return draft.quickFiles; }, function (v) { draft.quickFiles = v; }, ta, pics), extra = h("span", { class: "extra" }, pics.button, files.button, iconBtn("form", "日誌範本", function () {
@@ -3032,13 +3143,39 @@
         ta.setAttribute("placeholder", event ? "什麼行程？例如「明天 10:00 看牙醫」" : todo ? "要做什麼？例如「" + W.smart + "」" : "做了什麼？也可以打 #" + W.tag + " 分類");
         ta.setAttribute("maxlength", String(event ? C.MAX.title : todo ? C.MAX.todo : C.MAX.text));
         ta.setAttribute("enterkeyhint", one ? "done" : "enter");
-        if (event) { add(more, [h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), dayTime(ev, null), talOn() ? h("p", { class: "say small", text: "Tallomi 的月曆也會有這個行程。金額請在 Tallomi 打。" }) : null]); return; }
-        if (todo) add(more, [h("label", { class: "lab", text: "哪一天" }), whenChips(function () { return date; }, function (v) { date = v; }, null)]);
+        lead = null; heard();
+        if (event) { add(more, [h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), (when = dayTime(picks, null, function (k) { over[k] = true; evPaint(); })), (line = dayStrip(function () { var x = goes(); return { date: x.date, at: x.at, lead: C.leadOf({ t: "event", at: x.at, rem: ev.rem }) }; })).el,
+          (lead = leadRow(function () { return { at: goes().at, rem: ev.rem }; }, function (n) { ev.rem = n; line.paint(); })).el, talOn() ? h("p", { class: "say small", text: "Tallomi 的月曆也會有這個行程。金額請在 Tallomi 打。" }) : null]); return; }
+        if (todo) add(more, [h("label", { class: "lab", text: "哪一天" }), (when = whenChips(function () { return goes().date; }, function (v) { picks.date = v; over.date = true; line.paint(); }, null)),
+          (line = dayStrip(function () { var x = goes(); return x.at ? x : {}; })).el]);
         else add(more, [h("label", { class: "lab", text: "種類（記在" + dayText + "）" }), kindChips(function () { return draft.noteKind; }, function (v) { draft.noteKind = v; })]);
+      }
+      // 字裡寫的日期、時間和下面選的，後動的那一個算（v0.45.0）：畫面上看到的就是會存的。每週、每月這種照字。
+      function heard() {
+        var got = draft.quick === "note" ? { got: null, date: "", at: "" } : C.heard(ta.value, S.today());
+        fixed = !!got.got && !!(got.got.rep || got.got.fix);
+        if (draft.quick === "event" ? fixed && got.got.rep === "day" : !got.got) got.date = "";
+        ["date", "at"].forEach(function (k) { if (got[k] !== said[k]) { said[k] = got[k]; if (got[k]) over[k] = false; } });
+      }
+      function goes() {
+        function one(k) { return over[k] && !(fixed && draft.quick === "todo") ? picks[k] : said[k] || picks[k]; }
+        if (draft.quick === "event") return { date: one("date"), at: one("at") };
+        return { date: one("date") || (said.at && !over.date ? S.today() : ""), at: said.at };
+      }
+      function evPaint() {
+        if (draft.quick === "note") return;
+        heard();
+        if (when) when.show(goes());
+        if (lead) lead.paint();
+        if (line) line.paint();
       }
       function submit() {
         if (done) return;
-        var text = ta.value, isEv = draft.quick === "event", got = isEv || draft.quick === "todo" ? C.readTodo(text, S.today()) : null, it = isEv ? C.makeEvent(C.readEvent(text, S.today(), ev), S.ctx()) : draft.quick === "todo" ? C.makeTodo(got ? { text: got.text, date: got.date || date, at: got.at, rep: got.rep, wd: got.wd, ev: got.ev, fix: got.fix } : { text: text, date: date }, S.ctx()) : C.makeNote({ text: text, pics: draft.quickPics, files: draft.quickFiles, kind: draft.noteKind, date: day }, S.ctx());
+        heard();
+        var text = ta.value, isEv = draft.quick === "event", at = goes(), got = isEv || draft.quick === "todo" ? C.readTodo(text, S.today()) : null;
+        var it = isEv ? C.makeEvent({ text: C.readEvent(text, S.today(), picks).text, date: at.date, at: at.at, rem: ev.rem }, S.ctx())
+          : draft.quick === "todo" ? C.makeTodo(got && (at.date || !got.at) ? { text: got.text, date: at.date, at: got.at, rep: got.rep, wd: got.wd, ev: got.ev, fix: got.fix } : { text: text, date: at.date }, S.ctx())
+          : C.makeNote({ text: text, pics: draft.quickPics, files: draft.quickFiles, kind: draft.noteKind, date: day }, S.ctx());
         if (!it) { ta.focus(); return; }
         done = true;
         (it.t !== "note" ? save([it]) : saveNote(it)).then(function () {
@@ -3047,12 +3184,12 @@
           closeDialog();
           T.tick();
           if (isEv && got && got.rep) toast("行程不會自己重複，先記了 " + C.fmtRel(it.date, S.today()) + " 這一次");
-          else if (got) sayWhen(it, text, isEv ? ev.date : date);
+          else if (got) sayWhen(it, text, picks.date);
           else if (isEv) toast(C.fmtRel(it.date, S.today()) + (it.at ? " " + it.at : "") + "　" + it.text.slice(0, 24));
           else toast(it.t === "todo" ? "已加到" + (it.date ? C.fmtRel(it.date, S.today()) : "沒排日期") + "的待辦" : "已記到" + dayText + "的日誌");
         }, function () { done = false; });
       }
-      ta.addEventListener("input", function () { draft.quickText = ta.value; grow(ta); });      // 關掉再打開，打到一半的字還在
+      ta.addEventListener("input", function () { draft.quickText = ta.value; grow(ta); evPaint(); });      // 關掉再打開，打到一半的字還在；時間也可以打在字裡
       ta.addEventListener("paste", function (e) {               // 待辦那一格貼進好幾行：改用「一次記好幾件」（以前會變成很長的一項）
         var t = e.clipboardData && e.clipboardData.getData ? String(e.clipboardData.getData("text/plain") || "") : "";
         if (draft.quick !== "todo" || t.trim().split(/\r?\n/).filter(function (l) { return l.trim(); }).length < 2) return;
@@ -3531,7 +3668,7 @@
       say("AI 程式", pc ? "你讓它讀這台電腦的檔案、看你的螢幕，它就可能看得到。不要把上面那個資料夾連給它，用 AI 操作電腦時先關掉 Daybook。" : "你把畫面截圖、匯出的檔案傳給它，它才看得到。"),
       talOn() ? say("你自己的 Tallomi", "兩邊只互相看得到行程的名稱、日期和時間；日誌、待辦、記事本不會過去，Tallomi 的金額也不會過來。要關掉：Tallomi 的設定 → 同步 → Daybook。") : null,
       say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。")));
-    var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body", text: "看是哪些人、怎麼預防" })), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
+    var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body" }, "看是哪些人、怎麼預防", icon("down"))), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
     add(box, [fold, body]);
     return box;
   }
@@ -3829,7 +3966,7 @@
       add(dlg, [input, say, others.length ? h("div", { class: "chips" }, h("span", { class: "by-label", text: "併到" }), others.slice(0, 12).map(function (x) {
         return h("button", { class: "chip", type: "button", "data-merge": x.name, text: x.name, onclick: function () { input.value = x.name; api.dirty(); read(); } });
       })) : null,
-        h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("button", { class: "btn primary", type: "button", text: "存起來", onclick: done }))]);
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "存起來", onclick: done }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
     });
   }
 
@@ -3887,8 +4024,7 @@
       drawMode();
       add(dlg, [h("p", { class: "say", text: "兩種加法：貼引用資料，或選 PDF（可以一次選好幾個；在這台裝置上讀出標題、架構和可能是重點的句子，不連網、不用 AI）。" }), ta, say,
         h("div", { class: "lit-mode" }, h("div", { class: "lit-label", text: "選了 PDF 以後" }), mode, modeSay),
-        h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "選 PDF", onclick: function () { pick.click(); } }), pick, h("span", { class: "grow" }),
-          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), ok)]);
+        h("div", { class: "acts" }, ok, h("button", { class: "btn", type: "button", text: "選 PDF", onclick: function () { pick.click(); } }), pick, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
     });
   }
 
@@ -4781,7 +4917,7 @@
     return page ? h("button", { class: "src", type: "button", "data-src": String(page), text: (supp ? "補充 p." : "p.") + page, "aria-label": "看原文（第 " + page + " 頁）", onclick: function (e) { e.stopPropagation(); openLitSource(p, text, page); } }) : null;
   }
   function readLines(p, text) {
-    return h("ul", { class: "read-list" }, String(text).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return h("li", {}, h("span", { text: x.text + " " }), srcChip(p, x.text, x.p, x.supp)); }));
+    return h("ul", { class: "read-list" }, String(text).split("\n").filter(function (l) { return l.trim(); }).map(function (l) { var x = C.litLine(l); return h("li", {}, h("span", null, C.quantities(x.text).map(function (y) { return y.q ? h("b", { class: "qty", text: y.t }) : doc.createTextNode(y.t); }), " "), srcChip(p, x.text, x.p, x.supp)); }));
   }
   function viewPaperRead(p, d) {
     var rows = h("div", { class: "rows read" }), plain = W.lit.plain || {}, any = false;
@@ -4848,14 +4984,13 @@
       input.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); take(); } });
       draw();
       add(dlg, [h("p", { class: "say small", text: "類別是你自己取的（例如照主題、照方法、照要用在哪裡）。清單可以照類別整理，每一類可以按「統整」。" }), input, box,
-        h("div", { class: "acts" }, known.length ? h("button", { class: "btn", type: "button", "data-recat": "1", text: "改名、合併", "aria-label": "改類別的名字、合併", onclick: function () { closeDialog(); openLitCats(); } }) : null,
-          h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
-          h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
             take();
             litFlush();
             litPut(p.id, function (x) { x.cat = on.join("、"); });
             closeDialog(); litEdit = null; render(true);
-          } }))]);
+          } }),
+          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("span", { class: "grow" }), known.length ? h("button", { class: "btn", type: "button", "data-recat": "1", text: "改名、合併", "aria-label": "改類別的名字、合併", onclick: function () { closeDialog(); openLitCats(); } }) : null)]);
     });
   }
 
@@ -4869,16 +5004,16 @@
         ins[k[0]] = el;
         add(dlg, h("label", { class: "field" }, h("span", { class: "say small", text: k[1] }), el));
       });
-      add(dlg, h("div", { class: "acts" }, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
-        h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
+      add(dlg, h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
           if (!ins.title.value.trim()) { toast("標題不能空白"); return; }
           litFlush();
           litPut(p.id, function (x) { keys.forEach(function (k) { x[k[0]] = ins[k[0]].value.replace(/\s+/g, " ").trim(); }); });
           closeDialog(); litEdit = null; render(true);
-        } })));
+        } }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog })));
     });
   }
 
+  var cubeUp = "";                                             // 剛讀完一遍的那一篇：立方體新亮的那一面跳一下
   function viewPaper() {
     var p = S.map[state.litId];
     if (!p || p.x || !C.isLit(p.id)) { state.litId = ""; return viewLit(); }
@@ -4888,7 +5023,8 @@
     litEdit.say = function (t) { saved.textContent = t; };
     var head = h("header", { class: "sheet-head lit-head" },
       h("div", { class: "head-main" },
-        h("button", { class: "btn small back", type: "button", text: "‹ " + W.lit.name, onclick: function () { litFlush(); go("#/lit"); } }),
+        h("span", { class: "lit-cube" + (cubeUp === p.id ? " up" + d.status : ""), role: "img", "aria-label": "讀到哪：" + (C.LIT_STATUS[d.status] || "還沒讀"), title: C.LIT_STATUS[d.status] || "還沒讀" }, crystal(X.cube(d.status), 24, 24, "mid")),
+        backBtn(W.lit.name, function () { litFlush(); go("#/lit"); }),
         h("h1", { class: "title paper", text: d.title || "（沒有標題）" }),
         h("p", { class: "subtitle", "data-by": "1", text: [whoShort(d.authors), d.journal, d.year].filter(Boolean).join("・") || "還沒有作者、期刊：按「改資料」補上" }),
         d.doi || d.arxiv ? h("p", { class: "subtitle small ids", text: [d.doi ? "DOI " + d.doi : "", d.arxiv ? "arXiv " + d.arxiv : ""].filter(Boolean).join("　") }) : null),
@@ -4925,7 +5061,7 @@
     })), h("p", { class: "say small", text: W.lit.pass[pass - 1] }))));
     C.LIT.filter(function (f) { return f.pass === pass; }).forEach(function (f) {
       if (f.id === "figs" && String(d.fields.figs || "").trim() && !figRaw[p.id]) { add(rows, figCells(p, d, saved)); return; }
-      var ta = h("textarea", { class: "box-input lit-field", rows: "2", "data-keep": "lit-" + f.id, "data-field": f.id, value: d.fields[f.id] || "", placeholder: (W.lit.ph && W.lit.ph[f.id]) || "", "aria-label": litName(f) });
+      var ta = h("textarea", { class: "box-input lit-field", rows: d.fields[f.id] ? "2" : "1", "data-keep": "lit-" + f.id, "data-field": f.id, value: d.fields[f.id] || "", placeholder: (W.lit.ph && W.lit.ph[f.id]) || "", "aria-label": litName(f) });
       ta.addEventListener("input", function () {
         grow(ta);
         litEdit.vals[f.id] = ta.value; litEdit.dirty = true; saved.textContent = "";
@@ -4943,7 +5079,7 @@
         var to = d.status >= pass ? pass - 1 : pass;
         litPut(p.id, function (x) { x.status = to; });
         if (to === pass && pass < 3) litPass[p.id] = pass + 1;
-        litEdit = null; render(true);
+        litEdit = null; cubeUp = to === pass ? p.id : ""; render(true); cubeUp = "";
         toast(to === pass ? (pass < 3 ? "記下來了：" + C.LIT_STATUS[pass] + "。接著是第 " + (pass + 1) + " 遍，要不要讀看你。" : "記下來了：精讀") : "改回「" + (C.LIT_STATUS[to] || "還沒讀") + "」");
       } })))));
     // 這一篇是補充資料、主文也在這裡：可以併到主文底下（v0.30.0）
@@ -5033,18 +5169,18 @@
       }
       drawCats();
       [span, title, org, text].forEach(function (el) { el.addEventListener("input", api.dirty); });
-      span.addEventListener("input", function () { when.textContent = cvWhen(span.value); });
+      var line = cvStrip(function () { return { id: it ? it.id : "", span: span.value }; });
+      span.addEventListener("input", function () { when.textContent = cvWhen(span.value); line.paint(); });
       function field(name, el, extra) { return h("label", { class: "field cv-field" }, h("span", { class: "say small", text: name }), el, extra || null); }
-      add(dlg, [field("期間（學期、年月都可以，民國或西元）", span, when), field("做了什麼", title), h("div", { class: "cv-field" }, h("span", { class: "say small", text: "類別（履歷上放在哪一段）" }), cats), field("單位", org), field("說明", text),
-        h("div", { class: "acts" }, it ? h("button", { class: "btn", type: "button", "data-cv-del": "1", text: "刪除", onclick: function () { closeDialog(); removeWithUndo(S.map[it.id] || it, "這一項"); render(true); } }) : null, h("span", { class: "grow" }),
-          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
-          h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
+      add(dlg, [field("期間（學期、年月都可以，民國或西元）", span, when), line.el, field("做了什麼", title), h("div", { class: "cv-field" }, h("span", { class: "say small", text: "類別（履歷上放在哪一段）" }), cats), field("單位", org), field("說明", text),
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "存起來", onclick: function () {
             if (!title.value.trim()) { toast("先寫做了什麼"); title.focus(); return; }
             var f = { title: title.value.replace(/\s+/g, " ").trim(), span: span.value.replace(/\s+/g, ""), cat: cat, org: org.value, text: text.value }, cur = it ? S.map[it.id] : null;
             var next = cur ? C.edit(cur, { title: f.title.slice(0, C.MAX.title), text: C.cvWrite(f) }, S.ctx()) : C.makeCv(f, S.ctx());
             if (next) save([next]);
             closeDialog(); render(true);
-          } }))]);
+          } }),
+          h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("span", { class: "grow" }), it ? h("button", { class: "btn danger", type: "button", "data-cv-del": "1", text: "刪除", onclick: function () { closeDialog(); removeWithUndo(S.map[it.id] || it, "這一項"); render(true); } }) : null)]);
     });
   }
   // ------------------------------------------------------------ 上鎖的空間（v0.37.0；使用者 2026-12-26 兩次確認過）
@@ -5147,7 +5283,7 @@
   function viewVault() {
     var parts = C.vaultParts(S.map), unlocked = vaultUnlocked(), rows = h("div", { class: "rows" });
     var head = h("header", { class: "sheet-head" },
-      h("div", { class: "head-main" }, h("button", { class: "btn small back", type: "button", text: "‹ 記事本", onclick: function () { go("#/book"); } }), h("h1", { class: "title", text: "上鎖的空間" }),
+      h("div", { class: "head-main" }, backBtn("記事本", function () { go("#/book"); }), h("h1", { class: "title", text: "上鎖的空間" }),
         h("p", { class: "subtitle", text: unlocked ? "解鎖了。5 分鐘沒動、離開這一頁、" + (T.coarse() ? "切到別的 App" : "視窗縮到最小") + "都會鎖回去。" : parts.items.length ? "鎖著，裡面有 " + parts.items.length + " 筆。" : "放密碼、門禁碼這類：在這台裝置上加密以後才存。" })),
       unlocked ? h("div", { class: "head-tools" }, h("button", { class: "btn", type: "button", "data-vault-lock": "1", text: "上鎖", onclick: function () { vaultLock(); } }),
         vault.step ? null : h("button", { class: "btn primary", type: "button", "data-vault-add": "1", text: "加一筆", onclick: function () { vault.step = "edit"; vault.form = { id: "" }; vault.show = {}; vault.msg = ""; render(true); } })) : null);
@@ -5325,13 +5461,19 @@
 
   function viewCv() {
     var list = C.cvs(S.items()), by = cvBy(), groups = C.cvArrange(list, by, cvCats());
+    var ranges = list.map(function (x) { return cvRange(C.cvRead(x).span); }).filter(Boolean).sort(function (a, b) { return b[0] - a[0]; });
+    var lo = Math.min.apply(null, ranges.map(function (x) { return x[0]; })), hi = Math.max.apply(null, ranges.map(function (x) { return x[1]; }).concat([lo + 1]));
+    function where(m) { return Math.max(0, Math.min(1, (m - lo) / (hi - lo))); }
+    function bar(span) {                                       // 每一項在全部的時間裡佔哪一段：上下對齊，看得出哪些重疊
+      var x = ranges.length > 1 ? cvRange(span) : null, el = x ? h("span", { class: "cv-bar", "aria-hidden": "true" }, h("i")) : null;
+      if (el) { el.firstChild.style.left = where(x[0]) * 100 + "%"; el.firstChild.style.width = (where(x[1]) - where(x[0])) * 100 + "%"; }
+      return el;
+    }
     var head = h("header", { class: "sheet-head" },
-      h("div", { class: "head-main" }, h("button", { class: "btn small back", type: "button", text: "‹ 記事本", onclick: function () { go("#/book"); } }), h("h1", { class: "title", text: W.cv.name }), h("p", { class: "subtitle", text: list.length ? "一共 " + list.length + " 項：排成履歷的樣子" : W.cv.say })),
+      h("div", { class: "head-main" }, backBtn("記事本", function () { go("#/book"); }), h("h1", { class: "title", text: W.cv.name }), h("p", { class: "subtitle", text: list.length ? "一共 " + list.length + " 項：排成履歷的樣子" : W.cv.say })),
       h("div", { class: "head-tools" }, h("button", { class: "btn primary", type: "button", "data-cv-add": "1", text: "加一項", onclick: function () { openCvEdit(null, {}); } })));
     dress(head, function () {
-      var at = function (m) { return +m.slice(0, 4) * 12 + +m.slice(5, 7); }, now = at(S.today()), l = list.map(function (x) { var p = C.cvSpan(C.cvRead(x).span); return p.ok ? [at(p.from), p.to ? at(p.to) + 1 : now] : null; }).filter(Boolean).sort(function (a, b) { return b[0] - a[0]; });
-      var lo = Math.min.apply(null, l.map(function (x) { return x[0]; })), hi = Math.max.apply(null, l.map(function (x) { return x[1]; }).concat([lo + 1]));
-      return X.spans(l.map(function (x) { return [Math.max(0, (x[0] - lo) / (hi - lo)), Math.min(1, (x[1] - lo) / (hi - lo))]; }), 420, 150);
+      return X.spans(ranges.map(function (x) { return [where(x[0]), where(x[1])]; }), 420, 150);
     }, "一條一項，照時間從左排到右；沒寫期間的不在上面。");
     var rows = h("div", { class: "rows" });
     var quick = h("input", { class: "line-input", type: "text", "data-keep": "cv-quick", "data-cv-quick": "1", placeholder: "打一行就好，例如：" + W.cv.ex, "aria-label": "加一項" + W.cv.name });
@@ -5353,7 +5495,7 @@
       g.items.forEach(function (r) {
         var notes = String(r.d.text || "").split("\n").map(function (l) { return l.replace(/^\s*[-・•]\s*/, "").trim(); }).filter(Boolean);
         var row = h("div", { class: "row cv tap", "data-id": r.it.id }, h("div", { class: "gut" }),
-          h("div", { class: "body" }, h("div", { class: "cv-line" }, h("span", { class: "cv-span", text: r.d.span || "（沒寫期間）" }),
+          h("div", { class: "body" }, h("div", { class: "cv-line" }, h("span", { class: "cv-span" }, h("span", { text: r.d.span || "（沒寫期間）" }), bar(r.d.span)),
             h("span", { class: "cv-main" }, h("span", { class: "title-line", text: r.d.title || "（沒有寫）" }), r.d.org ? h("span", { class: "cv-org", text: r.d.org }) : null, by === "time" && r.d.cat ? h("span", { class: "cat", text: r.d.cat }) : null)),
             notes.length ? h("ul", { class: "cv-notes" }, notes.map(function (n) { return h("li", { text: n }); })) : null));
         add(rows, tap(row, function () { openCvEdit(r.it, {}); }));

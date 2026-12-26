@@ -39,8 +39,8 @@
   }
 
   /** 待辦：蜂巢晶格。t = { late, open, done }（幾項）。中間先放逾期的，再來還沒做的（空心），外圈是最近做完的（實心）。 */
-  function todos(t, w, h) {
-    var p = pack(), r = 13, l = sites(w * .79, h * .5, r, w, h), i = 0, cap = Math.min(l.length, 70), k;
+  function todos(t, w, h, up) {                                // up：手機的按鈕在下面排成一排，中心往上移一點才不會被蓋到
+    var p = pack(), r = 13, l = sites(w * .79, h * (up ? .39 : .5), r, w, h), i = 0, cap = Math.min(l.length, 70), k;
     for (k = 0; k < t.late && i < cap; k++, i++) p.add(hex(l[i][0], l[i][1], r * .86), "l", .9, { k: 0 });
     for (k = 0; k < t.open && i < cap; k++, i++) { p.add(hex(l[i][0], l[i][1], r * .8), "m", 1, { s: 1, w: 2.2, k: 1 }); p.add(hex(l[i][0], l[i][1], r * .8), "m", .1, { k: 1 }); }
     for (k = 0; k < t.done && i < cap; k++, i++) p.add(hex(l[i][0], l[i][1], r * .86), "g", k < 12 ? .92 : k < 30 ? .62 : .36, { k: 2 + Math.min(3, Math.floor(k / 12)) });
@@ -115,8 +115,8 @@
   }
 
   /** 一週：七個波。days = [{ n: 還沒做, done }]（星期一到日），now 是今天第幾天（不在這週 → -1）。 */
-  function wave(days, now, w, h) {
-    var p = pack(), x0 = w * .5, step = (w - 26 - x0) / 6, base = h * .8, top = h * .62, big = Math.max(4, Math.max.apply(null, days.map(function (d) { return d.n + d.done; })));
+  function wave(days, now, w, h, up) {                         // up：手機的按鈕排成兩排，波往上移才不會被蓋到
+    var p = pack(), x0 = w * .5, step = (w - 26 - x0) / 6, base = h * (up ? .45 : .8), top = h * (up ? .36 : .62), big = Math.max(4, Math.max.apply(null, days.map(function (d) { return d.n + d.done; })));
     function line(f) {
       var d = "", x, i, y;
       for (x = x0 - step * .9; x <= w + 2; x += 6) {
@@ -161,17 +161,19 @@
   }
 
   /** 樣品自己的形狀：撕下來的薄片（邊都是 60 度的倍數），名字一樣就一樣；裡面一圈一圈是台階，紀錄越多越多層。 */
-  function flake(name, n, w, h) {
+  function flake(name, n, w, h, where) {                       // where："mid" 放在正中間（樣品的封面）、"narrow" 手機的頁首（小一點、再靠右，才不會疊到字）；沒有就是電腦的頁首
+    var mid = where === "mid", box = mid ? [.5, .36, .38] : where === "narrow" ? [.82, .135, .36] : [.79, .17, .42];
     var p = pack(), v = [0, 1, 2, 3].map(function (i) { return .55 + Z.hash(name + "/" + i) * .75; }), side = [v[0], v[1], v[2], v[3], v[0] + v[1] - v[3], v[1] + v[2] + v[3] - v[0] - v[1] + 0];
     side[4] = Math.max(.25, v[0] + v[1] - v[3]); side[3] = v[0] + v[1] - side[4]; side[5] = Math.max(.25, v[1] + v[2] - side[4]); side[2] = side[4] + side[5] - v[1];      // 六條邊接得起來
     var x = 0, y = 0, pts = [], turn = Z.hash(name + "/turn") * 60, i, cx, cy, big = 0;
     for (i = 0; i < 6; i++) { pts.push([x, y]); var a = Math.PI / 180 * (60 * i + turn); x += side[i] * Math.cos(a); y += side[i] * Math.sin(a); }
     cx = pts.reduce(function (s, q) { return s + q[0]; }, 0) / 6; cy = pts.reduce(function (s, q) { return s + q[1]; }, 0) / 6;
-    pts = pts.map(function (q) { big = Math.max(big, Math.abs(q[1] - cy) / (h * .42), Math.abs(q[0] - cx) / (w * .17)); return [q[0] - cx, q[1] - cy]; });
+    pts = pts.map(function (q) { big = Math.max(big, Math.abs(q[1] - cy) / (h * box[2]), Math.abs(q[0] - cx) / (w * box[1])); return [q[0] - cx, q[1] - cy]; });
     var layers = Math.max(1, Math.min(6, 1 + Math.floor(Math.sqrt(n || 0)))), dx = (Z.hash(name + "/dx") - .5) * 26, dy = (Z.hash(name + "/dy") - .5) * 16;
-    sites(w * .79, h * .5, 9, w, h).forEach(function (q) { if (q[0] > w * .5) p.add(dot(q[0], q[1], 1), "n", 1); });
+    var x0 = w * box[0];
+    if (!mid) sites(x0, h * .5, 9, w, h).forEach(function (q) { if (q[0] > w * .5) p.add(dot(q[0], q[1], 1), "n", 1); });
     for (i = 0; i < layers; i++) {
-      var z = 1 - i / (layers + .6), at = pts.map(function (q) { return [w * .79 + q[0] / big * z + dx * (1 - z), h * .5 + q[1] / big * z + dy * (1 - z)]; });
+      var z = 1 - i / (layers + .6), at = pts.map(function (q) { return [x0 + q[0] / big * z + dx * (1 - z), h * .5 + q[1] / big * z + dy * (1 - z)]; });
       p.add(poly(at), "g", i ? .3 : .34, { k: i }); p.add(poly(at), "m", .7, { s: 1, w: 1, k: i });
     }
     return p.done();
@@ -197,20 +199,83 @@
     return p.done();
   }
 
+  /** 立方體的三個面。(x, y) 是中心，r 是半徑。 */
+  function faces(x, y, r) {
+    var c = [x, y], v = [0, 1, 2, 3, 4, 5].map(function (i) { var a = Math.PI / 180 * (60 * i - 90); return [x + r * Math.cos(a), y + r * Math.sin(a)]; });
+    return [[v[0], v[1], c, v[5]], [v[5], c, v[3], v[4]], [c, v[1], v[2], v[3]]].map(poly);
+  }
   /** 讀到哪：一個立方體的三個面，掃過、讀懂、精讀各亮一面（24 × 24）。 */
   function cube(s) {
-    var c = [12, 12], v = [[12, 2.2], [20.5, 7.1], [20.5, 16.9], [12, 21.8], [3.5, 16.9], [3.5, 7.1]], p = pack();
-    [[v[0], v[1], c, v[5]], [v[5], c, v[3], v[4]], [c, v[1], v[2], v[3]]].forEach(function (f, i) { if (i < s) p.add(poly(f), "g", [.5, .75, 1][i]); p.add(poly(f), "m", i < s ? 1 : .45, { s: 1, w: 1.5 }); });
+    var p = pack();
+    faces(12, 12, 9.8).forEach(function (f, i) { if (i < s) p.add(f, "g", [.5, .75, 1][i], { k: i + 1 }); p.add(f, "m", i < s ? 1 : .45, { s: 1, w: 1.5 }); });
     return p.done();
   }
 
-  /** 記事卡片上面的小圖（140 × 46）：步驟是一串節點、表格是格子、其他是幾行字。 */
-  function mini(kind, n) {
+  /** 照著做的步驟：一步一格排成一片，做完的填滿、下一步那一格線粗一點。on = [做完沒有]，wide 最寬多少，pop 剛剛按的那一步。→ { list, w, h } */
+  function chain(on, wide, pop) {
+    on = on.slice(0, 200);
+    var n = on.length, r = n > 90 ? 7 : n > 36 ? 9 : n > 10 ? 12 : 15, dx = r * S3, per = Math.max(3, Math.floor((wide - 4) / dx - .5)), rows = Math.ceil(n / per), next = on.indexOf(false), p = pack();
+    on.forEach(function (did, i) {
+      var row = Math.floor(i / per), c = hex(2 + dx * (i % per + .5 + (row & 1) / 2), 2 + r + row * r * 1.5, r * .88);
+      if (did) p.add(c, "g", 1, { k: i === pop ? 1 : 0 });
+      else if (i === next) { p.add(c, "m", .16); p.add(c, "m", 1, { s: 1, w: 2 }); }
+      else p.add(c, "n", 1, { s: 1, w: 1.4 });
+    });
+    return { list: p.done(), w: Math.ceil(4 + dx * (Math.min(n, per) + (rows > 1 ? .5 : 0))), h: Math.ceil(4 + r * (2 + 1.5 * (rows - 1))) };
+  }
+
+  /** 一條時間線（一天、一個月、幾年都用它）。ticks = [0–1]；marks = [{ at, to }] 別的；me = { at, to, lead } 正在改的那一個（還沒選 → null）。 */
+  function strip(ticks, marks, me, w, h) {
+    var p = pack(), y = h / 2;
+    function X(v) { return r1(12 + (w - 24) * Math.max(0, Math.min(1, v))); }
+    p.add("M12 " + y + "H" + (w - 12), "n", 1, { s: 1, w: 3 });
+    ticks.slice(0, 60).forEach(function (t) { p.add("M" + X(t) + " " + (y + 7) + "v5", "n", 1, { s: 1, w: 1.4 }); });
+    marks.slice(0, 60).forEach(function (m) {
+      if (m.to > m.at) p.add("M" + X(m.at) + " " + y + "H" + X(m.to), "m", .38, { s: 1, w: 6 });
+      else { p.add(hex(X(m.at), y, 5.6), "p", 1); p.add(hex(X(m.at), y, 5.6), "m", .6, { s: 1, w: 1.7 }); }
+    });
+    if (!me) return p.done();
+    if (me.lead > 0) { p.add("M" + X(me.at - me.lead) + " " + y + "H" + X(me.at), "m", 1, { s: 1, w: 3, k: 1 }); p.add(dot(X(me.at - me.lead), y, 3.6), "m", 1, { k: 1 }); }
+    if (me.to > me.at) p.add("M" + X(me.at) + " " + y + "H" + X(me.to), "g", 1, { s: 1, w: 11, k: 1 });
+    else { p.add(hex(X(me.at), y, 12), "p", 1, { k: 1 }); p.add(hex(X(me.at), y, 10), "g", 1, { k: 2 }); }
+    return p.done();
+  }
+
+  /** 空的那一頁：以後會長成什麼樣子（虛線）、第一顆種子（亮的）。kind 是哪一頁；n：日誌是今天星期幾（0＝星期一）、每月固定是今天幾號。 */
+  function seed(kind, w, h, n) {
+    var p = pack(), cx = w / 2, cy = h / 2, part = w / 1.56;                  // 別的形狀的中心在 78% 的地方
+    function ghost(d, solid) { p.add(d, "n", 1, { s: 1, w: solid ? 1.2 : 1.6, k: solid ? 5 : 6 }); }
+    if (kind === "monthly") return dial(31, 0, [{ day: n || 1 }], part, h);
+    if (kind === "todos" || kind === "done") {
+      sites(cx, cy, 14, w, h).slice(0, 19).forEach(function (q, i) { if (i < (kind === "done" ? 7 : 1)) p.add(hex(q[0], q[1], 12.3), "g", i ? .8 : 1, { k: 2 }); else ghost(hex(q[0], q[1], 11.6)); });
+    } else if (kind === "journal") {
+      for (var c = 0; c < 11; c++) for (var row = 0; row < 7; row++) {
+        var x = cx + (c - 5.25 + (row & 1) / 2) * 8.6 * S3, y = cy + (row - 3) * 12.9, last = c === 10;
+        if (last && row > n) continue;
+        if (last && row === n) { p.add(hex(x, y, 7.6), "g", 1, { k: 2 }); p.add(hex(x, y, 10.6), "m", 1, { s: 1, w: 1.6, k: 3 }); } else ghost(hex(x, y, 5.6), true);
+      }
+    } else if (kind === "lit") {
+      [-1, 0, 1].forEach(function (i) { faces(cx + i * 66, cy, 30).forEach(function (f, k) { if (i < 0 && !k) p.add(f, "g", 1, { k: 2 }); ghost(f); }); });
+    } else if (kind === "samples") {
+      var l = flake("seed", 9, w, h, "mid").filter(function (s) { return s.c === "m"; });
+      l.forEach(function (s, i) { if (i === l.length - 1) p.add(s.d, "g", 1, { k: 2 }); else ghost(s.d); });
+    } else {
+      cluster([{ n: 900 }, { n: 300 }, { n: 200 }, { n: 60 }, { n: 60 }], part, h - 12).forEach(function (s) { if (s.s) ghost(s.d); });
+      cluster([{ n: 0 }], part, h * .8).forEach(function (s) { p.add(s.d.replace(/([\d.-]+) ([\d.-]+)/g, function (_all, a, b) { return a + " " + r1(+b + h * .2 - 12); }), s.c, s.o, { s: s.s, w: s.w, k: 2 }); });
+    }
+    return p.done();
+  }
+
+  /** 記事卡片上面的小圖（140 × 46）：步驟是一串節點（今天做到一半的：做完的填滿、還沒做的空心）、表格是格子、其他是幾行字。 */
+  function mini(kind, n, done) {
     var p = pack(), i, j;
     if (kind === "sop") {
-      n = Math.max(2, Math.min(7, n));
-      p.add("M16 23H" + (16 + (n - 1) * 18), "m", .5, { s: 1, w: 1.6 });
-      for (i = 0; i < n; i++) p.add(hex(16 + i * 18, 23, 7), "g", r1((1 - i * .1) * 10) / 10);
+      var c = Math.max(2, Math.min(7, n)), f = done ? Math.max(1, Math.min(done < n ? c - 1 : c, Math.round(done / n * c))) : 0;
+      p.add("M16 23H" + (16 + (c - 1) * 18), "m", .5, { s: 1, w: 1.6 });
+      for (i = 0; i < c; i++) {
+        if (!done || i < f) p.add(hex(16 + i * 18, 23, 7), "g", done ? 1 : r1((1 - i * .1) * 10) / 10);
+        else { p.add(hex(16 + i * 18, 23, 7), "p", 1); p.add(hex(16 + i * 18, 23, 6.4), "m", .6, { s: 1, w: 1.6 }); }
+      }
     } else if (kind === "par") {
       n = Math.max(2, Math.min(4, n));
       for (i = 0; i < n; i++) for (j = 0; j < 6; j++) p.add("M" + (9 + j * 20) + " " + (23 - n * 4.5 + i * 9.5) + "h17v6.500h-17Z", "g", i ? (j ? .3 : .55) : .95);
@@ -218,5 +283,5 @@
     return p.done();
   }
 
-  return { todos: todos, year: year, spots: spots, stack: stack, cluster: cluster, wave: wave, dial: dial, spans: spans, flake: flake, lock: lock, twist: twist, cube: cube, mini: mini };
+  return { todos: todos, year: year, spots: spots, stack: stack, cluster: cluster, wave: wave, dial: dial, spans: spans, flake: flake, lock: lock, twist: twist, cube: cube, mini: mini, chain: chain, strip: strip, seed: seed };
 });

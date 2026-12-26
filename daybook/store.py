@@ -27,6 +27,7 @@ import datetime
 import glob
 import hashlib
 import json
+import math
 import os
 import re
 import secrets
@@ -36,7 +37,7 @@ import time
 
 from . import files
 
-FORMAT = 11                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）
+FORMAT = 12                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
@@ -44,6 +45,7 @@ PREFIX, SUFFIX = "daybook-", ".jsonl"
 TYPES = ("todo", "note", "page", "event")
 KINDS = ("log", "exp", "idea", "meet", "lit")
 REPS = ("day", "week", "month")
+LEADS, LEAD = (0, 10, 60, -1), 10          # 行程提早幾分鐘提醒（和 core.js 的一樣）
 MAX_TODO, MAX_TEXT, MAX_TITLE, MAX_BY, MAX_TAGS, MAX_CAP = 500, 20000, 120, 40, 20, 200
 DAY_MS = 86400000
 _ID = re.compile(r"^[a-z0-9]{8,32}$")
@@ -174,6 +176,16 @@ def _wd(raw, date):
     return "" if s == str(datetime.date.fromisoformat(date).isoweekday()) else s
 
 
+def event_due(it, now):
+    """這個行程現在該不該提醒：該 → 還有幾分鐘開始（0 以下＝開始了），不該 → None。開始超過 30 分鐘就不說了。和 core.js 的 eventDue 一樣。"""
+    lead = it.get("rem", LEAD)
+    if lead < 0 or not it.get("at"):
+        return None
+    start = datetime.datetime.strptime(it["date"] + " " + it["at"], "%Y-%m-%d %H:%M")
+    left = math.ceil((start - datetime.datetime.fromtimestamp(now)).total_seconds() / 60)
+    return left if -30 < left <= lead else None
+
+
 def clean(raw):
     """檔案裡、畫面送來的一個項目 → 整理好的 dict；看不懂的回 None。畫面那邊（core.js 的 clean）會再整理一次。"""
     if not isinstance(raw, dict):
@@ -237,6 +249,8 @@ def clean(raw):
         out.update(text=text, date=date, tags=[])
         if isinstance(raw.get("at"), str) and _HM.match(raw["at"]):
             out["at"] = raw["at"]
+            if type(raw.get("rem")) is int and raw["rem"] in LEADS and raw["rem"] != LEAD:
+                out["rem"] = raw["rem"]                    # 提早幾分鐘提醒：10 是預設，不用記；-1＝不提醒
     else:
         title = _s(raw.get("title"), MAX_TITLE).strip()
         text = _s(raw.get("text"), MAX_TEXT)
@@ -601,6 +615,13 @@ class Store:
             out = [it for it in self.map.values() if not it.get("x") and it["t"] == "todo" and not it.get("done")
                    and it.get("date") == today and it.get("at") and it["at"] <= hm]
         return sorted(out, key=lambda it: (it["at"], it["c"]))
+
+    def coming(self, now) -> list:
+        """現在該提醒的行程 [(還有幾分鐘, 行程)]（早的在前）。now：time.time()。半夜的行程，提醒可能落在前一天，所以不能只看今天。"""
+        with self._lock:
+            events = [it for it in self.map.values() if not it.get("x") and it["t"] == "event" and it.get("at")]
+        out = [(event_due(it, now), it) for it in events]
+        return sorted((x for x in out if x[0] is not None), key=lambda x: (x[1]["date"], x[1]["at"], x[1]["c"]))
 
     def notes(self, first="", last="", tag="") -> list:
         """這段日期（含頭尾）的日誌，照時間排；tag：只要內容有 #tag 的（不分大小寫）。"""

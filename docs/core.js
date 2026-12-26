@@ -22,7 +22,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 11;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）
+  var FORMAT = 12;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）
   var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -75,6 +75,18 @@
     var last = new Date(t.getFullYear(), t.getMonth() + 1, 0, 12).getDate();
     t.setDate(Math.min(day, last));
     return ymd(t);
+  }
+
+  /** 行程提早幾分鐘提醒：沒選過的是 10 分鐘；-1＝不提醒。 */
+  var LEADS = [0, 10, 60, -1], LEAD = 10;
+  function leadOf(it) { return it.t !== "event" || !it.at ? -1 : LEADS.indexOf(it.rem) >= 0 ? it.rem : LEAD; }
+  /** 這個行程現在該不該提醒：該 → 還有幾分鐘開始（0 以下＝開始了），不該 → null。開始超過 30 分鐘就不說了。now 是 Date（半夜的行程，提醒可能落在前一天）。 */
+  function eventDue(it, now) {
+    var lead = leadOf(it), d, left;
+    if (lead < 0 || it.x) return null;
+    d = parseYmd(it.date); d.setHours(+it.at.slice(0, 2), +it.at.slice(3), 0, 0);
+    left = Math.ceil((d.getTime() - now.getTime()) / 60000);
+    return left <= lead && left > -30 ? left : null;
   }
 
   function diffMin(a, b) { return (+b.slice(0, 2) * 60 + +b.slice(3)) - (+a.slice(0, 2) * 60 + +a.slice(3)); }      // "09:30" → "10:00" 是 30
@@ -308,6 +320,7 @@
       if (!o.text || !isYmd(raw.date)) return null;
       o.date = raw.date;
       if (isHm(raw.at)) o.at = raw.at;
+      if (o.at && LEADS.indexOf(raw.rem) >= 0 && raw.rem !== LEAD) o.rem = raw.rem;                 // 提早幾分鐘提醒：10 是預設，不用記；-1＝不提醒
       o.tags = [];
     } else {
       o.title = str(raw.title, MAX.title).trim();
@@ -379,7 +392,7 @@
   }
 
   function makeEvent(f, ctx) {
-    return clean(stamp({ id: newId(), t: "event", c: ctx.now, text: f.text, date: f.date, at: f.at }, null, ctx));
+    return clean(stamp({ id: newId(), t: "event", c: ctx.now, text: f.text, date: f.date, at: f.at, rem: f.rem }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -901,6 +914,26 @@
       out.push({ text: x.name, date: x.date, to: x.to || "", at: first ? x.time || "" : "", end: first ? x.end || "" : "", from: "tallomi" });
     });
     return out.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.text < b.text ? -1 : a.text > b.text ? 1 : 0; });
+  }
+
+  /** 那一天有寫時間的（v0.45.0）：還沒做的待辦（會重複到那天的也算）、行程、Tallomi 的。[{ at, end, text, t }]，照時間。skip 是正在改的那一個。 */
+  function dayTimes(items, more, day, skip) {
+    var out = [];
+    items.forEach(function (it) {
+      if (it.t !== "todo" || it.done || !it.at || !it.date || it.id === skip || it.date > day) return;
+      if (it.date === day || it.rep === "day" || comingDates(it, day, day).length) out.push({ at: it.at, end: "", text: it.text, t: "todo" });
+    });
+    dayEvents(items, more, day).forEach(function (e) { if (e.at && !(e.it && e.it.id === skip)) out.push({ at: e.at, end: e.end || "", text: e.text, t: "event" }); });
+    return out.sort(function (a, b) { return a.at < b.at ? -1 : a.at > b.at ? 1 : a.text < b.text ? -1 : a.text > b.text ? 1 : 0; });
+  }
+  /** 這個時間和誰靠得太近（30 分鐘以內，或正好在它的時間裡）：最近的那一個 { text, gap 差幾分鐘, inside }；沒有 → null。 */
+  function clash(list, at) {
+    var best = null;
+    list.forEach(function (x) {
+      var gap = Math.abs(diffMin(x.at, at)), inside = !!x.end && x.at < at && at < x.end;
+      if ((gap < 30 || inside) && (!best || (inside && !best.inside) || (inside === best.inside && gap < best.gap))) best = { text: x.text, gap: gap, inside: inside };
+    });
+    return best;
   }
 
   /** Tallomi 的行程，再檢查一次（從電腦來的、手機存著的）：看不懂的丟掉。 */
@@ -1566,6 +1599,20 @@
     var m = /\s*〔(補充 )?p\.(\d+)(・自動)?〕\s*$/.exec(String(l || ""));
     return { text: (m ? l.slice(0, m.index) : String(l || "")).replace(/^\s*-\s+/, "").trim(), p: m ? Number(m[2]) : 0, auto: !!(m && m[3]), supp: !!(m && m[1]) };
   }
+  /** 一句話裡「數字加單位」的地方（重點整理用粗體標出來，方便掃過去）：→ [{ t, q }]，接起來和原本一字不差。只標，不換算、不改字。 */
+  var QTY = /[-−±~≈<>≤≥]?\d+(?:[.,]\d+)*(?:\s?[-–~～±]\s?\d+(?:\.\d+)?)?(?:\s?[×x]\s?10\s?\^?[-−]?\d+)?\s?(?:cm(?:\^?[-−]\d|[⁻¹²³]+)|[nμµ]?m²|[mnpfkcMGTuμµ]?(?:eV|Hz|Pa|Ω|V|A|K|T|W|F|m|s)|Å|°C|°|%|％|mTorr|Torr|mbar|sccm|min|h)(?![A-Za-z0-9])/g;
+  function quantities(text) {
+    var s = String(text || ""), out = [], last = 0, m, before, single;
+    QTY.lastIndex = 0;
+    while ((m = QTY.exec(s))) {
+      before = s.slice(0, m.index); single = /\d\s?[AKTVWFms]$/.test(m[0]);
+      if (/[A-Za-z0-9_#.\/]$/.test(before) || /(?:fig|figs|figure|table|ref|eq|圖|表|第)\.?\s*$/i.test(before) || (single && /^(?:19|20)\d\d\s/.test(m[0]))) continue;      // 編號、圖號、年份後面接名字縮寫的不算
+      if (m.index > last) out.push({ t: s.slice(last, m.index), q: false });
+      out.push({ t: m[0], q: true }); last = m.index + m[0].length;
+    }
+    if (last < s.length || !out.length) out.push({ t: s.slice(last), q: false });
+    return out;
+  }
   /**
    * 在 PDF 的段落裡找這一句的原文：→ { p, before, hit, after }（那一段，hit 是這一句）；找不到 → null。
    * 先找一模一樣的，再找開頭 60 個字一樣的（筆記可能被截短、或後面改過）。page：先找那一頁。
@@ -2024,16 +2071,19 @@
       if (date < today) { n = readDate((+today.slice(0, 4) + 1) + date.slice(4), today); if (diffDays(date, today) > 60 && n) date = n; }
       s = s.slice(m[0].length);
     }
-    m = /^(早上|上午|中午|下午|傍晚|晚上)?\s*(?:(\d{1,2})[:：](\d{2})(?!\d)|(\d{1,2}|十[一二]?|[一二兩三四五六七八九])點(半|(\d{1,2})分)?)\s*/.exec(s);
+    m = /^(早上|上午|中午|下午|傍晚|晚上)?\s*(?:(\d{1,2})[:：](\d{2})(?!\d)|(\d{1,2}|十[一二]?|[一二兩三四五六七八九])(\s?)點(半|\s?(\d{1,2})\s?分(?!鐘))?)/.exec(s);
     if (m) {
+      var tail = s.slice(m[0].length), rest = tail.replace(/^\s+/, ""), sure = !!(m[1] || date);          // 前面有「下午」「明天」就一定是時間
       h = m[2] !== undefined ? +m[2] : CN[m[4]] || +m[4];
-      mi = m[3] !== undefined ? +m[3] : m[5] === "半" ? 30 : +(m[6] || 0);
+      mi = m[3] !== undefined ? +m[3] : m[6] === "半" ? 30 : +(m[7] || 0);
       if (m[1] === "晚上" && h === 12) h = 99;                 // 半夜 12 點算哪一天說不準：不猜
       else if (/下午|傍晚|晚上/.test(m[1] || "") && h < 12) h += 12;
       else if (m[1] === "中午" && h < 3) h += 12;
       else if (!m[1] && m[4] !== undefined && h >= 1 && h <= 6) h += 12;      // 「3 點」多半是下午；加進去時會說排在幾點
       n = ("0" + h).slice(-2) + ":" + ("0" + mi).slice(-2);
-      if (isHm(n) && !/^(的|多|左右|前|後|到|[-–~～])/.test(s.slice(m[0].length))) { at = n; date = date || today; s = s.slice(m[0].length); }
+      // 「4 點量測」「四點探針」不是時間；「3 點水」這種中間有空格、後面又黏著字的，沒有「下午」就不猜
+      if (m[4] !== undefined && !sure && ((m[5] && /^\S/.test(tail)) || /^(量測|測量|探針|接觸|接法|彎曲|式|法)/.test(rest))) n = "";
+      if (isHm(n) && !/^(的|多|左右|前|後|到|[-–~～])/.test(rest)) { at = n; date = date || today; s = rest; }
     }
     s = s.replace(/^[\s，,：:、]+/, "");
     if ((!date && !at && !rep) || !s || /^的/.test(s)) return null;
@@ -2077,10 +2127,24 @@
 
   /** 行程打的字：「明天 10:00 看牙醫」。沒寫哪一天的（「14:00 組會」）用選好的那一天，不是今天。pick = { date, at }。 */
   function readEvent(text, today, pick) {
-    var got = readTodo(text, today), next;
-    if (!got) return { text: text, date: /^\s*今[天晚日]/.test(text) ? today : pick.date, at: pick.at };
-    next = got.date === today && !/^\s*今[天晚日]/.test(text) ? readTodo(text, addDays(today, 1)) : null;      // 換一天看：跟著變的就是沒寫
-    return { text: got.text, date: next && next.date === addDays(today, 1) ? pick.date : got.date || pick.date, at: got.at || pick.at };
+    var x = heard(text, today), got = x.got;
+    if (!got) return { text: text, date: x.date || pick.date, at: pick.at };
+    return { text: got.text, date: got.rep === "day" ? pick.date : x.date || pick.date, at: got.at || pick.at };
+  }
+  /** 字裡講了哪一天、幾點：→ { got（readTodo 的結果或 null）, date, at }，沒講的是空的。只寫時間的（「15:00 組會」）不算講了哪一天。 */
+  function heard(text, today) {
+    var got = readTodo(text, today), now = /^\s*今[天晚日]/.test(text), next;
+    if (!got) return { got: null, date: now ? today : "", at: "" };
+    next = got.date === today && !got.rep && !now ? readTodo(text, addDays(today, 1)) : null;      // 換一天看：跟著變的就是沒寫
+    return { got: got, date: next && next.date === addDays(today, 1) ? "" : got.date || "", at: got.at || "" };
+  }
+  /** 在哪一天的格子裡打的待辦（day 可以是空的）：只寫時間的放在那一天，不是今天。看不懂 → null（照打的字）。 */
+  function readTodoOn(text, today, day) {
+    var x = heard(text, today), out = {}, k;
+    if (!x.got) return null;
+    for (k in x.got) out[k] = x.got[k];
+    out.date = x.date || day || (x.at ? today : "");
+    return out;
   }
 
   /** 以前的今天：一年前、半年前、一個月前、一週前，找到第一個有寫日誌的。回傳 { say, date, note } 或 null。 */
@@ -2106,18 +2170,18 @@
   return {
     nextFix: nextFix, monthDay: monthDay, shiftMonth: shiftMonth, monthly: monthly, settleAuto: settleAuto, guessGrp: guessGrp, fmtAmt: fmtAmt, readAmt: readAmt,
     links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
-    setWords: setWords, readTodo: readTodo, lookBack: lookBack, daysWritten: daysWritten,
+    setWords: setWords, readTodo: readTodo, heard: heard, readTodoOn: readTodoOn, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
-    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
+    LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, quantities: quantities, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
     litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, VAULT_TITLE: VAULT_TITLE, isVault: isVault, isVaultKey: isVaultKey, vaultNewId: vaultNewId, makeVaultKey: makeVaultKey, makeVaultItem: makeVaultItem, vaultParts: vaultParts, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
-    ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
+    ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, leadOf: leadOf, eventDue: eventDue, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, dayTimes: dayTimes, clash: clash, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, pages: pages, search: search, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown

@@ -47,6 +47,33 @@ class ReminderTest(unittest.TestCase):
         self.assertEqual(r.check(self.store, self.at("16:05")), ["16:00　換液氮"])
         self.assertEqual(r.check(self.store, self.at("08:00", "2036-03-13")), ["08:00　明天的"])
 
+    def event(self, n, text, **kw):
+        return dict({"id": f"evevevev{n:04d}", "t": "event", "u": 1000 + n, "by": "m-1", "c": 1, "text": text, "date": "2036-03-12", "at": "14:00"}, **kw)
+
+    def test_events_are_told_ahead(self):
+        self.store.put([self.event(1, "組會"), self.event(2, "校外教學", at="16:00", rem=60), self.event(3, "不用說的", at="14:00", rem=-1), self.event(4, "整天的", at="")])
+        r = remind.Reminder(self.path)
+        self.assertEqual(r.check(self.store, self.at("13:49")), [])
+        self.assertEqual(r.check(self.store, self.at("13:50")), ["14:00　組會（還有 10 分鐘）"])
+        self.assertEqual(r.check(self.store, self.at("13:55")), [])
+        self.assertEqual(remind.Reminder(self.path).check(self.store, self.at("13:58")), [])       # 程式重開也不會再說
+        self.assertEqual(r.check(self.store, self.at("15:00")), ["16:00　校外教學（還有 1 小時）"])
+        self.store.put([self.event(2, "校外教學", u=9000, at="16:00", rem=0)])                       # 改成準時：到時候再說一次
+        self.assertEqual(r.check(self.store, self.at("15:30")), [])
+        self.assertEqual(r.check(self.store, self.at("16:00")), ["16:00　校外教學（開始了）"])
+
+    def test_a_meeting_after_midnight_is_told_once_the_evening_before(self):
+        self.store.put([self.event(1, "跨國會議", date="2036-03-13", at="00:30", rem=60)])
+        r = remind.Reminder(self.path)
+        self.assertEqual(r.check(self.store, self.at("23:30")), ["00:30　跨國會議（還有 1 小時）"])
+        self.store.put([todo(9, "半夜的待辦", date="2036-03-13", at="00:05")])
+        self.assertEqual(r.check(self.store, self.at("00:06", "2036-03-13")), ["00:05　半夜的待辦"])      # 過了十二點，清舊紀錄時不能忘記已經說過的
+        self.assertEqual(r.check(self.store, self.at("00:20", "2036-03-13")), [])
+
+    def test_computer_opened_late_still_tells_but_not_long_after(self):
+        self.store.put([self.event(1, "組會"), self.event(2, "早上的", at="09:00")])
+        self.assertEqual(remind.Reminder(self.path).check(self.store, self.at("14:05")), ["14:00　組會（開始了）"])
+
     def test_many_at_once_become_one(self):
         self.store.put([todo(i, f"第{i}項", date="2036-03-12", at="09:00") for i in range(5)])
         got = remind.Reminder(self.path).check(self.store, self.at("12:00"))

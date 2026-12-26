@@ -293,6 +293,74 @@ test("和電腦版對同一組資料有一樣的結果（tests/fixtures/parity.j
   }
 });
 
+test("時間的「3 點」中間有空格也認得；「4 點量測」這種不是時間（v0.45.0）", () => {
+  const T = "2036-03-12", f = (x) => { const r = C.readTodo(x, T); return r && [r.text, r.date.slice(5), r.at]; };
+  for (const [x, want] of [["明天下午 3 點 組會", ["組會", "03-13", "15:00"]], ["明天下午3點 組會", ["組會", "03-13", "15:00"]], ["明天下午 3 點組會", ["組會", "03-13", "15:00"]], ["下午 3 點半 開會", ["開會", "03-12", "15:30"]],
+    ["晚上 8 點 練琴", ["練琴", "03-12", "20:00"]], ["明天 3 點 開會", ["開會", "03-13", "15:00"]], ["3 點 15 分 開會", ["開會", "03-12", "15:15"]], ["3點 開會", ["開會", "03-12", "15:00"]], ["3點開會", ["開會", "03-12", "15:00"]],
+    ["明天 4 點量測 #A012", ["量測 #A012", "03-13", "16:00"]], ["每週一 下午 2 點 組會", ["組會", "03-17", "14:00"]], ["早上 9 點半 看牙醫", ["看牙醫", "03-12", "09:30"]]]) assert.deepEqual(f(x), want, x);
+  for (const x of ["3 點水要換", "2 點的位置重畫", "4點量測 #A012", "4 點量測 #A012", "四點探針 借用", "兩點接觸 電阻太大", "3 點多 去拿包裹", "3 點半成品", "4點式彎曲", "第 3 點 要改", "晚上 12 點 睡覺"]) assert.equal(f(x), null, x);
+  assert.deepEqual(C.readDump("看牙醫 下午 3 點\n量 #A012 四點量測", T).map((r) => [r.text, r.at]), [["看牙醫", "15:00"], ["量 #A012 四點量測", ""]]);
+});
+
+test("只寫時間的，放在正在看的那一天，不是今天（v0.45.0）", () => {
+  const T = "2036-03-12", f = (x, day) => { const r = C.readTodoOn(x, T, day); return r && [r.text, r.date.slice(5), r.at]; };      // 2036/3/12 是星期三
+  assert.deepEqual(f("15:00 組會", "2036-03-20"), ["組會", "03-20", "15:00"], "以前會跑到今天");
+  assert.deepEqual(f("下午 3 點 組會", "2036-03-13"), ["組會", "03-13", "15:00"]);
+  assert.deepEqual(f("今天 15:00 組會", "2036-03-20"), ["組會", "03-12", "15:00"], "有講今天就是今天");
+  assert.deepEqual(f("今晚 8 點 看電影", "2036-03-20"), ["看電影", "03-12", "20:00"]);
+  assert.deepEqual(f("明天 15:00 組會", "2036-03-20"), ["組會", "03-13", "15:00"]);
+  assert.deepEqual(f("週三 15:00 組會", "2036-03-20"), ["組會", "03-12", "15:00"], "講了星期幾就照星期幾，今天剛好是也一樣");
+  assert.deepEqual(f("15:00 組會", ""), ["組會", "03-12", "15:00"], "選了沒排日期：有時間就要有一天，用今天");
+  assert.deepEqual(f("每天 8:00 吃藥", "2036-03-20"), ["吃藥", "03-12", "08:00"]);
+  assert.equal(f("買牛奶", "2036-03-20"), null);
+  assert.deepEqual(C.heard("15:00 組會", T).date, "");
+  assert.deepEqual([C.heard("明天 組會", T).date, C.heard("明天 組會", T).at], ["2036-03-13", ""]);
+});
+
+test("那天還有什麼、和誰靠太近（v0.45.0）", () => {
+  const ctx = { now: 1, by: "m-1", today: "2036-03-12" }, T = (f) => C.makeTodo(f, ctx), E = (f) => C.makeEvent(f, ctx);
+  const items = [T({ text: "換液氮", date: "2036-03-12", at: "16:00" }), T({ text: "沒寫時間", date: "2036-03-12" }), T({ text: "別天的", date: "2036-03-13", at: "09:00" }),
+    T({ text: "每天吃藥", date: "2036-03-10", at: "08:00", rep: "day" }), T({ text: "週三組會", date: "2036-03-05", at: "10:00", rep: "week" }), T({ text: "週四的", date: "2036-03-06", at: "10:00", rep: "week" }),
+    E({ text: "看牙醫", date: "2036-03-12", at: "18:30" }), E({ text: "整天的", date: "2036-03-12" })];
+  const outer = [{ id: "t1", name: "系上演講", date: "2036-03-12", to: "", time: "14:00", end: "15:30" }];
+  const day = C.dayTimes(items, outer, "2036-03-12", "");
+  assert.deepEqual(day.map((x) => x.at + " " + x.text), ["08:00 每天吃藥", "10:00 週三組會", "14:00 系上演講", "16:00 換液氮", "18:30 看牙醫"], "會重複到那天的也算，沒寫時間的不算");
+  assert.ok(!C.dayTimes(items, outer, "2036-03-12", items[0].id).some((x) => x.text === "換液氮"), "正在改的那一個不算");
+  assert.deepEqual(C.clash(day, "16:20"), { text: "換液氮", gap: 20, inside: false });
+  assert.deepEqual(C.clash(day, "16:00"), { text: "換液氮", gap: 0, inside: false });
+  assert.deepEqual(C.clash(day, "14:50"), { text: "系上演講", gap: 50, inside: true }, "正在人家的時間裡");
+  assert.equal(C.clash(day, "15:30"), null, "剛好結束不算");
+  assert.equal(C.clash(day, "12:00"), null);
+  assert.equal(C.clash([], "12:00"), null);
+});
+
+test("一句話裡的數字加單位：標得出來、一個字都不少（v0.45.0）", () => {
+  const got = (s) => C.quantities(s).filter((x) => x.q).map((x) => x.t);
+  assert.deepEqual(got("We find that the critical current reaches 420 nA at 30 mK."), ["420 nA", "30 mK"]);
+  assert.deepEqual(got("厚度 2–5 nm，電場 0.5 V/nm，轉角 1.1°，載子 1×10^12 cm^-2"), ["2–5 nm", "0.5 V", "1.1°", "1×10^12 cm^-2"]);
+  assert.deepEqual(got("在 1.8 K 以下變成超導，降了 35%，約 12,000 Ω，±9 T"), ["1.8 K", "35%", "12,000 Ω", "±9 T"]);
+  for (const s of ["#A012 K 的照片", "Fig. 2 A shows", "圖 3 m", "2036 A. Tester", "C60 V", "a 2D material, 4 He, 3 Main results", "10.5555/madeup 3", "第 2 T 段", ""]) assert.deepEqual(got(s), [], s);
+  const bits = ["420 nA", "圖 3", "≈5 K", "，", " ", "(30 mK)", "x", "2036", "1e5", "μ", "10 µm", "-", "–", "3.5", "%", "T", "約", "10 ×10 ^ 5 cm-2"];
+  let seed = 7;
+  for (let i = 0; i < 400; i++) { let s = ""; for (let k = 0; k < 9; k++) { seed = (seed * 1103515245 + 12345) % 2147483648; s += bits[seed % bits.length]; } assert.equal(C.quantities(s).map((x) => x.t).join(""), s); }
+});
+
+test("行程提早多久提醒：和電腦在背景跳通知用同一組例子（tests/fixtures/parity.json 的 remind）", () => {
+  const list = require("./fixtures/parity.json").remind;
+  assert.ok(list.length >= 12);
+  for (const c of list) {
+    const raw = { id: "aaaaaaaa9003", t: "event", u: 2000, by: "m-1", text: "組會", date: "2036-03-12", at: "at" in c.item ? c.item.at : "14:00" };
+    if (c.item.rem !== null) raw.rem = c.item.rem;
+    const [d, t] = c.now.split(" "), [y, mo, da] = d.split("-").map(Number), [h, mi, s] = t.split(":").map(Number);
+    assert.strictEqual(C.eventDue(C.clean(raw), new Date(y, mo - 1, da, h, mi, s)), c.left, c.name);
+  }
+  const it = C.makeEvent({ text: "組會", date: "2036-03-12", at: "14:00" }, { now: 1, by: "m-1" });
+  assert.equal(C.leadOf(it), 10, "沒選過：早 10 分鐘");
+  assert.equal(C.leadOf(C.edit(it, { rem: -1 }, { now: 2, by: "m-1" })), -1);
+  assert.equal(C.leadOf(C.edit(it, { at: "" }, { now: 2, by: "m-1" })), -1, "沒寫時間就沒有提醒");
+  assert.equal(C.eventDue(C.makeTodo({ text: "待辦", date: "2036-03-12", at: "14:00" }, { now: 1, by: "m-1", today: "2036-03-12" }), new Date(2036, 2, 12, 14, 0)), null, "待辦照自己的規則");
+});
+
 test("QR code：和真的解碼器驗過的一樣（fixtures/qr.json 每一張都用 OpenCV 讀回來過）", () => {
   const list = require("./fixtures/qr.json");
   assert.equal(list.length, 8);
@@ -559,7 +627,9 @@ test("用途只換字：三套都齊全，換了資料一樣；猜得出記實�
     assert.equal(C.kindName("meet"), w.kinds.meet);
     assert.equal(C.clean(JSON.parse(JSON.stringify(raw))).kind, "meet");
     assert.equal(new Set(C.KINDS.map((k) => k.name)).size, 5, u);                        // 名字不能重複，clean 靠它分
-    assert.ok(C.templates([]).length >= 2 && C.readTodo(w.smart, c.today), u);          // 教人打的例子自己要看得懂
+    assert.ok(C.templates([]).length >= 2, u);
+    const taught = C.readTodo(w.smart, c.today);                                       // 教人打的例子自己要看得懂：日期和時間都要（v0.45.0 以前中間有空格的時間認不出來）
+    assert.deepEqual([taught.date, taught.at, /點|下午|明天/.test(taught.text)], [C.addDays(c.today, 1), "15:00", false], u + "：" + w.smart);
     if (u !== "lab") assert.ok(!/樣品|組會|文獻|量測|A012|蒸鍍/.test(JSON.stringify(w)), u);
   });
   C.setWords(V.get("lab"));

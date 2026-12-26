@@ -518,9 +518,7 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 .read-h { font: 700 17px/1.4 var(--font); margin: 22px 0 6px; }
 .read-p { white-space: pre-wrap; overflow-wrap: anywhere; margin: 8px 0; }
 .run { margin: 6px 0 4px; padding: 8px 0; }
-.run.going { position: sticky; top: 0; z-index: 3; margin: 6px -10px 4px; padding: 8px 10px; border-radius: 12px; background: var(--sheet); }
-.run-track { height: 6px; border-radius: 3px; background: var(--rule); overflow: hidden; }
-.run-track i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--ok); transition: width .2s ease-out; }
+.run.going { position: sticky; top: env(safe-area-inset-top, 0px); z-index: 3; margin: 6px -10px 4px; padding: 8px 10px; border-radius: 12px; background: var(--sheet); }
 .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; min-height: 36px; font-size: 14px; color: var(--ink-2); }
 .run-line span { flex: 1 1 auto; }
 .steps-list { list-style: none; margin: 4px 0; padding: 0; }
@@ -728,7 +726,7 @@ html.has-bg[data-look="cute"] body::before { display: none; }
   .nav a[data-nav="settings"] { margin-top: auto; }
   .nav-ico { width: 22px; height: 22px; }
   .stage { padding: 28px 28px 64px; }
-  .sheet { max-width: 780px; margin: 0 auto; border: 1px solid var(--rule); border-radius: 4px; box-shadow: var(--shadow); overflow: hidden; }
+  .sheet { max-width: 780px; margin: 0 auto; border: 1px solid var(--rule); border-radius: 4px; box-shadow: var(--shadow); overflow: hidden; overflow: clip; }      /* clip：裡面「做到哪」那一條才黏得住（舊瀏覽器退回 hidden） */
   .banner { max-width: 780px; margin: 0 auto 14px; border: 1px solid var(--late); border-radius: 6px; padding-top: 10px; }
   .sheet-head { padding-top: 22px; }
   .date-num { font-size: 58px; }
@@ -778,7 +776,7 @@ html.has-bg[data-look="cute"] body::before { display: none; }
   background: radial-gradient(circle at 1.5px 1.5px, var(--margin) 1.2px, transparent 1.7px) 0 0 / 18px 18px; opacity: .22;
 }
 :root[data-look="cute"] .stage { padding-left: 10px; padding-right: 10px; padding-top: calc(10px + env(safe-area-inset-top, 0px)); }
-:root[data-look="cute"] .sheet { border: 2px solid var(--margin-wash); border-radius: 24px; overflow: hidden; box-shadow: 0 6px 20px rgba(28, 42, 51, .06); }
+:root[data-look="cute"] .sheet { border: 2px solid var(--margin-wash); border-radius: 24px; overflow: hidden; overflow: clip; box-shadow: 0 6px 20px rgba(28, 42, 51, .06); }
 :root[data-look="cute"] .sheet-head { padding-top: 18px; border-bottom: 2px dashed var(--margin-wash); }
 :root[data-look="cute"] .row { border-bottom: 1.5px dashed var(--rule); }
 :root[data-look="cute"] .row.label, :root[data-look="cute"] .row.end, :root[data-look="cute"] .day-head { border-bottom: 0; }
@@ -1050,7 +1048,8 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .pair-tab { font: 600 28px/1.2 var(--font); color: var(--ink); text-decoration: none; white-space: nowrap; }
 a.pair-tab { padding: 12px 6px 1px; margin: -12px -6px -1px; color: var(--ink-3); border-radius: 12px; }
 a.pair-tab:hover { color: var(--margin); }
-.lit-head .back { margin-bottom: 8px; }
+.sheet-head .back { margin-bottom: 8px; }
+.read-head .back, .sheet-head .head-main > .back:only-child { margin-bottom: 0; }
 .title.paper { font-size: 21px; line-height: 1.3; overflow-wrap: anywhere; }
 .subtitle.ids { font-size: 13px; color: var(--ink-3); overflow-wrap: anywhere; user-select: all; }
 .passes { display: flex; gap: 6px; margin-bottom: 6px; }
@@ -1381,3 +1380,91 @@ html.plan-dragging :is(.toast, .nav, .fab) { pointer-events: none; opacity: .25;
 [data-look="gem"] .cards.pages .row.add { background: var(--pane); border: 1px solid var(--line); border-radius: 999px; box-shadow: var(--gloss); align-items: center; padding-left: 14px; min-height: 48px; }
 [data-look="gem"] .cards.pages .row.add .gut { padding-top: 0; }
 @media (min-width: 760px) { [data-look="gem"] .rows.cards.pages { grid-template-columns: repeat(2, minmax(0, 1fr)); } .sheet-head.has-art { min-height: 150px; } [data-look="gem"] .day-head .gut { font-size: 19px; line-height: 1.3; } }
+
+/* ------------------------------------------------------------ v0.45.0 樣品自己的薄片當封面：底色是基板，薄片越厚越亮（像光學顯微鏡下看到的） */
+.cover.own { --atom: radial-gradient(circle, rgba(255, 255, 255, .36) 1px, transparent 1.5px); background: var(--atom) 0 0 / 18px 31px, var(--atom) 9px 15.5px / 18px 31px, linear-gradient(115deg, var(--h1), var(--h2)); }      /* 基板的格子：樣式表畫，一百張卡片也不會慢 */
+.cover.own .cry { display: block; width: 100%; height: 100%; overflow: visible; }
+.cover.own .cry .cf-g { fill: #fff; }
+.cover.own .cry .cs-m { stroke: #fff; }
+.thumb.own { display: block; }
+.thumb.own .cry { display: block; width: 100%; height: 100%; }
+
+/* 晶體的小圖：不要漸層的地方（封面、筆記本和可愛風的步驟）顏色由這裡給 */
+:is(.seed, .run-art, .strip-box) .cry { display: block; max-width: 100%; height: auto; }
+
+/* 空的那一頁：虛線是以後的樣子，亮的是第一顆 */
+.seed { width: 240px; max-width: 100%; margin-bottom: 6px; }
+.seed .cry { width: 100%; overflow: visible; }
+.seed .cry .ck6 { stroke-dasharray: 2.5 4.5; }
+.seed .cry :is(.ck5, .ck6) { stroke: var(--ink-3); opacity: .55; }
+
+/* 照著做的步驟：做一步、長一格 */
+.run { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
+.run-art { flex: 0 1 auto; min-width: 0; line-height: 0; }
+.run-line { flex: 1 1 190px; margin-top: 0; }
+.run-art .cry { overflow: visible; }
+.run-art .cry .cf-g { fill: var(--ok); }
+.run-art .cry .ck1 { transform-box: fill-box; transform-origin: center; animation: pop .34s cubic-bezier(.2, 1.6, .4, 1); }
+@keyframes pop { from { transform: scale(.2); } }
+.steps-list li.next > div { font-weight: 600; }
+.read-head { flex-wrap: wrap; }
+.read-head .read-title { flex: 1 0 100%; padding: 0; }
+.editor.read > .run:first-of-type { margin-top: 0; }
+
+/* 文獻那一篇：讀到哪的立方體、重點整理的數字 */
+.lit-cube { float: right; width: 62px; height: 62px; margin: -4px -4px 2px 12px; }
+.lit-cube .cry { display: block; width: 100%; height: 100%; }
+.lit-cube:is(.up1 .ck1, .up2 .ck2, .up3 .ck3) { animation: none; }
+.lit-cube.up1 .ck1, .lit-cube.up2 .ck2, .lit-cube.up3 .ck3 { transform-box: fill-box; transform-origin: center; animation: pop .5s cubic-bezier(.2, 1.6, .4, 1); }
+.qty { font-weight: 700; color: var(--margin); white-space: nowrap; }
+.read-row.lead .read-list { font-size: 20px; line-height: 1.55; font-weight: 700; }
+
+/* 視窗裡的時間線 */
+.strip-box { margin: 10px 0 2px; }
+.strip-box .cry { width: 100%; overflow: visible; }
+.strip-ax { display: flex; justify-content: space-between; padding: 0 1%; font: 500 11px/1.3 var(--num); color: var(--ink-3); }
+.dialog .strip-box p.near { color: var(--late); font-weight: 600; }
+.dialog :is(.field, .cv-field) > .say { display: block; margin: 0 0 6px; font-size: 14px; color: var(--ink-2); }
+.dialog :is(.field, .cv-field) + :is(.field, .cv-field), .dialog .strip-box + .field { margin-top: 14px; }
+.dialog .cv-field > p.say { margin: 6px 0 0; }
+
+@media (prefers-reduced-motion: reduce) { .run-art .cry .ck1, .lit-cube .cry path { animation: none !important; } }
+
+/* 水晶：步驟的號碼、讀第幾遍也用六角形；打字的那一格亮一圈 */
+[data-look="gem"] .run-art .cry .cf-g { fill: var(--margin); }
+[data-look="gem"] .step-no { position: relative; width: 34px; height: 38px; margin-top: -2px; border: 0; border-radius: 10px; }
+[data-look="gem"] .step-no::before, [data-look="gem"] .step-no::after { content: ""; position: absolute; inset: 0; background: var(--ink-3); -webkit-clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+[data-look="gem"] .step-no::after { inset: 1.6px; background: var(--pane-solid, var(--sheet)); }
+[data-look="gem"] .step-no > * { position: relative; z-index: 1; }
+[data-look="gem"] .steps-list li.next .step-no::before { background: var(--margin); }
+[data-look="gem"] .steps-list li.next .step-no b { color: var(--margin); }
+[data-look="gem"] .steps-list li.on .step-no { background: none; color: #fff; }
+[data-look="gem"] .steps-list li.on .step-no::before { background: linear-gradient(115deg, var(--h1), var(--h2)); }
+[data-look="gem"] .steps-list li.on .step-no::after { display: none; }
+[data-look="gem"] .editor.read { overflow: visible; }      /* 不然「做到哪」那一條黏不住 */
+[data-look="gem"] .run.going { top: calc(8px + env(safe-area-inset-top, 0px)); border: 1px solid var(--line); border-radius: 18px; box-shadow: var(--lift); }
+[data-look="gem"] .passes { gap: 0; padding: 3px; border: 1px solid var(--line); border-radius: 999px; background: var(--pane); box-shadow: var(--gloss); }
+[data-look="gem"] .pass { min-height: 40px; border: 0; border-radius: 999px; background: transparent; }
+[data-look="gem"] .pass .n { width: 21px; height: 24px; border-radius: 0; background: var(--tube); -webkit-clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); clip-path: polygon(50% 0, 100% 25%, 100% 75%, 50% 100%, 0 75%, 0 25%); }
+[data-look="gem"] .pass[aria-pressed="true"] { background: var(--margin); color: var(--sheet); }
+[data-look="gem"] .pass[aria-pressed="true"] .n { background: var(--sheet); color: var(--margin); }
+:is([data-look="gem"], [data-look="cute"]) .box-input:focus { border-color: var(--margin); box-shadow: 0 0 0 4px var(--margin-wash); outline: none; }
+[data-look="gem"] .seg { padding: 3px; gap: 2px; background: var(--pane); box-shadow: var(--gloss); }
+[data-look="gem"] .seg button { min-height: 38px; border-radius: 999px; }
+:root[data-look="cute"] .title.paper { background: none; }      /* 好幾行的標題，螢光筆會畫到兩行中間 */
+:root[data-look="cute"] .pass { border-radius: 999px; }
+:root[data-look="cute"] .pass[aria-pressed="true"] { background: var(--margin); border-color: var(--margin); }
+:root[data-look="cute"] .pass[aria-pressed="true"] .n { color: var(--margin); }
+
+/* 經歷：每一項的時間條；新功能：以前的版本收起來 */
+.cv-bar { position: relative; display: block; height: 5px; margin-top: 5px; border-radius: 3px; background: var(--rule); overflow: hidden; }
+.cv-bar i { position: absolute; top: 0; bottom: 0; min-width: 5px; border-radius: 3px; background: linear-gradient(90deg, var(--h1), var(--h2)); }
+@media (max-width: 520px) { .cv-span { display: flex; align-items: center; gap: 12px; width: 100%; margin-bottom: 2px; } .cv-span > span:first-child { flex: none; min-width: 104px; } .cv-bar { flex: 1 1 auto; max-width: 190px; margin-top: 0; } }
+.news-old { display: flex; align-items: center; gap: 10px; min-height: 46px; border-top: 1px solid var(--rule); cursor: pointer; font-size: 14px; color: var(--ink-2); }
+.news-old b { flex: none; color: var(--ink); font-family: var(--num); }
+.news-old > span:not(.ico) { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.news-old svg, .row.fold.plain svg { flex: none; width: 18px; height: 18px; transition: transform .16s ease-out; }
+:is(.news-old, .row.fold.plain)[aria-expanded="true"] svg { transform: rotate(180deg); }
+.row.fold.plain .body { justify-content: space-between; }
+.dialog p.say + .box-input { margin-top: 10px; }
+.doing { color: var(--margin); font-weight: 600; }
