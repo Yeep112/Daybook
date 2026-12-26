@@ -18,6 +18,35 @@
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
 
+## v0.35.0（2026-12-26）— 從 PDF 框圖（pdf.js）、照順序貼、裁切、結論挑準一點、修被擋的上傳變成連線中止｜狀態：已推 pending
+
+使用者 12-26 12:03「先幫我做 2、3、4，我思考一下 1」（第 1 項＝解析和中文翻譯要用到 AI，**還沒決定，沒有做**）；12:04 說截圖用 Win+Shift+S 和剪取工具。
+
+- **從 PDF 框圖**（第 2 項；使用者同意加套件、改「畫面不用任何套件」這一條）：
+  - `docs/vendor/pdfjs/`：pdf.js 6.5.438 的 legacy build 兩個檔（`pdf.min.mjs`、`pdf.worker.min.mjs`）和 `LICENSE.txt`，**照原樣、沒有改**；來源和每個檔的 SHA-256 在 `_vendor.json`，`tests/test_repo.py` `test_vendored_library_is_untouched` 會比對（多一個檔、改一個字都不過）。
+    拿法：`npm i pdfjs-dist@6.5.438`（在 Claude 的暫存資料夾），複製 `legacy/build/` 的兩個檔。沒有放它的字型、cMap、WebAssembly 解碼器（CSP 不放寬）。
+  - `docs/pdfdraw.mjs`（新）：只有一個 `open(bytes)` → `{ pages, draw(第幾頁, 寬), close() }`。只給內容不給網址；`isEvalSupported: false`、`useWasm: false`、`enableXfa: false`。**按了才載入**（`app.js` `pdfDraw()` 插一個 `type=module` 的 script），`index.html` 沒有它。
+  - `docs/crop.js`（新，`DaybookCrop`）：在圖上拖一個框（四個角、整個框、方向鍵；滑鼠在框外拖是重拉），`cut` 把框裡那一塊畫成新的圖，`tight` 把框縮到有東西的地方。
+  - `docs/paper.js`：每張圖多一個 `at`（那一頁的比例，**猜的**）：圖說上面、到上一段內文（一行一行看：一段會從左欄接到右欄）或上一個圖說／小標為止；圖說跨欄就整頁寬；上面沒有空間就框圖說下面。只放記憶體，不存進筆記。
+  - `docs/app.js`：`openFigFromPdf`（每張圖的「從 PDF 框圖」；這一篇最後三個 PDF 都打開，照編號和頁碼對；可以換檔、換頁）、`figGuess`、`fileBlob`、`canvasFile`。存的時候重畫一次比較大的（最多 3000 寬）再裁，走原本的 `figAdd`（和「放截圖」一樣是那一篇的附檔）。
+  - `docs/sw.js`：`VENDOR_CACHE`（`daybook-vendor-pdfjs-<版本>`）單獨一個快取，Daybook 換版本時不用重新下載那 1.9 MB；`daybook/server.py` `TYPES` 加 `.mjs`。
+  - 用使用者傳的那一篇（只在暫存看，沒有進 repo）在 Daybook 的 CSP 底下試過：一頁 0.2～0.7 秒、沒有任何對外連線、沒有 CSP 違規；四張圖猜的框都框到圖。
+- **照順序貼**（第 3 項，`openFigPaste`，只在不是觸控的裝置）：聽 `paste` 事件，貼進來的圖放進下一張還沒有截圖的圖；可以跳過。**只收貼進來的那一張**，不叫剪貼簿的 API、不讀截圖資料夾。
+- **裁切**（`openFigCrop`）：已經放的截圖裁成新的一張（走 `figAdd`，原本那張從這一篇的檔拿掉；電腦上的檔照第 37 條不自動刪）。
+- **結論挑準一點**（第 4 項，`paper.js` `isConcl`）：結論要在摘要、結論那一節、文章最後三成，或用「In summary」這類話開頭；「To compare/fit …, we …」這種句子不算。先加了「不該變」的例子（原本的 `sample()`、`letter()` 挑出來的不變）。
+- **修 v0.34.0 在使用者電腦上收更新沒過**（12:11，`tests/test_server.py` 的 `req` 在 `getresponse` 得到 `ConnectionAbortedError [WinError 10053]`，282 個裡 1 個；雲端的 Windows 沒遇到）：
+  最可能的原因是伺服器回了 4xx 就直接關連線，而請求後面還有沒讀的內容，Windows 會把連線重設，對方有時候連回應都收不到。`server.py` `_send` 在 4xx／5xx 之後叫 `_linger()`：先 `shutdown(SHUT_WR)`，把剩下的讀掉（最多 256 MB、3 秒）再關。
+  `test_a_refused_upload_still_gets_its_answer` 送 3 MB 給會被擋的請求，確認回應收得到、沒讀的真的被讀掉（`server.drained`）。**紀錄裡看不到是哪一個測試**（只有最後幾行），所以是「最可能」，再發生要看上面那幾行。
+- `tools/gate.json` 加嚴：`docs/pdfdraw.mjs`、`docs/vendor/pdfjs/_vendor.json` 進 `watch`，`pdfdraw.mjs` 那三個關著的開關進 `keep`。
+- 收更新時舊版會問（已經告訴使用者）：見回覆。
+- 測試（這邊）：邏輯 131、電腦版 284、畫面 853、隱私檢查都過。**畫面整套第一次跑有一項沒過**（和這版無關的記事本照片那一段：一次選三張等了 30 秒沒等到），單獨跑兩次、整套再跑一次都過，原因沒找到；再出現要查「填標題和選檔同時發生」。
+- 收更新時舊版會問 7 項：`tools/gate.json` 改了（加嚴）、`docs/sw.js` 拿快取的那一行、pdf.js 兩個檔裡「會連網」的寫法 3 處（頁面的 CSP 不讓它連出去）、兩個網站名字 `www.xfa.org`／`ns.adobe.com`（是 PDF 表單格式的名稱，不是連線）。
+- 還沒實測：真的 iPhone（WebKit 只有雲端）、真的 Edge 視窗裡框圖、有 JPEG 2000 圖的 PDF、沒有內嵌字型的中文 PDF。
+
+**同一天使用者另外提的（沒有做）**：
+- 解析和中文翻譯（要用到 AI）：使用者說要想一下。
+- 12:19「我會放置一些密碼，請單獨開一個空間，進行管控，Face ID 或密碼之類的」：**會涉及隱私**，已經在對話裡說明、問第一次；還沒有兩次明確同意，**沒有做**。
+
 ## v0.34.0（2026-12-26）— 分頁整理可以加格、刪格，一格最多四張圖｜狀態：已推 pending
 
 使用者 12-26 11:03 貼回 v0.33.0 的建議第 1、2 項（第 3 項「貼連結就加進文獻」會涉及隱私，沒有貼回來：**因為涉及隱私，沒有做**）。

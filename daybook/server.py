@@ -59,10 +59,11 @@ DOCS = os.path.join(ROOT, "docs")
 PLACEHOLDER = "__DAYBOOK_PC__"
 UI_PLACEHOLDER = "__DAYBOOK_UI__"
 UI_KEY = re.compile(r"^[a-z][a-z-]{0,23}$")
-TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+TYPES = {".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
          ".png": "image/png", ".webmanifest": "application/manifest+json; charset=utf-8"}
 BLOCKED = ("sw.js",)
 MAX_BODY = 8 * 1024 * 1024
+LINGER_BYTES = 256 * 1024 * 1024                # 被擋下來的請求，後面沒讀的內容最多讀掉這麼多再關（一個檔最多 200 MB）
 MAX_TEMPLATE = template.MAX_BYTES * 4 // 3 + 4096         # base64
 MAX_ITEMS = 20000
 PICK_CODE = (
@@ -290,6 +291,33 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
+        if code >= 400:
+            self._linger()
+
+    def _linger(self):
+        """被擋下來的請求後面可能還有沒讀的內容（上傳到一半就被拒絕）：這時直接關掉，Windows 會把連線重設，
+        對方連剛剛回的錯誤都收不到（變成「連線中止」，v0.34.0 在使用者電腦上收更新時偶爾就是這樣）。
+        所以先說「我這邊講完了」，把剩下的讀掉（有上限、有時限）再關。"""
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except (ValueError, TypeError, AttributeError):
+            n = 0
+        if n <= 0 or self.command not in ("POST", "PUT"):
+            return
+        got = 0
+        try:
+            self.wfile.flush()
+            self.connection.shutdown(1)                    # 1 = SHUT_WR：我這邊講完了（不另外 import socket：這個檔不需要多一種連線的能力）
+            self.connection.settimeout(0.3)
+            end = time.monotonic() + 3.0
+            while got < LINGER_BYTES and time.monotonic() < end:
+                part = self.connection.recv(65536)
+                if not part:
+                    break
+                got += len(part)
+        except OSError:
+            pass
+        self.server.drained = getattr(self.server, "drained", 0) + got          # 測試看：真的有把沒讀的讀掉
 
     def _json(self, data, code=200):
         self._send(code, json.dumps(data, ensure_ascii=False, separators=(",", ":")), "application/json; charset=utf-8")

@@ -145,4 +145,4 @@ node tests/e2e.js shots                       # 用瀏覽器走一遍（要先�
 ```
 
 - 規則在 [CLAUDE.md](CLAUDE.md)，開發紀錄在 [docs/worklog.md](docs/worklog.md)，怎麼發佈在 [發佈與更新.md](發佈與更新.md)。
-- 授權：MIT（見 [LICENSE](LICENSE)）。
+- 授權：MIT（見 [LICENSE](LICENSE)）。「從 PDF 框圖」畫頁面用的是 Mozilla 的 [pdf.js](docs/vendor/pdfjs/LICENSE.txt)（Apache-2.0），照原樣放在 `docs/vendor/pdfjs/`、不連網。

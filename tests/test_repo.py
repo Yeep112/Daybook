@@ -209,7 +209,9 @@ class PageTest(unittest.TestCase):
         self.assertIn('<meta name="google" content="notranslate">', html)
 
     def test_no_outside_addresses_in_the_page_files(self):
-        for path in files({".js", ".css", ".html", ".webmanifest"}, "docs"):
+        for path in files({".js", ".mjs", ".css", ".html", ".webmanifest"}, "docs"):
+            if "/vendor/" in rel(path).replace(os.sep, "/"):
+                continue                                        # 別人的程式庫：照原樣放、用指紋管（test_vendored_library_is_untouched），連不連得出去由 CSP 和 e2e 管
             for url in re.findall(r"""(?:https?:)?//[A-Za-z0-9][^\s"'`)<>]*""", read(rel(path))):
                 if url.startswith("//") and not re.match(r"//[\w-]+\.[\w.-]+", url):
                     continue                                    # 註解的 //
@@ -217,7 +219,7 @@ class PageTest(unittest.TestCase):
 
     def test_page_never_builds_html_from_text(self):
         """日誌、待辦的字一律當純文字放進畫面（匯入別人給的備份檔也不會被塞進程式碼）。"""
-        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js", "sync.js", "draw.js", "share.js", "demo.js"):
+        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js", "sync.js", "draw.js", "crop.js", "pdfdraw.mjs", "share.js", "demo.js"):
             src = read("docs/" + name)
             for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
                 self.assertNotIn(bad, src, f"docs/{name} 用了 {bad}")
@@ -235,6 +237,28 @@ class PageTest(unittest.TestCase):
         for name in cached - {"./"}:
             self.assertTrue(os.path.isfile(os.path.join(ROOT, "docs", name)), name)
         self.assertNotIn("sw.js", cached)
+
+    def test_vendored_library_is_untouched(self):
+        """docs/vendor/ 只放 pdf.js 的兩個檔（v0.35.0，畫 PDF 的頁面）：照原樣、每個檔的 SHA-256 記在 _vendor.json；多一個檔、改一個字都不行。"""
+        import hashlib
+        base = os.path.join(ROOT, "docs", "vendor")
+        meta = json.loads(read("docs/vendor/pdfjs/_vendor.json"))
+        found = sorted(os.path.relpath(os.path.join(b, n), base).replace(os.sep, "/") for b, _d, names in os.walk(base) for n in names)
+        self.assertEqual(found, sorted(["pdfjs/_vendor.json"] + ["pdfjs/" + n for n in meta["sha256"]]), "docs/vendor 裡多了或少了檔")
+        for name, want in meta["sha256"].items():
+            with open(os.path.join(base, "pdfjs", name), "rb") as f:
+                self.assertEqual(hashlib.sha256(f.read()).hexdigest(), want, f"docs/vendor/pdfjs/{name} 和記下來的指紋不一樣（不能直接改別人的程式庫）")
+        self.assertEqual(meta["license"], "Apache-2.0")
+        sw = read("docs/sw.js")
+        self.assertIn('var VENDOR_CACHE = "daybook-vendor-pdfjs-%s"' % meta["version"], sw, "換了 pdf.js 的版本，sw.js 的 VENDOR_CACHE 要跟著換（不然手機留著舊的）")
+        listed = set(re.findall(r'"([^"]+)"', sw[sw.index("var VENDOR = "):sw.index("];", sw.index("var VENDOR = "))]))
+        self.assertEqual(listed, {"vendor/pdfjs/" + n for n in meta["sha256"] if n.endswith(".mjs")}, "離線時畫 PDF 會少檔")
+        draw = read("docs/pdfdraw.mjs")
+        for keep in ("isEvalSupported: false", "useWasm: false", "enableXfa: false", "disableAutoFetch: true", "data: data"):
+            self.assertIn(keep, draw, "pdfdraw.mjs 少了 " + keep)
+        self.assertNotIn("url:", draw)                           # 只給內容，不給網址
+        self.assertNotIn("pdfdraw.mjs", read("docs/index.html"))   # 按了才載入，平常打開不載
+        self.assertIn(".mjs", server.TYPES)
 
     def test_manifest_makes_it_installable(self):
         m = json.loads(read("docs/manifest.webmanifest"))

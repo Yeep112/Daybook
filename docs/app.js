@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, K = root.DaybookCrop, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
   var state = { view: "day", day: "", pageId: "", litId: "", lq: "", lst: null, lby: "", lrev: false, ln: 0, jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [] };
@@ -3777,6 +3777,179 @@
       if (bad !== "bad") toast("放了 " + n + " 張，照順序放進還沒有截圖的格子" + (left.length ? "；還有 " + left.length + " 張沒有格子可以放" : "") + "。順序不對可以按「和下一張互換」。", "", null, 6000);
     });
   }
+  // ---- v0.35.0：從 PDF 框圖、裁切、照順序貼 ----
+  /** 畫 PDF 的程式（pdfdraw.mjs＋vendor/pdfjs）：按了「從 PDF 框圖」才載入。太舊的瀏覽器、載不進來 → 說原因。 */
+  var pdfDrawWait = null;
+  function pdfDraw() {
+    if (root.DaybookPdfDraw) return Promise.resolve(root.DaybookPdfDraw);
+    if (!("noModule" in root.HTMLScriptElement.prototype)) return Promise.reject(new Error("這個瀏覽器太舊，畫不了 PDF 的頁面；請改用「放截圖」"));
+    if (!pdfDrawWait) pdfDrawWait = new Promise(function (ok, no) {
+      var el = doc.createElement("script"), done = false;
+      function end(good) { if (done) return; done = true; if (good && root.DaybookPdfDraw) ok(root.DaybookPdfDraw); else { pdfDrawWait = null; el.remove(); no(new Error("畫 PDF 的程式載不進來（這台裝置可能太舊，或離線時還沒存到）；請改用「放截圖」")); } }
+      el.type = "module"; el.src = "pdfdraw.mjs";
+      el.onload = function () { end(true); }; el.onerror = function () { end(false); };
+      root.setTimeout(function () { end(!!root.DaybookPdfDraw); }, 30000);
+      doc.head.appendChild(el);
+    });
+    return pdfDrawWait;
+  }
+  function fileBlob(f) { return Promise.resolve(S.demo ? (F.held[f.id] || {}).blob || null : S.mode === "pc" ? S.pc.fileGet(f.id) : F.get(F.real([f])[0])); }
+  function canvasFile(canvas, name) {
+    return new Promise(function (ok, no) { canvas.toBlob(function (b) { b ? ok(new root.File([b], name, { type: "image/jpeg" })) : no(new Error("這張圖存不出來")); }, "image/jpeg", 0.92); });
+  }
+  /** 這一格的圖在哪個 PDF、哪一頁、大概哪裡：照編號和頁碼對（猜的）。cards：[{ figs }]（每個 PDF 讀出來的圖說，讀不了的是 null）。 */
+  function figGuess(x, cards) {
+    var no = C.figNo(x.head), line = C.litLine(x.head), best = null;
+    cards.forEach(function (c, k) {
+      ((c && c.figs) || []).forEach(function (g) {
+        var n = String(g.num || "").toUpperCase(), score = (n === no ? 4 : "S" + n === no || n === no.replace(/^S/, "") ? 2 : 0) + (g.p === line.p ? 2 : 0) + (line.supp === (k > 0) ? 1 : 0);
+        if (score >= 4 && g.at && (!best || score > best.score)) best = { score: score, k: k, p: g.p, at: g.at };
+      });
+    });
+    return best;
+  }
+  /**
+   * 從 PDF 框圖：打開那一頁、先照圖說的位置框出猜的範圍，人拖一拖、按確定，就存成第 i 張圖的截圖（新的一張圖；PDF 不動）。
+   * 全部在這台裝置上做：PDF 是這一篇自己附的那個檔，畫頁面用 vendor/pdfjs，不連網。
+   */
+  function openFigFromPdf(p, i) {
+    litFlush();
+    var cur = S.map[p.id] || p, pdfs = (cur.files || []).filter(function (f) { return /\.pdf$/i.test(f.n || ""); }).slice(-3), x = C.litFigs(C.litRead(cur).fields.figs || "")[i];
+    if (!x) return;
+    if (!pdfs.length) { toast("這一" + W.lit.unit + "還沒有放 PDF：先在下面「PDF」那一區放進來，或用「放截圖」。", "", null, 6000); return; }
+    var docs = [], cards = [], crop = null, at = { k: 0, p: 1 }, busy = false, shut = false, shown = null;
+    function closeAll() { shut = true; docs.forEach(function (d) { if (d) d.close(); }); docs = []; closeDialog(); }
+    openDialog("從 PDF 框圖・" + cut(x.head.replace(/^\s*-\s+/, ""), 28), function (dlg, api) {
+      api.dirty();                                             // 只能用下面的按鈕關：關的時候要把打開的 PDF 收掉
+      dlg.classList.add("card-dlg", "crop-dlg");
+      var say = h("p", { class: "say small", "data-crop-say": "1", "aria-live": "polite", text: "正在打開 PDF…" }), holder = h("div", { class: "crop-holder" }), where = h("span", { class: "say small", "data-crop-where": "1" });
+      var prev = h("button", { class: "btn small", type: "button", "data-crop-prev": "1", text: "上一頁", onclick: function () { go(at.k, at.p - 1); } });
+      var next = h("button", { class: "btn small", type: "button", "data-crop-next": "1", text: "下一頁", onclick: function () { go(at.k, at.p + 1); } });
+      var filesRow = pdfs.length > 1 ? h("div", { class: "acts crop-files" }, pdfs.map(function (f, k) { return h("button", { class: "chip", type: "button", "data-crop-file": String(k), "aria-pressed": "false", text: cut(f.n, 26), onclick: function () { go(k, 1); } }); })) : null;
+      var use = h("button", { class: "btn primary", type: "button", "data-crop-use": "1", disabled: true, text: "放進這張圖", onclick: function () {
+        if (busy || !crop || !docs[at.k]) return;
+        busy = true; use.disabled = true;
+        var box = crop.get();
+        say.textContent = "正在存這張圖…";
+        docs[at.k].draw(at.p, Math.min(3000, Math.max(1200, 1500 / box.w))).then(function (big) { return canvasFile(K.cut(big, box, 2400), "fig.jpg"); }).then(function (file) {
+          closeAll();
+          figAdd(p, i, file);
+        }, function (e) { busy = false; use.disabled = false; say.textContent = "存不出來：" + ((e && e.message) || "這一頁畫不出來") + "。可以改用「放截圖」。"; });
+      } });
+      function guessOn(k, pno) {          // 那一頁有沒有猜到圖：先找這一格的，再找那一頁的第一張
+        var g = figGuess(x, cards), on = ((cards[k] && cards[k].figs) || []).filter(function (f) { return f.p === pno && f.at; })[0];
+        return g && g.k === k && g.p === pno ? g.at : on ? on.at : null;
+      }
+      function go(k, pno) {
+        if (busy || shut || !docs[k]) return;
+        pno = Math.max(1, Math.min(docs[k].pages, pno));
+        busy = true; at = { k: k, p: pno };
+        say.textContent = "正在畫第 " + pno + " 頁…";
+        docs[k].draw(pno, 1100).then(function (canvas) {
+          busy = false;
+          if (shut) return;
+          var g = guessOn(k, pno), box = g ? K.tight(canvas, g) : { x: 0.1, y: 0.2, w: 0.8, h: 0.4 };
+          if (crop) { crop.swap(canvas); crop.set(box); } else crop = K.mount(holder, canvas, box);
+          shown = canvas;
+          canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "PDF 的第 " + pno + " 頁");
+          where.textContent = "第 " + pno + "／" + docs[k].pages + " 頁";
+          prev.disabled = pno <= 1; next.disabled = pno >= docs[k].pages; use.disabled = false;
+          if (filesRow) [].forEach.call(filesRow.querySelectorAll("[data-crop-file]"), function (b) { b.setAttribute("aria-pressed", b.getAttribute("data-crop-file") === String(k) ? "true" : "false"); });
+          say.textContent = (g ? "框是照圖說的位置猜的，" : "這一頁沒有猜到圖在哪裡，") + "拖四個角或整個框調整，再按「放進這張圖」。";
+          dlg.setAttribute("data-crop-ready", k + "-" + pno);
+        }, function (e) { busy = false; say.textContent = "這一頁畫不出來：" + ((e && e.message) || "") + "。可以改用「放截圖」。"; });
+      }
+      add(dlg, [say, filesRow, holder, h("div", { class: "acts crop-nav" }, prev, where, next),
+        h("p", { class: "say small", text: "裁出來的是新的一張圖，原本的 PDF 不會動。全部在這台裝置上做，不連網。" }),
+        h("div", { class: "acts" }, use, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", "data-first": true, text: "取消", onclick: closeAll }))]);
+      // 載入：畫 PDF 的程式、每個 PDF 的內容（最多三個）、圖說的位置
+      pdfDraw().then(function (draw) {
+        return F.each(pdfs.map(function (f, k) { return k; }), function (k) {
+          return fileBlob(pdfs[k]).then(function (b) {
+            if (!b) return;
+            return b.arrayBuffer().then(function (buf) {
+              var bytes = new Uint8Array(buf);
+              return Promise.all([draw.open(bytes).then(function (d) { docs[k] = d; }, function () { docs[k] = null; }),
+                A.readBytes ? A.readFile(b).then(function (r) { cards[k] = r && r.card ? r.card : null; }, function () { cards[k] = null; }) : null]);
+            });
+          }, function () {});
+        });
+      }).then(function () {
+        if (shut) { docs.forEach(function (d) { if (d) d.close(); }); return; }
+        var g = figGuess(x, cards), line = C.litLine(x.head), k0 = g && docs[g.k] ? g.k : -1;
+        if (k0 < 0) for (var k = 0; k < pdfs.length; k++) if (docs[k]) { k0 = k; if (line.supp === (k > 0)) break; }
+        if (filesRow) [].forEach.call(filesRow.querySelectorAll("[data-crop-file]"), function (b, k) { if (!docs[k]) { b.disabled = true; b.title = "這個檔打不開（上鎖、壞掉，或還在電腦上沒下載）"; } });
+        if (k0 < 0) { say.textContent = "現在拿不到這一" + W.lit.unit + "的 PDF（檔案在電腦上、還沒下載，或這個 PDF 打不開）。可以改用「放截圖」。"; return; }
+        go(k0, g && g.k === k0 ? g.p : line.p || 1);
+      }, function (e) { say.textContent = (e && e.message) || "畫 PDF 的程式載不進來；請改用「放截圖」。"; });
+    });
+  }
+  /** 裁切已經放進來的截圖：存成新的一張（原本那張不改；電腦上的檔不會刪）。 */
+  function openFigCrop(p, i, file) {
+    litFlush();
+    figBlob(file).then(function (b) {
+      if (!b) { toast("這張截圖在電腦上，先在下面 PDF 那一區點檔名下載。"); return; }
+      var url = root.URL.createObjectURL(b), img = new root.Image();
+      img.onerror = function () { root.URL.revokeObjectURL(url); toast("這張圖打不開"); };
+      img.onload = function () {
+        var crop = null, done = false;
+        function shutIt() { root.URL.revokeObjectURL(url); closeDialog(); }
+        openDialog("裁切截圖", function (dlg, api) {
+          api.dirty();
+          dlg.classList.add("card-dlg", "crop-dlg");
+          var holder = h("div", { class: "crop-holder" });
+          img.alt = "要裁切的截圖";
+          crop = K.mount(holder, img, { x: 0.05, y: 0.05, w: 0.9, h: 0.9 });
+          add(dlg, [h("p", { class: "say small", text: "拖四個角或整個框，留下要的那一塊。裁出來的是新的一張圖。" }), holder,
+            h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", "data-crop-use": "1", text: "裁成這樣", onclick: function () {
+              if (done) return;
+              done = true;
+              canvasFile(K.cut(img, crop.get(), 2400), "fig.jpg").then(function (f) { shutIt(); figAdd(p, i, f); }, function (e) { done = false; toast((e && e.message) || "裁不出來"); });
+            } }), h("span", { class: "grow" }), h("button", { class: "btn", type: "button", "data-first": true, text: "取消", onclick: shutIt }))]);
+        });
+      };
+      img.src = url;
+    }, function () { toast("現在拿不到這張截圖。"); });
+  }
+  /**
+   * 照順序貼（電腦）：開著這個視窗，截一張（Win+Shift+S、剪取工具…）貼一張（Ctrl+V），自動跳到下一張還沒有截圖的圖。
+   * 只收貼進來的那一張圖：不讀剪貼簿、不讀截圖的資料夾。
+   */
+  function openFigPaste(p) {
+    litFlush();
+    var skip = {}, n = 0, busy = false, shut = false;
+    function items() { return C.litFigs(C.litRead(S.map[p.id]).fields.figs || ""); }
+    function nextAt() { var its = items(); for (var k = 0; k < its.length; k++) if (!its[k].file && !skip[k]) return k; return -1; }
+    function onPaste(e) {
+      var fs = e.clipboardData && e.clipboardData.files, f = fs && [].filter.call(fs, function (q) { return /^image\//.test(q.type || ""); })[0];
+      if (!f) { if (!shut) say.textContent = "剛剛貼的不是圖片。先截圖（Win+Shift+S 或剪取工具），再回來按 Ctrl+V。"; return; }
+      e.preventDefault();
+      var at = nextAt();
+      if (busy || at < 0) return;
+      busy = true; say.textContent = "正在放進 Fig. " + (C.figNo(items()[at].head) || at + 1) + "…";
+      figPut(p, at, f).then(function (got) { busy = false; if (got >= 0) n++; paint(got >= 0 ? "放好了。" : ""); }, function (e2) { busy = false; paint("放不進來：" + ((e2 && e2.message) || "空間不夠") + "。"); });
+    }
+    function end() { if (shut) return; shut = true; doc.removeEventListener("paste", onPaste, true); closeDialog(); litEdit = null; render(true); if (n) toast("放了 " + n + " 張截圖。順序不對可以按「和下一張互換」，邊邊多了可以按「裁切」。", "", null, 6000); }
+    var say = h("p", { class: "say", "data-seq-say": "1", "aria-live": "polite" }), now = h("div", { class: "seq-now", "data-seq-now": "1" }), left = h("p", { class: "say small", "data-seq-left": "1" });
+    var skipBtn = h("button", { class: "btn", type: "button", "data-seq-skip": "1", text: "跳過這張", onclick: function () { var at = nextAt(); if (at >= 0 && !busy) { skip[at] = 1; paint(""); } } });
+    function paint(msg) {
+      if (shut) return;
+      var its = items(), at = nextAt(), todo = its.filter(function (q, k) { return !q.file && !skip[k]; }).length;
+      now.textContent = "";
+      if (at < 0) { say.textContent = (msg || "") + (n ? "每一張都有截圖了（或跳過了）。" : "這一" + W.lit.unit + "的圖都已經有截圖了。"); skipBtn.disabled = true; left.textContent = ""; return; }
+      add(now, [h("div", { class: "seq-no", text: "現在貼：Fig. " + (C.figNo(its[at].head) || at + 1) }), h("div", { class: "lit-text", text: cut(C.litLine(its[at].head).text, 160) })]);
+      say.textContent = (msg || "") + "截好圖以後回到這裡按 Ctrl+V。";
+      left.textContent = "還有 " + todo + " 張沒有截圖" + (n ? "，這次放了 " + n + " 張" : "") + "。";
+    }
+    openDialog("照順序貼截圖", function (dlg, api) {
+      api.dirty();
+      dlg.classList.add("card-dlg");
+      add(dlg, [h("p", { class: "say small", text: "用你平常的截圖工具（Win+Shift+S、剪取工具都可以）截一張，回來貼一張，會照圖的順序放進還沒有截圖的格子。只收你貼進來的圖，不會去讀剪貼簿和截圖的資料夾。" }),
+        now, say, left, h("div", { class: "acts" }, skipBtn, h("span", { class: "grow" }), h("button", { class: "btn primary", type: "button", "data-first": true, "data-seq-done": "1", text: "好了", onclick: end }))]);
+    });
+    doc.addEventListener("paste", onPaste, true);
+    paint("");
+  }
   function figSwap(p, i) {
     litFlush();
     var now = S.map[p.id], d = C.litRead(now), its = C.litFigs(d.fields.figs || "");
@@ -3793,10 +3966,12 @@
       root.clearTimeout(litEdit.timer);
       litEdit.timer = root.setTimeout(litFlush, 900);
     }
+    var hasPdf = (p.files || []).some(function (f) { return /\.pdf$/i.test(f.n || ""); });
     var many = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "data-fig-many": "1", "aria-label": "一次選好幾張截圖" });
     many.addEventListener("change", function () { var fs = [].slice.call(many.files || []); many.value = ""; if (fs.length) figAddMany(p, fs); });
     add(body, h("div", { class: "fig-head" }, h("span", { class: "lit-label", text: litName({ id: "figs", head: "圖" }) }), h("span", { class: "grow" }),
       h("button", { class: "btn small", type: "button", "data-fig-many-btn": "1", text: "一次放好幾張截圖", onclick: function () { many.click(); } }), many,
+      T.coarse() ? null : h("button", { class: "btn small", type: "button", "data-fig-seq": "1", text: "照順序貼", "aria-label": "照順序貼截圖：截一張、貼一張，自動跳到下一張圖", onclick: function () { openFigPaste(p); } }),
       h("button", { class: "btn small", type: "button", "data-fig-raw": "1", text: "改成一整格字", "aria-label": "把圖說改成一整格字來編輯", onclick: function () { litFlush(); figRaw[p.id] = true; litEdit = null; render(true); } })));
     items.forEach(function (x, i) {
       var file = x.file ? (p.files || []).filter(function (f) { return f.id === x.file; })[0] : null;
@@ -3817,7 +3992,9 @@
       add(body, h("div", { class: "fig-cell", "data-fig": String(i) }, h("div", { class: "lit-text", text: x.head.replace(/^\s*-\s+/, "") }),
         figParts(x),
         x.said.length ? h("div", { class: "said" }, x.said.map(function (t) { return h("div", { class: "lit-text", text: "內文：" + t }); })) : null, note, img, where,
-        h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", text: file ? "換一張截圖" : "放截圖", onclick: function () { pick.click(); } }), pick,
+        h("div", { class: "acts" }, hasPdf ? h("button", { class: "btn small", type: "button", "data-fig-pdf": String(i), text: "從 PDF 框圖", "aria-label": "打開 PDF 的那一頁，把這張圖框起來存成截圖", onclick: function () { openFigFromPdf(p, i); } }) : null,
+          h("button", { class: "btn small", type: "button", text: file ? "換一張截圖" : "放截圖", onclick: function () { pick.click(); } }), pick,
+          file ? h("button", { class: "btn small", type: "button", "data-fig-crop": String(i), text: "裁切", "aria-label": "裁切這張截圖（存成新的一張）", onclick: function () { openFigCrop(p, i, file); } }) : null,
           file ? h("button", { class: "btn small", type: "button", "data-fig-drop": String(i), text: "拿掉截圖", onclick: function () {
             litFlush();
             var now = S.map[p.id], dd = C.litRead(now), its = C.litFigs(dd.fields.figs || "");

@@ -558,3 +558,34 @@ test("每一格選的圖記在「## 標題」下面一行：讀寫不掉字、�
   const old = { more: [{ head: "三頁整理", text: "## 一\n・一句\n## 二\n另一句" }], fields: {} };
   assert.deepEqual(C.litDeckRead(old), [{ title: "一", lines: ["・一句"] }, { title: "二", lines: ["另一句"] }]);
 });
+
+// ---- v0.35.0
+test("結論：「為了比較…我們引入…」是在講怎麼做，不算結論；真的結論照舊挑得到", () => {
+  const s = M.sample(true), at = s.doc.body.findIndex((b) => b.head === "IV. CONCLUSION");
+  const HOW = "To compare the made-up data with the simple model, we have introduced a made-up broadening of 0.2 meV in the calculation.";
+  const HOW2 = "To fit the made-up curves at low bias, we have used a single made-up parameter for all three devices.";
+  s.doc.body.splice(at, 0, { para: [HOW, "The made-up fit follows the data over the entire measured range.", HOW2].join(" ") });
+  const c = read(M.pdf(M.paper(s.doc), { deflate: true }), true).card, has = (list, t) => list.some((x) => norm(x.text) === norm(t));
+  assert.ok(c.sents.some((x) => norm(x.text) === norm(HOW)), "那一句還是讀得到（只是不當結論）");
+  assert.ok(has(c.concl, M.KEY.concl), "真的結論還在");
+  assert.ok(!has(c.concl, HOW) && !has(c.concl, HOW2), "講怎麼比、怎麼擬合的句子不算結論：" + c.concl.map((x) => x.text.slice(0, 40)).join(" | "));
+  // 不該變：原本的例子挑出來的結論和以前一樣
+  const plain = read(M.pdf(M.paper(M.sample(true).doc), { deflate: true })).card;
+  assert.ok(has(plain.concl, M.KEY.concl));
+  const L = M.letter(), lc = read(M.pdf(M.paper(L.doc), { deflate: true, objstm: true })).card;
+  assert.ok(has(lc.concl, M.LETTER.concl), "快報（沒有小標）的結論照舊");
+});
+
+test("每張圖大概在那一頁的哪裡：在圖說上面、同一欄，不會框到上面的內文（「從 PDF 框圖」先框的範圍）", () => {
+  const s = M.sample(true), c = read(M.pdf(M.paper(s.doc), { deflate: true })).card;
+  assert.equal(c.figs.length, 3);
+  c.figs.forEach((f) => {
+    const a = f.at;
+    assert.ok(a && [a.x, a.y, a.w, a.h].every((v) => Number.isFinite(v) && v >= 0 && v <= 1), "比例要在 0～1：" + JSON.stringify(a));
+    assert.ok(a.x + a.w <= 1.001 && a.y + a.h <= 1.001 && a.w >= 0.05 && a.h >= 0.03, JSON.stringify(a));
+    assert.ok(a.w < 0.6, "雙欄的圖說只佔一欄，框也只佔一欄：" + JSON.stringify(a));
+  });
+  // 三欄、整頁寬的例子也都有範圍，不會壞
+  const sci = M.science(), c3 = read(M.pdf(sci.pages, { deflate: true })).card;
+  assert.ok(c3.figs.length >= 1 && c3.figs.every((f) => f.at && f.at.w > 0 && f.at.h > 0));
+});

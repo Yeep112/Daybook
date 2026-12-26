@@ -21,7 +21,7 @@ const PYTHON = process.env.E2E_PYTHON || (process.platform === "win32" ? "python
 const NOW = new Date("2036-03-12T10:00:00+08:00");
 const TODAY = "2036-03-12";
 const PAGES = ["#/day", "#/todos", "#/journal", "#/book", "#/settings"];
-const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
+const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".png": "image/png", ".webmanifest": "application/manifest+json" };
 
 let passed = 0;
@@ -1078,7 +1078,8 @@ async function sampleFlow(kind, browser, base) {
   await goto(page, base, "#/book/new");
   await page.waitForSelector(".page-title");
   await page.fill(".page-title", "儀器照片");
-  await page.setInputFiles('.head-tools input[accept="image/*"]', [await PNG(page, 900, 600), await PNG(page, 600, 900), await PNG(page, 500, 500)]);
+  const three = [await PNG(page, 900, 600), await PNG(page, 600, 900), await PNG(page, 500, 500)];
+  await page.setInputFiles('.head-tools input[accept="image/*"]', three);
   await until(page, () => { const p = DaybookStore.items().find((i) => i.title === "儀器照片"); return p && p.pics && p.pics.length === 3 && document.querySelectorAll(".editor .held").length === 3; });
   eq(label + "：沒有多出別的頁", await page.evaluate(() => DaybookStore.items().filter((i) => i.t === "page").length), 2);
   await page.click(".editor .held:nth-child(3) .drop");
@@ -1732,6 +1733,85 @@ async function litFlow(kind, browser, base) {
     await tapOn('[data-fig-drop="1"]');
     await until(page, (id) => !/圖檔：/.test(DaybookStore.map[id].text), gate.id);
     eq(label + "：拿掉截圖：檔也拿掉", (await byTitle("Gate-tunable")).nfiles, nf);
+    // ---- v0.35.0：從 PDF 框圖（畫 PDF 的程式按了才載入）、裁切、照順序貼
+    const boxNow = () => page.evaluate(() => { const s = document.querySelector("[data-crop-box]").style; return [s.left, s.top, s.width, s.height].map(parseFloat); });
+    const pdfsBefore = await page.evaluate((id) => (DaybookStore.map[id].files || []).filter((f) => /\.pdf$/.test(f.n)).length, gate.id);
+    const figPage = await page.evaluate((id) => { const C = DaybookCore; return C.litLine(C.litFigs(C.litRead(DaybookStore.map[id]).fields.figs)[1].head).p; }, gate.id);
+    eq(label + "：有 PDF 的那一篇，每張圖都有「從 PDF 框圖」；畫 PDF 的程式還沒載入", [await page.locator("[data-fig-pdf]").count(), await page.evaluate(() => !!window.DaybookPdfDraw)], [3, false]);
+    await tapOn('[data-fig-pdf="1"]');
+    await page.waitForSelector(".dialog[data-crop-ready]", { timeout: 90000 });
+    const b0 = await boxNow();
+    eq(label + "：從 PDF 框圖：打開的是圖說那一頁，程式是按了才載入的", [await page.locator(".dialog").getAttribute("data-crop-ready"), /^第 \d+／\d+ 頁$/.test(await page.locator("[data-crop-where]").textContent()), await page.evaluate(() => window.DaybookPdfDraw.version)], ["0-" + figPage, true, "6.5.438"]);
+    ok(label + "：先框的範圍在圖說那一欄、沒有超出那一頁，而且說是猜的", b0[2] > 5 && b0[2] < 60 && b0[0] + b0[2] <= 100.5 && b0[1] + b0[3] <= 100.5 && /猜的/.test(await page.locator("[data-crop-say]").textContent()), JSON.stringify(b0));
+    ok(label + "：那一頁真的畫出來了（不是空白的）", await page.evaluate(() => { const c = document.querySelector(".crop-pic"), d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let dark = 0; for (let i = 0; i < d.length; i += 4 * 97) if (d[i] < 128) dark++; return c.width > 600 && dark > 50; }));
+    await page.waitForTimeout(260);
+    eq(label + "：框圖的視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-從PDF框圖");
+    const se = await page.locator('[data-crop-h="se"]').boundingBox();
+    await page.mouse.move(se.x + se.width / 2, se.y + se.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(se.x + se.width / 2 - 30, se.y + se.height / 2 - 24, { steps: 4 });
+    await page.mouse.up();
+    const b1 = await boxNow();
+    ok(label + "：拖右下角：框變小，左上角不動", b1[2] < b0[2] - 1 && b1[3] < b0[3] - 1 && Math.abs(b1[0] - b0[0]) < 0.01 && Math.abs(b1[1] - b0[1]) < 0.01, JSON.stringify([b0, b1]));
+    await page.locator('[data-crop-h="nw"]').focus();
+    await page.keyboard.press("ArrowRight");
+    const b2 = await boxNow();
+    ok(label + "：鍵盤也能調（方向鍵一次 1%）", Math.abs(b2[0] - b1[0] - 1) < 0.01 && Math.abs(b2[2] - b1[2] + 1) < 0.01, JSON.stringify([b1, b2]));
+    if (figPage > 1) {
+      await tapOn("[data-crop-prev]");
+      await until(page, (want) => document.querySelector(".dialog").getAttribute("data-crop-ready") === want, "0-" + (figPage - 1));
+      await tapOn("[data-crop-next]");
+      await until(page, (want) => document.querySelector(".dialog").getAttribute("data-crop-ready") === want, "0-" + figPage);
+      ok(label + "：可以換頁再回來", true);
+    }
+    await tapOn("[data-crop-use]");
+    await until(page, (id) => !document.querySelector(".dialog") && /\n {2}圖檔：[0-9a-z]+/.test(DaybookStore.map[id].text) && !!document.querySelector('.fig-cell[data-fig="1"] .fig-img:not([hidden])'), gate.id);
+    await until(page, () => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return i.complete && i.naturalWidth > 0; });
+    const shot1 = await page.evaluate((id) => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return { w: i.naturalWidth, h: i.naturalHeight, file: /圖檔：([0-9a-z]+)/.exec(DaybookStore.map[id].text)[1], pdfs: (DaybookStore.map[id].files || []).filter((f) => /\.pdf$/.test(f.n)).length }; }, gate.id);
+    ok(label + "：放進這張圖：存成那一格的截圖（新的一張圖），PDF 還在", shot1.w > 200 && shot1.h > 50 && shot1.pdfs === pdfsBefore && (await byTitle("Gate-tunable")).nfiles === nf + 1, JSON.stringify(shot1));
+    await until(page, () => document.getElementById("toast").hidden);
+    // 裁切：存成新的一張，原本那張換掉
+    await tapOn('[data-fig-crop="1"]');
+    await page.waitForSelector(".dialog [data-crop-box]");
+    await page.locator('[data-crop-h="se"]').focus();
+    for (let k = 0; k < 4; k++) await page.keyboard.press("Shift+ArrowLeft");
+    await tapOn("[data-crop-use]");
+    await until(page, ([id, old]) => !document.querySelector(".dialog") && (/圖檔：([0-9a-z]+)/.exec(DaybookStore.map[id].text) || [])[1] !== old && !!document.querySelector('.fig-cell[data-fig="1"] .fig-img:not([hidden])'), [gate.id, shot1.file]);
+    await until(page, () => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return i.complete && i.naturalWidth > 0; });
+    const shot2 = await page.evaluate(() => { const i = document.querySelector('.fig-cell[data-fig="1"] .fig-img'); return { w: i.naturalWidth, h: i.naturalHeight }; });
+    ok(label + "：裁切：變窄了，是新的一張，檔的數目沒有變多", shot2.w < shot1.w * 0.9 && Math.abs(shot2.h - shot1.h * 0.9) < shot1.h * 0.08 && (await byTitle("Gate-tunable")).nfiles === nf + 1, JSON.stringify([shot1, shot2]));
+    await until(page, () => document.getElementById("toast").hidden);
+    // 照順序貼：只有電腦（不是觸控）有
+    if (v.touch) eq(label + "：手機沒有「照順序貼」（用「一次放好幾張」和「從 PDF 框圖」）", await page.locator("[data-fig-seq]").count(), 0);
+    else {
+      const pasteImg = (type) => page.evaluate((type) => {
+        const bin = atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="), u = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        const e = new Event("paste", { bubbles: true, cancelable: true });
+        Object.defineProperty(e, "clipboardData", { value: { files: type ? [new File([u], "clip.png", { type })] : [], getData: () => "只是字" } });
+        document.activeElement.dispatchEvent(e);
+      }, type);
+      await tapOn("[data-fig-seq]");
+      await page.waitForSelector("[data-seq-now] .seq-no");
+      eq(label + "：照順序貼：從第一張還沒有截圖的開始", [await page.locator("[data-seq-now] .seq-no").textContent(), /還有 2 張/.test(await page.locator("[data-seq-left]").textContent())], ["現在貼：Fig. 1", true]);
+      await pasteImg("");
+      await until(page, () => /不是圖片/.test(document.querySelector("[data-seq-say]").textContent));
+      await pasteImg("image/png");
+      await until(page, () => /Fig\. 3/.test(document.querySelector("[data-seq-now]").textContent) && /放好了/.test(document.querySelector("[data-seq-say]").textContent));
+      ok(label + "：貼一張就跳到下一張沒有截圖的（Fig. 2 已經有了，跳過）", /還有 1 張.*放了 1 張/.test(await page.locator("[data-seq-left]").textContent()));
+      await tapOn("[data-seq-skip]");
+      await until(page, () => !document.querySelector("[data-seq-now] .seq-no") && document.querySelector("[data-seq-skip]").disabled);
+      await tapOn("[data-seq-done]");
+      await until(page, () => !document.querySelector(".dialog") && document.querySelectorAll(".fig-img:not([hidden])").length === 2);
+      eq(label + "：好了：兩張圖有截圖，第三張跳過了", await page.evaluate((id) => DaybookCore.litFigs(DaybookCore.litRead(DaybookStore.map[id]).fields.figs).map((x) => !!x.file), gate.id), [true, true, false]);
+      await until(page, () => document.getElementById("toast").hidden);
+      await tapOn('[data-fig-drop="0"]');
+      await until(page, (id) => (DaybookStore.map[id].text.match(/圖檔：/g) || []).length === 1, gate.id);
+    }
+    await tapOn('[data-fig-drop="1"]');
+    await until(page, (id) => !/圖檔：/.test(DaybookStore.map[id].text), gate.id);
+    eq(label + "：都拿掉：回到原來的樣子", (await byTitle("Gate-tunable")).nfiles, nf);
     // 兩篇之間的關係：只寫在這一篇，另一篇也看得到
     await tapOn("[data-link-add]");
     await tapOn('.dialog [data-rel="矛盾"]');
@@ -2777,6 +2857,18 @@ async function pcFlow(browser) {
     const drawn = await page.evaluate((u) => document.querySelector("svg.qr path").getAttribute("d") === DaybookQR.path(DaybookQR.matrix(u)).d, site);
     ok("電腦版：QR code 是那個網址", drawn);
     await shot(page, "pc-settings");
+    // ---- v0.35.0：電腦版也畫得出 PDF 的頁面（.mjs 和背景的 worker 都由自己的伺服器給；沒有連到別的地方）
+    const drawn1 = await page.evaluate(async (b64) => {
+      await new Promise((ok, no) => { const el = document.createElement("script"); el.type = "module"; el.src = "pdfdraw.mjs"; el.onload = ok; el.onerror = no; document.head.appendChild(el); });
+      const bin = atob(b64), u = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const d = await window.DaybookPdfDraw.open(u), c = await d.draw(1, 700), px = c.getContext("2d").getImageData(0, 0, c.width, c.height).data;
+      let dark = 0; for (let i = 0; i < px.length; i += 4 * 53) if (px[i] < 128) dark++;
+      const out = [d.pages >= 2, c.width, dark > 50, u.length > 1000];          // 原本那一份內容沒有被拿走（畫的是複製的）
+      await d.close();
+      return out;
+    }, (() => { const PD = require("./pdfmake.js"); return Buffer.from(PD.pdf(PD.paper(PD.sample(true).doc), { deflate: true })).toString("base64"); })());
+    eq("電腦版：畫得出 PDF 的頁面（按了才載入的那個程式）", drawn1, [true, 700, true, true]);
     // ---- v0.34.0：一格最多四張圖；PowerPoint 只放前兩張（版面只排得下兩張），網頁檔全部放（內容是編的）
     const manyId = await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: "Made-up maps with many figures", authors: "Ann Tester", year: "2036",
       fields: { gist: "編的結論", figs: "- Fig. 1：Made-up map one 〔p.2〕\n- Fig. 2：Made-up map two 〔p.3〕\n- Fig. 3：Made-up map three 〔p.4〕" } }, S.ctx()); return S.save([it]).then(() => it.id); });

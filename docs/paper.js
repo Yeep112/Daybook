@@ -810,13 +810,14 @@
         else if (!sameCol && cur.kindHint) brk = true;
         else if (isCap(l.text) || TABLE.test(l.text)) brk = true;
       }
-      if (brk) { close(); cur = { p: l.p, size: l.size, bold: l.bold, text: "", lines: 0, lead: l.lead, col: l.col, y: l.y, x: l.x, x1: l.x1, w: l.w, kindHint: isCap(l.text) || TABLE.test(l.text) }; }
+      if (brk) { close(); cur = { p: l.p, size: l.size, bold: l.bold, text: "", lines: 0, lead: l.lead, col: l.col, y: l.y, x: l.x, x1: l.x1, w: l.w, h: l.h, yb: l.y, kindHint: isCap(l.text) || TABLE.test(l.text) }; }
       if (cur.text && /[A-Za-z\u00C0-\u024F]-$/.test(cur.text) && /^[a-z]/.test(l.text)) {
         var w1 = /([A-Za-z]+)-$/.exec(cur.text), w2 = /^[a-z]+/.exec(l.text);
         cur.text = (w1 && w2 && vocab[(w1[1] + "-" + w2[0]).toLowerCase()] ? cur.text : cur.text.slice(0, -1)) + l.text;
       }
       else cur.text += (cur.text ? " " : "") + l.text;
       cur.lines++; cur.x1 = Math.max(cur.x1, l.x1); cur.endP = l.p;
+      if (l.p === cur.p) { cur.yb = Math.min(cur.yb, l.y); cur.x = Math.min(cur.x, l.x); }
     });
     close();
     blocks.forEach(function (b) { if (b.p === 1 && /Check for updates|(?:Received|Accepted|Published(?: online)?|Revised):/.test(b.text)) b.text = b.text.replace(/\s*(?:Check for updates|(?:Received|Accepted|Published(?: online)?|Revised):\s*\d{1,2}\s+[A-Z][a-z]+\s+(?:19|20)\d{2})\s*/g, " ").trim(); });      // 出版社放在第一頁的小按鈕，會夾在摘要中間
@@ -923,9 +924,43 @@
     if (refsAt < 0) for (k = Math.floor(blocks.length * 0.2); k < blocks.length; k++) if (/^\[1\]\s|^1\.\s+[A-Z][a-z]+,? [A-Z]\./.test(blocks[k].text)) { refsAt = k; break; }      // 從前面兩成以後找：後面接著很長的補充資料時，參考文獻不在後半
     // 句子
     var section = "", sents = [], paras = 0, figs = [], tables = [];
+    /**
+     * 這張圖大概在那一頁的哪裡（v0.35.0，「從 PDF 框圖」先框的範圍；是猜的，人可以再拖）：圖說上面、到上一段內文或上一個圖說為止，寬度是圖說那一欄（圖說跨欄就整頁寬）。
+     * → { x, y, w, h }：佔那一頁的比例（0～1，原點在左上）。圖裡的字（座標軸、標籤）不算內文：只認和內文一樣大、而且夠長的段落。
+     */
+    function figAt(b) {
+      var pw = b.w || 612, ph = b.h || 792, g = geo[b.p + b.col] || {}, left = isFinite(g.left) ? Math.min(g.left, b.x) : b.x, right = isFinite(g.right) && g.right < 1e8 ? Math.max(g.right, b.x1) : b.x1;
+      var wide = b.x1 - b.x > 0.62 * pw || !b.col || b.col === "F";
+      if (wide) { left = pw; right = 0; lines.forEach(function (l) { if (l.p === b.p && !l.edge && Math.abs(l.size - body) < 0.8) { left = Math.min(left, l.x); right = Math.max(right, l.x1); } }); if (right - left < 0.3 * pw) { left = 0.06 * pw; right = 0.94 * pw; } }
+      var bottom = b.y + b.size * 1.15, top = ph * 0.955;
+      // 上面最近的「別的東西」：別的圖說、小標、標題（照整段看）…
+      blocks.forEach(function (o) {
+        if (o === b || o.p !== b.p || o.yb <= bottom) return;
+        if (!(o.kindHint || o.abs || o.kind === "head" || o.kind === "title" || o.kind === "big")) return;
+        var ox = Math.min(o.x1, right) - Math.max(o.x, left);
+        if (ox < 0.25 * Math.min(o.x1 - o.x, right - left)) return;
+        top = Math.min(top, o.yb - o.size * 0.45);
+      });
+      // …和內文的行（一行一行看：一段可以從左欄接到右欄，不能照整段算）。內文的行＝字和內文一樣大、從那一欄的左邊開始、夠寬；段落最後比較短的那一行跟著上一行算。
+      var above = lines.filter(function (l) { return l.p === b.p && !l.edge && l.y > bottom && Math.abs(l.size - body) < 0.8 && Math.min(l.x1, right) - Math.max(l.x, left) > 0.25 * (l.x1 - l.x); }).sort(function (m, n) { return n.y - m.y; });
+      var prevText = {};
+      above.forEach(function (l) {
+        var lg = geo[l.p + l.col] || {}, cl = isFinite(lg.left) ? lg.left : l.x, cw = isFinite(lg.right) && lg.right < 1e8 ? lg.right - cl : right - left;
+        var starts = l.x - cl < 4.5 * l.size && l.x - cl > -2, pv = prevText[l.col];
+        var isText = starts && (l.x1 - l.x > 0.45 * cw || (pv && pv.y - l.y < 1.7 * Math.max(l.lead || 0, l.size * 1.1)));
+        if (isText) { prevText[l.col] = l; top = Math.min(top, l.y - l.size * 0.45); }
+      });
+      if (top - bottom < 0.06 * ph) {                          // 上面緊接著字、或圖說就在頁面最上面：圖多半在圖說下面，先框下面那一塊
+        var under = b.yb - b.size * 0.6, floor = Math.max(ph * 0.05, under - 0.36 * ph);
+        if (under - floor > 0.1 * ph) { top = under; bottom = floor; } else top = Math.min(ph * 0.955, bottom + 0.3 * ph);
+      }
+      var pad = 4;
+      var x = Math.max(0, left - pad) / pw, y = Math.max(0, ph - top) / ph, w = Math.min(pw, right + pad) / pw - x, hh = (ph - bottom) / ph - y;
+      return { x: +x.toFixed(4), y: +y.toFixed(4), w: +Math.max(0.05, w).toFixed(4), h: +Math.max(0.03, hh).toFixed(4) };
+    }
     blocks.forEach(function (b, idx) {
       if (b.kind === "head") { section = b.name; return; }
-      if (b.kind === "fig") { var capT = b.text.replace(CAPTION, "").trim(), capS = capSplit(capT); figs.push({ num: b.num, p: b.p, text: capT, first: capS.title, parts: capS.parts }); return; }
+      if (b.kind === "fig") { var capT = b.text.replace(CAPTION, "").trim(), capS = capSplit(capT); figs.push({ num: b.num, p: b.p, text: capT, first: capS.title, parts: capS.parts, at: figAt(b) }); return; }
       if (b.kind === "table") { tables.push({ num: b.num, p: b.p, text: b.text.replace(TABLE, "").trim() }); return; }
       if (refsAt >= 0 && idx > refsAt && !/^(appendix|supplementary)/i.test(section)) return;
       if (!(b.kind === "body" || b.abs)) return;
@@ -950,6 +985,14 @@
       var how = s.facets.indexOf("method") >= 0 ? (/\btechnique\b|\bwere (?:conducted|performed|measured|fabricated|assembled|carried out)\b|refrigerator|cryostat|lithography|\bdeposit|\block-in\b/i.test(s.text) ? 1.5 : 0) + (/\b(?:possible|possibly|may|might|could)\b/i.test(s.text) ? -1.5 : 0) : 0;      // 方法：真的在講怎麼做的加分，在猜原因的扣分
       s.score = how + (s.guide ? -2.5 : 0) + (s.seen ? 1.5 : 0) + (s.hard ? 1.5 : 0) + (s.abs ? 1.5 : 0) + (concl ? 1.5 : 0) + (s.facets.length ? 2 : 0) + (s.facets.indexOf("goal") >= 0 && (intro || s.abs) ? 1.5 : 0) + (s.nums.length ? 1 : 0) + (s.first ? 0.5 : 0) + (s.facets.indexOf("concl") >= 0 ? 1.5 : 0);
     });
+    /**
+     * 算不算結論（v0.35.0）：要在摘要、結論那一節、文章最後三成，或是用「In summary」這種話開頭；
+     * 「To compare…, we have introduced…」這種「為了…我們…」的句子是在講怎麼做（怎麼比、怎麼擬合），不是結論。
+     */
+    function isConcl(s) {
+      if (s.guide || /^to (?!summari[sz]e\b|conclude\b)[a-z]+\b[^.]{0,200}?,\s*we\b/i.test(s.text)) return false;
+      return s.abs || /conclusion|summary|concluding|outlook/i.test(s.sec) || s.pos >= 0.7 || /^(?:in (?:summary|conclusion)|to (?:summari[sz]e|conclude)|taken together|overall,)/i.test(s.text);
+    }
     function top(f, n, where) {
       var pool = sents.filter(function (s) { return s.ok && s.facets.indexOf(f) >= 0 && (!where || where(s)); }).sort(function (a, b) { return b.score - a.score || a.pos - b.pos; }), out = [], used = {};
       pool.forEach(function (s) { if (out.length < n && !used[s.para]) { out.push(s); used[s.para] = 1; } });
@@ -996,7 +1039,7 @@
       paras: blocks.filter(function (b) { return b.kind === "body" || b.kind === "fig" || b.abs; }).map(function (b) { return { p: b.p, text: b.text }; }),
       goal: top("goal", 3, function (s) { return s.pos < 0.35 || s.abs; }), method: top("method", 5, function (s) { return s.facets.indexOf("open") < 0; }),
       result: top("result", 6, function (s) { return !s.guide && s.facets.indexOf("open") < 0 && !/^(future|further)\b/i.test(s.text); }),
-      concl: (function () { var c = top("concl", 3); if (c.length) return c; return sents.filter(function (s) { return s.ok && /conclusion|summary|concluding/i.test(s.sec); }).slice(0, 3); })(), open: top("open", 4, function (s) { return !s.abs; }),
+      concl: (function () { var c = top("concl", 3, isConcl); if (c.length) return c; return sents.filter(function (s) { return s.ok && /conclusion|summary|concluding/i.test(s.sec); }).slice(0, 3); })(), open: top("open", 4, function (s) { return !s.abs; }),
       numbers: sents.filter(function (s) { return s.ok && s.nums.length && !s.guide; }).sort(function (a, b) { return b.nums.length - a.nums.length || b.score - a.score; }).slice(0, 8).sort(function (a, b) { return a.pos - b.pos; }),
       stats: { sents: sents.length, ok: sents.filter(function (s) { return s.ok; }).length, blocks: blocks.length, heads: heads.length, refsAt: refsAt >= 0, chars: lines.reduce(function (n, l) { return n + l.text.length; }, 0) },
       sents: debug ? sents : undefined, blocks: debug ? blocks : undefined

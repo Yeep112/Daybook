@@ -1195,3 +1195,20 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .deck-edit .lab { align-items: center; }
 .deck-edit .lab .grow { flex: 1; }
 .deck-more { margin: 4px 0 12px; align-items: center; gap: 10px; }
+
+/* v0.35.0：在圖（或 PDF 的一頁）上框一個範圍 */
+.crop-holder { margin: 8px 0; text-align: center; }
+.crop { position: relative; display: inline-block; max-width: 100%; overflow: hidden; line-height: 0; border: 1px solid var(--rule); border-radius: 8px; background: #fff; touch-action: pan-y; }
+.crop-pic { display: block; max-width: 100%; height: auto; max-height: 68vh; width: auto; user-select: none; -webkit-user-select: none; -webkit-user-drag: none; }
+.crop-box { position: absolute; box-sizing: border-box; border: 2px solid #e0245e; box-shadow: 0 0 0 9999px rgba(0, 0, 0, .42); cursor: move; touch-action: none; }
+.crop-h { position: absolute; width: 30px; height: 30px; margin: 0; padding: 0; border: 0; background: transparent; touch-action: none; }
+.crop-h::after { content: ""; position: absolute; left: 8px; top: 8px; width: 14px; height: 14px; border-radius: 50%; background: #fff; border: 2px solid #e0245e; box-sizing: border-box; }
+.crop-h:focus-visible::after { outline: 3px solid var(--ink); outline-offset: 2px; }
+.crop-nw { left: -16px; top: -16px; cursor: nwse-resize; }
+.crop-ne { right: -16px; top: -16px; cursor: nesw-resize; }
+.crop-sw { left: -16px; bottom: -16px; cursor: nesw-resize; }
+.crop-se { right: -16px; bottom: -16px; cursor: nwse-resize; }
+.crop-nav { justify-content: center; align-items: center; gap: 12px; }
+.crop-files { flex-wrap: wrap; }
+.seq-now { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; }
+.seq-no { font-weight: 700; margin-bottom: 4px; }

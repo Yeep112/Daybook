@@ -3,6 +3,7 @@ import base64
 import http.client
 import json
 import os
+import time
 import unittest
 from unittest import mock
 
@@ -92,10 +93,26 @@ class PageTest(ServerCase):
     def test_static_files_the_page_needs(self):
         for name, ctype in (("app.js", "text/javascript"), ("core.js", "text/javascript"), ("store.js", "text/javascript"),
                             ("version.js", "text/javascript"), ("style.css", "text/css"), ("icons/icon-192.png", "image/png"),
-                            ("manifest.webmanifest", "application/manifest+json")):
+                            ("manifest.webmanifest", "application/manifest+json"), ("crop.js", "text/javascript"),
+                            ("pdfdraw.mjs", "text/javascript"), ("vendor/pdfjs/pdf.min.mjs", "text/javascript"), ("vendor/pdfjs/pdf.worker.min.mjs", "text/javascript")):
             code, _, hdr = self.req("GET", "/" + name, key=False)
             self.assertEqual(code, 200, name)
             self.assertTrue(hdr["content-type"].startswith(ctype), name)
+
+    def test_a_refused_upload_still_gets_its_answer(self):
+        """被擋下來的請求後面還有一大段沒讀的內容時，對方還是要收得到那個錯誤，不能變成「連線中止」。
+        （v0.34.0 在使用者的 Windows 上收更新時偶爾 WinError 10053：伺服器回了 403 就直接關掉，還沒讀的內容讓系統把連線重設。）"""
+        body = b"x" * (3 * 1024 * 1024)
+        for kw in ({"key": "wrong-key"}, {"headers": {"Host": "evil.example"}}):
+            with self.subTest(**{k: str(v)[:20] for k, v in kw.items()}):
+                before = getattr(self.srv, "drained", 0)
+                code, _, hdr = self.req("POST", "/api/file", raw=body, **kw)
+                self.assertEqual(code, 403)
+                self.assertEqual(hdr.get("connection"), "close")
+                end = time.time() + 5                           # 伺服器是先說「講完了」才把剩下的讀掉：等它讀完
+                while getattr(self.srv, "drained", 0) - before <= len(body) // 2 and time.time() < end:
+                    time.sleep(0.02)
+                self.assertGreater(getattr(self.srv, "drained", 0) - before, len(body) // 2, "沒讀的內容要先讀掉再關（不然 Windows 會把連線重設）")
 
     def test_nothing_else_is_served(self):
         for path in ("/sw.js", "/worklog.md", "/../release.json", "/..%2frelease.json", "/%2e%2e/release.json",
