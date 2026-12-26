@@ -317,7 +317,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 9]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 10]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -1092,7 +1092,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [9, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [10, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1546,10 +1546,10 @@ async function planFlow(kind, browser, base) {
     await page.click('.dialog button:has-text("記下來")');
     await until(page, () => DaybookStore.items().some((x) => x.text === "週六的事" && x.date === "2036-03-15"));
     await page.click('button[aria-label="下一週"]');
-    await until(page, () => location.hash === "#/plan/2036-03-17");
+    await until(page, () => !!document.querySelector('.plan-board [data-day="2036-03-17"]'));      // 等畫面換好，不是等網址
     eq(label + "：下一週看得到搬過去的和下一次的", [await col("2036-03-17"), await col("2036-03-19")], [["上週沒做的"], ["換液氮"]]);
     await page.click('[data-week-tab="week"]');
-    await until(page, () => location.hash === "#/week/2036-03-17");
+    await until(page, () => !document.querySelector(".plan-board") && !!document.querySelector('[data-week-tab="week"][aria-pressed="true"]'));
     eq(label + "：回顧那一頁右邊的月曆回來", await page.evaluate(() => document.documentElement.classList.contains("wide-view")), false);
     eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
     await ctx.close();
