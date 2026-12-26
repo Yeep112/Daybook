@@ -22,6 +22,7 @@
 - 測試用的暫存資料用完就刪：Python 測試用 `tests.helpers.tmpdir(self)`，`tests/test_zz_cleanup.py` 最後檢查；`tests/e2e.js` 自己刪。
 - 測試不能跟「今天幾號／現在幾點」綁死：日期用遠離今天的（2036 年），畫面測試把時鐘固定在 2036-03-12。
 - **記事只有本人能看，AI 和測試一律用新的資料檔**（使用者 2026-12-24；細節在下面「隱私」第 2 條）。
+- **測試不能打開使用者電腦上真的東西**（v0.38.0；v0.37.0 收更新時測試真的開了他的 Tallomi）：`tests/__init__.py` 擋住 `os.startfile`、`webbrowser.open`，要測就傳替身。會去找別的軟體、捷徑、資料夾的程式都要有測試用的環境變數（例如 `DAYBOOK_TALLOMI_LNK`）：雲端什麼都沒裝，抓不到「他的電腦上有」才會出的錯。
 - 測試不能碰使用者真的資料：`tests/__init__.py` 把 `DAYBOOK_HOME`、`YEEPHUB_STATUS_DIR`、`YEEP_MSG_DIR` 都指到暫存；收更新紀錄用 `testguard` 擋。
 
 ## 會涉及使用者隱私的改動：先問，沒同意就不做（使用者 2026-12-24，所有 Yeep 的軟體都一樣，以後新加的也是）

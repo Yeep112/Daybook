@@ -2714,7 +2714,7 @@ function py(code, env) {
 async function pcFlow(browser) {
   console.log("電腦版：真的開 python -m daybook");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-e2e-"));
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), DAYBOOK_MAGIC: path.join(tmp, "magic"),
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: path.join(tmp, "magic"),
                                                YEEP_MSG_DIR: path.join(tmp, "inbox"), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
   const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
   let exited = null;
@@ -3177,7 +3177,7 @@ elif a[:2] == ["serve", "status"]: print(json.dumps({"Web": {"my-pc.tail1234.ts.
 elif a[-1] == "off": os.remove(f)
 else: open(f, "w").write(a[-1])
 `, { mode: 0o755 });
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_MAGIC: "",
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "",
                                                PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DAYBOOK_TAILSCALE: fake, DAYBOOK_PHONE_PORT: String(port), DAYBOOK_RUN_VALUE: "off" });
   const run = () => new Promise((resolve, reject) => {
     const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
@@ -3451,7 +3451,7 @@ async function talFlow(kind, browser) {
   console.log(label + "：和 Tallomi 互相顯示");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-tal-")), box = path.join(tmp, "share"), theirs = path.join(box, "tallomi-events.json"), oursAt = path.join(box, "daybook-events.json");
   const port = await new Promise((r) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_MAGIC: "", DAYBOOK_TAILSCALE: "", DAYBOOK_RUN_VALUE: "off",
+  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "", DAYBOOK_TAILSCALE: "", DAYBOOK_RUN_VALUE: "off",
     YEEP_SHARE_DIR: box, DAYBOOK_PHONE_PORT: String(port), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
   fs.mkdirSync(path.join(tmp, "home"), { recursive: true }); fs.mkdirSync(box);
   const token = "t".repeat(40), hash = require("crypto").createHash("sha256").update(token).digest("hex");

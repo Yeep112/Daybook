@@ -175,6 +175,8 @@ def take() -> dict:
 def shortcut(env=None) -> str:
     """Tallomi 自己的捷徑（桌面、開始功能表）。沒有 → ""。"""
     env = os.environ if env is None else env
+    if "DAYBOOK_TALLOMI_LNK" in env:                       # 測試用的替身（空的 = 沒有）：測試不能去開使用者真的 Tallomi
+        return env["DAYBOOK_TALLOMI_LNK"]
     places = [os.path.join(env.get("USERPROFILE") or os.path.expanduser("~"), "Desktop")]
     if env.get("APPDATA"):
         places.append(os.path.join(env["APPDATA"], "Microsoft", "Windows", "Start Menu", "Programs"))

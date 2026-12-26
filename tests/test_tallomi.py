@@ -157,6 +157,9 @@ class FilesTest(Shared, ServerCase):
             f.write("x")
         started = []
         with mock.patch.dict(os.environ, {"USERPROFILE": self.box, "APPDATA": ""}):
+            self.assertEqual(tallomi.shortcut(), "", "電腦上就算真的有 Tallomi 的捷徑，測試也看不到（v0.37.0 收更新時真的開了使用者的 Tallomi）")
+            self.assertEqual(self.api("POST", "/api/tallomi", {"date": DAY})[1], {"how": "left"})
+            os.environ.pop("DAYBOOK_TALLOMI_LNK")
             self.assertEqual(tallomi.ask(date=DAY, start=started.append), "open")
         self.assertEqual(started, [lnk])
 
