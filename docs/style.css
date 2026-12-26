@@ -1215,3 +1215,22 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .crop-files { flex-wrap: wrap; }
 .seq-now { margin: 10px 0; padding: 10px 12px; border: 1px solid var(--rule); border-radius: 12px; }
 .seq-no { font-weight: 700; margin-bottom: 4px; }
+
+/* v0.37.0：上鎖的空間 */
+.secret { -webkit-text-security: disc; }
+.vault-body { display: grid; gap: 10px; min-width: 0; }
+.vault-form { display: grid; gap: 10px; max-width: 460px; }
+.vault-field { display: grid; gap: 4px; min-width: 0; }
+.vault-field .lab { font-size: 13px; color: var(--ink-2); }
+.vault-pass { display: flex; gap: 8px; align-items: flex-end; }
+.vault-pass .vault-field { flex: 1; }
+.vault-code { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 20px; letter-spacing: .06em; padding: 12px 14px; border: 1px dashed var(--rule); border-radius: 12px; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.vault-check { display: flex; gap: 8px; align-items: center; }
+.vault-msg { color: var(--late); }
+.vault-top { display: block; padding: 2px 0; cursor: pointer; overflow-wrap: anywhere; }
+.vault-more { display: grid; gap: 8px; padding-top: 4px; }
+.vault-line { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
+.vault-line .lab { font-size: 13px; color: var(--ink-2); min-width: 3em; }
+.vault-val { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
+.vault-val.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+.vault-val.pre { white-space: pre-wrap; }

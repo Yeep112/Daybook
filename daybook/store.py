@@ -50,6 +50,7 @@ _YMD = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _VER = re.compile(r"^\d+\|")
 _WEEK = re.compile(r"^(week\d{8}|done[0-9a-z]{16}|lit[0-9a-z]{16}|cv[0-9a-z]{16})$")   # 每週回顧自己寫的那一頁、樣品的結案（core.js 的 closeId）、一篇文獻（litId）：id 是算出來的，兩台會各自建一頁
 _HM = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
+_VAULT = re.compile(r"^vl[tk][0-9a-z]{16}$")                # 上鎖的空間（v0.37.0）：字是畫面加密過的，這邊只存、不看、不做副本
 
 
 def _num(v):
@@ -390,6 +391,8 @@ class Store:
         made = []
         for heads in list(self._heads.values()):
             for iid in (only if only is not None else list(heads)):
+                if _VAULT.match(iid):
+                    continue                                   # 上鎖的那幾筆不做「同時改的另一版」：副本換了 id 就解不開，還會變成一頁看得到的亂碼；留比較新的那一版
                 lost, kept = heads.get(iid), self.map.get(iid)
                 if lost is None or kept is None or ver(lost) == ver(kept) or not words(lost) or words(lost) == words(kept):
                     continue

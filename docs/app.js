@@ -7,7 +7,7 @@
  */
 (function (root) {
   "use strict";
-  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, K = root.DaybookCrop, doc = root.document;
+  var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, K = root.DaybookCrop, VA = root.DaybookVault, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
   var state = { view: "day", day: "", pageId: "", litId: "", lq: "", lst: null, lby: "", lrev: false, ln: 0, jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
   var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [] };
@@ -59,6 +59,7 @@
     lit: ["M12 7v13", "M12 7c-1.500-1.600-4-2.200-8-2v13c4-.2 6.500.4 8 2", "M12 7c1.500-1.600 4-2.200 8-2v13c-4-.2-6.500.4-8 2"],
     gear: ["M4 7h9", "M19 7h1", "M4 17h3", "M13 17h7", "c16,7,2.4", "c10,17,2.4"],
     plus: ["M12 5v14", "M5 12h14"],
+    lock: ["M7 11V8a5 5 0 0 1 10 0v3", "M5 11h14v10H5z", "M12 15v2"],
     left: ["M15 5l-7 7 7 7"],
     right: ["M9 5l7 7-7 7"],
     down: ["M5 9l7 7 7-7"],
@@ -1956,6 +1957,9 @@
     var rows = h("div", { class: "rows" }), nCv = C.cvs(S.items()).length;
     add(rows, tap(h("div", { class: "row cv-entry tap", "data-cv-open": "1" }, h("div", { class: "gut" }, icon("check")), h("div", { class: "body" }, h("span", { class: "title-line", text: W.cv.name }),
       h("span", { class: "say small", text: "　" + (nCv ? nCv + " 項" : W.cv.say) }))), function () { go("#/cv"); }));
+    var nVault = C.vaultParts(S.map).items.length;
+    add(rows, tap(h("div", { class: "row cv-entry tap", "data-vault-open": "1" }, h("div", { class: "gut" }, icon("lock")), h("div", { class: "body" }, h("span", { class: "title-line", text: "上鎖的空間" }),
+      h("span", { class: "say small", text: "　" + (nVault ? nVault + " 筆，要解鎖密碼才看得到" : "放密碼、門禁碼這類：加密以後才存") }))), function () { go("#/vault"); }));
     var q = h("input", { class: "line-input", type: "search", "data-keep": "book-q", placeholder: tab === "file" ? "找檔名，或那一筆寫的字" : "找標題或內容", "aria-label": "搜尋記事本", value: state.bq });
     var qTimer = 0;
     q.addEventListener("input", function () {
@@ -4667,6 +4671,247 @@
           } }))]);
     });
   }
+  // ------------------------------------------------------------ 上鎖的空間（v0.37.0；使用者 2026-12-26 兩次確認過）
+  // 解開的鑰匙和內容只放在這幾個變數裡（記憶體）：不進 S、不進偏好、不進 localStorage；鎖回去就清掉。加密在 vault.js。
+  var VAULT_IDLE = 5 * 60 * 1000, VAULT_CLIP = 30 * 1000;
+  var vault = { keys: {}, open: {}, bad: 0, step: "", form: {}, show: {}, wide: {}, code: "", timer: 0, busy: false, msg: "", clipAt: 0, clipTimer: 0 };
+  function vaultUnlocked() { for (var k in vault.keys) return true; return false; }
+  function vaultLock(quiet) {
+    var was = vaultUnlocked() || vault.step || vault.code;
+    root.clearTimeout(vault.timer);
+    vault.keys = {}; vault.open = {}; vault.form = {}; vault.show = {}; vault.wide = {}; vault.code = ""; vault.step = ""; vault.msg = ""; vault.busy = false; vault.bad = 0;
+    if (was && !quiet && state.view === "vault") render(true);
+  }
+  function vaultTouch() {
+    if (!vaultUnlocked()) return;
+    root.clearTimeout(vault.timer);
+    vault.timer = root.setTimeout(function () { vaultLock(); if (state.view === "vault") toast("5 分鐘沒有動，鎖回去了。"); }, VAULT_IDLE);
+  }
+  /** 打密碼的格子：iPhone、iPad 用系統的密碼格（不會被鍵盤學起來、不能用第三方鍵盤）；別的裝置用遮起來的文字格——
+   *  不用 type=password，瀏覽器才不會問「要不要記住密碼」而把它存進瀏覽器（還可能同步到雲端）。 */
+  function secretBox(attrs, shown) {
+    var apple = /iP(hone|ad|od)/.test(root.navigator.userAgent || "") || (root.navigator.platform === "MacIntel" && root.navigator.maxTouchPoints > 1);
+    var masks = root.CSS && root.CSS.supports && root.CSS.supports("-webkit-text-security", "disc");
+    var el = h("input", attrs);
+    el.setAttribute("autocomplete", "off"); el.setAttribute("autocorrect", "off"); el.setAttribute("autocapitalize", "off"); el.setAttribute("spellcheck", "false");
+    if (shown) el.type = "text";
+    else if (apple || !masks) el.type = "password";
+    else { el.type = "text"; el.classList.add("secret"); }
+    return el;
+  }
+  /** 複製密碼：不把字放進提示裡。30 秒後如果還在這個視窗就清掉剪貼簿；人已經切走（可能複製了別的東西）就不亂清，回來時問一聲。 */
+  function vaultCopy(text, what) {
+    function fail() { toast("複製不了：請按「顯示」以後自己選起來複製。"); }
+    if (!(root.navigator.clipboard && root.navigator.clipboard.writeText)) { fail(); return; }
+    root.navigator.clipboard.writeText(text).then(function () {
+      toast(what + "複製好了，30 秒後會試著清掉剪貼簿。");
+      vault.clipAt = Date.now();
+      root.clearTimeout(vault.clipTimer);
+      vault.clipTimer = root.setTimeout(vaultClipEnd, VAULT_CLIP);
+    }, fail);
+  }
+  function vaultClipClear() {
+    vault.clipAt = 0;
+    root.navigator.clipboard.writeText("").then(function () { toast("剪貼簿清掉了。"); }, function () { toast("剪貼簿清不掉：請自己再複製別的東西把它蓋掉。", "", null, 8000); });
+  }
+  function vaultClipEnd() {
+    if (!vault.clipAt) return;
+    if (doc.hasFocus && doc.hasFocus() && !doc.hidden) vaultClipClear();
+    // 不在這個視窗：先不動（你可能已經複製了別的東西），回來的時候再問
+  }
+  function vaultBack() {          // 回到這個視窗
+    if (vault.clipAt && Date.now() - vault.clipAt >= VAULT_CLIP) { vault.clipAt = 0; toast("剛剛複製的密碼可能還在剪貼簿。", "清掉", vaultClipClear, 12000); }
+  }
+  function vaultDecryptAll() {
+    var parts = C.vaultParts(S.map), jobs = [];
+    parts.items.forEach(function (it) {
+      var key = vault.keys[VA.keyOf(it.text)];
+      if (!key) return;
+      if (vault.open[it.id] && vault.open[it.id].u === it.u) return;
+      jobs.push(VA.unseal(key, it.id, it.text).then(function (o) { vault.open[it.id] = { u: it.u, d: o && typeof o === "object" ? o : {} }; }, function () { vault.open[it.id] = { u: it.u, bad: true }; }));          // 打不開的也記著（才不會一直重試）
+    });
+    return Promise.all(jobs);
+  }
+  /** 用一組密碼（或救援碼）試每一把鑰匙：解得開的都打開。→ Promise<解開幾把> */
+  function vaultTry(how) {
+    var parts = C.vaultParts(S.map), n = 0;
+    return F.each(parts.keys, function (k) {
+      if (vault.keys[k.id]) return Promise.resolve();
+      return (how.code !== undefined ? VA.openCode(k.text, how.code) : VA.open(k.text, how.pass)).then(function (key) { vault.keys[k.id] = key; n++; }, function () {});
+    }).then(function () { return n ? vaultDecryptAll().then(function () { return n; }) : 0; });
+  }
+  function vaultSay(msg) { vault.msg = msg || ""; vault.busy = false; render(true); }
+  function vaultField(key, label, attrs, secret) {
+    var a = { class: "box-input", "data-keep": "vault-" + key, "data-vault-in": key, value: vault.form[key] || "", "aria-label": label };
+    for (var k in attrs || {}) a[k] = attrs[k];
+    var el = secret ? secretBox(a, !!vault.show[key]) : h(attrs && attrs.rows ? "textarea" : "input", a);
+    if (!secret && !(attrs && attrs.rows)) el.type = "text";
+    el.addEventListener("input", function () { vault.form[key] = el.value; vaultTouch(); });
+    return h("label", { class: "vault-field" }, h("span", { class: "lab", text: label }), el);
+  }
+  function vaultEnter(el, run) { el.addEventListener("keydown", function (e) { if (e.key === "Enter" && !e.isComposing && e.target.tagName === "INPUT") { e.preventDefault(); run(); } }); return el; }
+  function viewVault() {
+    var parts = C.vaultParts(S.map), unlocked = vaultUnlocked(), rows = h("div", { class: "rows" });
+    var head = h("header", { class: "sheet-head" },
+      h("div", { class: "head-main" }, h("button", { class: "btn small back", type: "button", text: "‹ 記事本", onclick: function () { go("#/book"); } }), h("h1", { class: "title", text: "上鎖的空間" }),
+        h("p", { class: "subtitle", text: unlocked ? "解鎖了。5 分鐘沒動、離開這一頁、" + (T.coarse() ? "切到別的 App" : "視窗縮到最小") + "都會鎖回去。" : parts.items.length ? "鎖著，裡面有 " + parts.items.length + " 筆。" : "放密碼、門禁碼這類：在這台裝置上加密以後才存。" })),
+      unlocked ? h("div", { class: "head-tools" }, h("button", { class: "btn", type: "button", "data-vault-lock": "1", text: "上鎖", onclick: function () { vaultLock(); } }),
+        vault.step ? null : h("button", { class: "btn primary", type: "button", "data-vault-add": "1", text: "加一筆", onclick: function () { vault.step = "edit"; vault.form = { id: "" }; vault.show = {}; vault.msg = ""; render(true); } })) : null);
+    function body(kids) { add(rows, h("div", { class: "row vault-row" }, h("div", { class: "gut" }), h("div", { class: "body vault-body" }, kids))); }
+    var msg = vault.msg ? h("p", { class: "say vault-msg", "data-vault-msg": "1", role: "status", text: vault.msg }) : null;
+    function done() { add(rows, endRow()); return h("section", { class: "sheet", "data-vault": unlocked ? "open" : "locked" }, head, rows); }
+    if (S.demo) { body([h("p", { class: "say", text: "示範裡不能用上鎖的空間（示範的東西不會存起來）。" })]); return done(); }
+    if (!VA || !VA.ok()) { body([h("p", { class: "say", text: "這個瀏覽器不能加密（要用 https 打開，或瀏覽器太舊），所以這裡不能用。" })]); return done(); }
+    function go2(btn, work) { if (vault.busy) return; vault.busy = true; vault.msg = ""; btn.disabled = true; btn.textContent = "請等一下…"; work().then(null, function (e) { vaultSay((e && e.message !== "wrong" && e.message) || "沒有成功，再試一次。"); }); }
+
+    // ---- 剛設定好：救援碼只出現這一次
+    if (vault.code) {
+      var okBox = h("input", { type: "checkbox", "data-vault-wrote": "1" }), goOn = h("button", { class: "btn primary", type: "button", "data-vault-go": "1", disabled: true, text: "抄好了，進去", onclick: function () { vault.code = ""; vault.form = {}; vaultTouch(); render(true); } });
+      okBox.addEventListener("change", function () { goOn.disabled = !okBox.checked; });
+      body([h("p", { class: "say", text: "這是救援碼，只出現這一次。請抄在紙上、收在別的地方（不要存在這台裝置、不要拍照傳給別人）：" }),
+        h("p", { class: "vault-code", "data-vault-code": "1", text: vault.code }),
+        h("p", { class: "say small", text: "忘記解鎖密碼的時候，用它可以重設。解鎖密碼和救援碼都沒了，裡面的東西誰都救不回來（包括做這個軟體的人）。" }),
+        h("label", { class: "vault-check" }, okBox, h("span", { text: "我抄好了" })), h("div", { class: "acts" }, goOn)]);
+      return done();
+    }
+    // ---- 還沒有鑰匙：第一次設定
+    if (!parts.keys.length) {
+      var set = h("button", { class: "btn primary", type: "button", "data-vault-set": "1", text: "設定並上鎖", onclick: function () {
+        var p1 = vault.form.p1 || "", p2 = vault.form.p2 || "", why = VA.weak(p1);
+        if (why) return vaultSay("解鎖密碼" + why + "。");
+        if (p1 !== p2) return vaultSay("兩次打的不一樣。");
+        go2(set, function () {
+          return VA.create(p1).then(function (made) {
+            var rec = C.makeVaultKey(made.record, S.ctx());
+            save([rec]);
+            vault.keys[rec.id] = made.key; vault.code = made.code; vault.form = {}; vault.busy = false;
+            render(true);
+          });
+        });
+      } });
+      body([h("p", { class: "say", text: "先設一組解鎖密碼。它不會存在任何地方，只拿來算出加密的鑰匙；每一筆連名稱一起加密以後才存檔、同步、進備份。" }),
+        h("p", { class: "say small", text: "至少 12 個字，建議用幾個不相關的詞串起來。太短的話，資料檔被拿走以後試得出來。" }),
+        vaultEnter(h("div", { class: "vault-form" }, vaultField("p1", "解鎖密碼", {}, true), vaultField("p2", "再打一次", {}, true)), function () { set.click(); }), msg,
+        h("div", { class: "acts" }, set),
+        h("p", { class: "say small", text: "擋得住的：沒有解鎖密碼的人和程式（包括 AI）讀到資料檔只看到亂碼。擋不住的：解鎖以後畫面上的字，看得到螢幕的程式都看得到；複製出去的那一段時間。銀行、信箱這類帳號，放手機內建的密碼 App 比較穩。" })]);
+      return done();
+    }
+    // ---- 鎖著：解鎖，或用救援碼重設
+    if (!unlocked) {
+      if (vault.step === "code") {
+        var reset = h("button", { class: "btn primary", type: "button", "data-vault-reset": "1", text: "重設解鎖密碼", onclick: function () {
+          var code = vault.form.code || "", p1 = vault.form.p1 || "", p2 = vault.form.p2 || "", why = VA.weak(p1);
+          if (!VA.codeNorm(code)) return vaultSay("請打救援碼。");
+          if (why) return vaultSay("新的解鎖密碼" + why + "。");
+          if (p1 !== p2) return vaultSay("兩次打的不一樣。");
+          go2(reset, function () {
+            var hit = 0;
+            return F.each(C.vaultParts(S.map).keys, function (k) {
+              return VA.rewrap(k.text, { code: code }, p1).then(function (r) { save([C.edit(S.map[k.id], { text: r.record }, S.ctx())]); vault.keys[k.id] = r.key; hit++; }, function () {});
+            }).then(function () {
+              if (!hit) return vaultSay("救援碼不對。");
+              return vaultDecryptAll().then(function () { vault.step = ""; vault.form = {}; vault.busy = false; vaultTouch(); render(true); toast("解鎖密碼換好了。救援碼沒有變，那張紙繼續留著。", "", null, 7000); });
+            });
+          });
+        } });
+        body([h("p", { class: "say", text: "用救援碼重設解鎖密碼。裡面的每一筆都還在。" }),
+          vaultEnter(h("div", { class: "vault-form" }, vaultField("code", "救援碼（20 個字，橫線可以不打）", {}), vaultField("p1", "新的解鎖密碼", {}, true), vaultField("p2", "再打一次", {}, true)), function () { reset.click(); }), msg,
+          h("div", { class: "acts" }, reset, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "回去", onclick: function () { vault.step = ""; vault.form = {}; vault.msg = ""; render(true); } }))]);
+        return done();
+      }
+      var unlock = h("button", { class: "btn primary", type: "button", "data-vault-unlock": "1", text: "解鎖", onclick: function () {
+        var pass = vault.form.pass || "";
+        if (!pass) return vaultSay("請打解鎖密碼。");
+        go2(unlock, function () {
+          return vaultTry({ pass: pass }).then(function (n) {
+            if (!n) return vaultSay("解鎖密碼不對。");
+            vault.form = {}; vault.busy = false; vaultTouch(); render(true);
+          });
+        });
+      } });
+      body([vaultEnter(h("div", { class: "vault-form" }, vaultField("pass", "解鎖密碼", {}, true)), function () { unlock.click(); }), msg,
+        h("div", { class: "acts" }, unlock, h("span", { class: "grow" }), h("button", { class: "btn small", type: "button", "data-vault-forgot": "1", text: "忘記了：用救援碼", onclick: function () { vault.step = "code"; vault.form = {}; vault.msg = ""; render(true); } }))]);
+      return done();
+    }
+    // ---- 解鎖了
+    if (vault.step === "edit") {
+      var f = vault.form, cur = f.id ? S.map[f.id] : null;
+      var keep = h("button", { class: "btn primary", type: "button", "data-vault-save": "1", text: "存起來", onclick: function () {
+        var d = { n: String(f.n || "").trim().slice(0, 120), u: String(f.u || "").slice(0, 200), p: String(f.p || "").slice(0, 500), m: String(f.m || "").slice(0, 4000) };
+        if (!d.n) return vaultSay("請打一個名稱（例如哪一台儀器、哪一扇門）。");
+        var keyId = cur ? VA.keyOf(cur.text) : Object.keys(vault.keys).sort()[0], id = cur ? cur.id : C.vaultNewId();
+        if (!vault.keys[keyId]) return vaultSay("這一筆是用另一組解鎖密碼鎖的，先用那一組解鎖。");
+        go2(keep, function () {
+          return VA.seal(vault.keys[keyId], keyId, id, d).then(function (sealed) {
+            var it = cur ? C.edit(cur, { text: sealed }, S.ctx()) : C.makeVaultItem(id, sealed, S.ctx());
+            save([it]);
+            vault.open[id] = { u: it.u, d: d }; vault.step = ""; vault.form = {}; vault.show = {}; vault.busy = false; vault.wide[id] = true;
+            vaultTouch(); render(true);
+          });
+        });
+      } });
+      var see = h("button", { class: "btn small", type: "button", "data-vault-see": "p", text: vault.show.p ? "遮起來" : "顯示", onclick: function () { vault.show.p = !vault.show.p; render(true); } });
+      body([h("div", { class: "vault-form" }, vaultField("n", "名稱", { placeholder: "例如：三樓門禁、蒸鍍機" }), vaultField("u", "帳號（可以不填）", {}), h("div", { class: "vault-pass" }, vaultField("p", "密碼", {}, true), see), vaultField("m", "備註（可以不填）", { rows: "3" })), msg,
+        h("div", { class: "acts" }, keep, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: function () { vault.step = ""; vault.form = {}; vault.show = {}; vault.msg = ""; render(true); } }))]);
+      return done();
+    }
+    if (vault.step === "pass") {
+      var change = h("button", { class: "btn primary", type: "button", "data-vault-change": "1", text: "換成新的", onclick: function () {
+        var old = vault.form.old || "", p1 = vault.form.p1 || "", p2 = vault.form.p2 || "", why = VA.weak(p1);
+        if (why) return vaultSay("新的解鎖密碼" + why + "。");
+        if (p1 !== p2) return vaultSay("兩次打的不一樣。");
+        go2(change, function () {
+          var hit = 0;
+          return F.each(C.vaultParts(S.map).keys, function (k) {
+            return VA.rewrap(k.text, { pass: old }, p1).then(function (r) { save([C.edit(S.map[k.id], { text: r.record }, S.ctx())]); vault.keys[k.id] = r.key; hit++; }, function () {});
+          }).then(function () {
+            if (!hit) return vaultSay("現在的解鎖密碼不對。");
+            vault.step = ""; vault.form = {}; vault.busy = false; vaultTouch(); render(true); toast("解鎖密碼換好了。", "", null, 5000);
+          });
+        });
+      } });
+      body([h("p", { class: "say small", text: "換解鎖密碼只是換一把新的鎖頭。如果你懷疑舊的解鎖密碼和資料檔都被別人拿到了，換這個沒有用：要去把裡面那些帳號本身的密碼改掉。" }),
+        vaultEnter(h("div", { class: "vault-form" }, vaultField("old", "現在的解鎖密碼", {}, true), vaultField("p1", "新的解鎖密碼", {}, true), vaultField("p2", "再打一次", {}, true)), function () { change.click(); }), msg,
+        h("div", { class: "acts" }, change, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: function () { vault.step = ""; vault.form = {}; vault.msg = ""; render(true); } }))]);
+      return done();
+    }
+    // 別台同步進來的新東西：鑰匙已經打開的就當場解開再畫一次
+    var stale = parts.items.some(function (it) { return vault.keys[VA.keyOf(it.text)] && !(vault.open[it.id] && vault.open[it.id].u === it.u); });
+    if (stale && !vault.dec) { vault.dec = true; vaultDecryptAll().then(function () { vault.dec = false; if (state.view === "vault") render(true); }, function () { vault.dec = false; }); }
+    var mine = parts.items.filter(function (it) { var o = vault.open[it.id]; return o && o.u === it.u && !o.bad; });
+    var other = parts.items.filter(function (it) { return !vault.keys[VA.keyOf(it.text)]; }).length;
+    vault.bad = parts.items.filter(function (it) { var o = vault.open[it.id]; return o && o.u === it.u && o.bad; }).length;
+    mine.sort(function (a, b) { var x = (vault.open[a.id].d.n || "").toLowerCase(), y = (vault.open[b.id].d.n || "").toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; });
+    if (msg) body([msg]);
+    if (!mine.length) add(rows, hint("還沒有東西。按右上的「加一筆」。"));
+    mine.forEach(function (it) {
+      var d = vault.open[it.id].d, wide = !!vault.wide[it.id], shown = !!vault.show[it.id];
+      var top = tap(h("div", { class: "vault-top tap", "data-vault-item": it.id, role: "button", "aria-expanded": wide ? "true" : "false" }, h("span", { class: "title-line", text: d.n || "（沒有名稱）" }), d.u ? h("span", { class: "say small", text: "　" + d.u }) : null),
+        function () { vault.wide[it.id] = !wide; if (wide) delete vault.show[it.id]; vaultTouch(); render(true); });
+      var more = !wide ? null : h("div", { class: "vault-more" },
+        d.u ? h("div", { class: "vault-line" }, h("span", { class: "lab", text: "帳號" }), h("span", { class: "vault-val", text: d.u }), h("button", { class: "btn small", type: "button", text: "複製", onclick: function () { vaultCopy(d.u, "帳號"); vaultTouch(); } })) : null,
+        h("div", { class: "vault-line" }, h("span", { class: "lab", text: "密碼" }), h("span", { class: "vault-val" + (shown ? " mono" : ""), "data-vault-pass": it.id, text: shown ? d.p || "（沒有填）" : d.p ? "••••••••" : "（沒有填）" }),
+          d.p ? h("button", { class: "btn small", type: "button", "data-vault-show": it.id, text: shown ? "遮起來" : "顯示", onclick: function () { vault.show[it.id] = !shown; vaultTouch(); render(true); } }) : null,
+          d.p ? h("button", { class: "btn small", type: "button", "data-vault-copy": it.id, text: "複製", onclick: function () { vaultCopy(d.p, "密碼"); vaultTouch(); } }) : null),
+        d.m ? h("div", { class: "vault-line" }, h("span", { class: "lab", text: "備註" }), h("span", { class: "vault-val pre", text: d.m })) : null,
+        h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", "data-vault-edit": it.id, text: "改", onclick: function () { vault.step = "edit"; vault.form = { id: it.id, n: d.n, u: d.u, p: d.p, m: d.m }; vault.show = {}; vault.msg = ""; render(true); } }),
+          h("button", { class: "btn small danger", type: "button", "data-vault-del": it.id, text: "刪掉", onclick: function () {
+            confirmBox("刪掉「" + cut(d.n || "這一筆", 30) + "」？", "刪掉以後這裡看不到了。已經同步、備份出去的舊檔裡還會有加密過的那一份。", "刪掉", function () { save([C.remove(S.map[it.id], S.ctx())]); delete vault.open[it.id]; render(true); });
+          } })));
+      add(rows, h("div", { class: "row vault-row" }, h("div", { class: "gut" }, icon("lock")), h("div", { class: "body vault-body" }, top, more)));
+    });
+    if (other > 0) body([h("p", { class: "say small", "data-vault-other": "1", text: "還有 " + other + " 筆是用另一組解鎖密碼鎖的（多半是另一台裝置上先設的）。" }),
+      vaultEnter(h("div", { class: "vault-form" }, vaultField("pass", "另一組解鎖密碼", {}, true)), function () { more2.click(); }),
+      h("div", { class: "acts" }, more2 = h("button", { class: "btn", type: "button", "data-vault-more": "1", text: "也解開", onclick: function () {
+        var pass = vault.form.pass || "";
+        go2(more2, function () { return vaultTry({ pass: pass }).then(function (n) { vault.form = {}; vault.busy = false; if (!n) return vaultSay("這一組不對。"); render(true); }); });
+      } }))]);
+    if (vault.bad) body([h("p", { class: "say small", text: "有 " + vault.bad + " 筆打不開（檔案壞了，或是在舊版的 Daybook 裡被改過）。" })]);
+    body([h("div", { class: "acts" }, h("button", { class: "btn small", type: "button", "data-vault-pass-change": "1", text: "換解鎖密碼", onclick: function () { vault.step = "pass"; vault.form = {}; vault.msg = ""; render(true); } }))]);
+    return done();
+  }
+  var more2 = null;
+
   function viewCv() {
     var list = C.cvs(S.items()), by = cvBy(), groups = C.cvArrange(list, by, cvCats());
     var head = h("header", { class: "sheet-head" },
@@ -4720,6 +4965,7 @@
     if ((v === "book" || v === "lit") && C.isLit(p[1])) { state.view = "lit"; state.litId = p[1]; state.pageEdit = ""; return; }
     if (v === "lit") { state.view = "lit"; state.pageEdit = ""; return; }
     if (v === "cv" || (v === "book" && C.isCv(p[1]))) { state.view = "cv"; state.pageEdit = ""; return; }
+    if (v === "vault" || (v === "book" && C.isVault(p[1]))) { state.view = "vault"; state.pageEdit = ""; return; }          // 上鎖的那幾筆不能當一般的一頁打開（那樣會看到密文、還改得到）
     if (v !== "book" || p[1] !== state.pageEdit) state.pageEdit = "";
     if (v === "tag" && p[1]) {
       state.view = "tag"; state.jlimit = 60;
@@ -4735,7 +4981,7 @@
   function renderNav() {
     var links = doc.querySelectorAll("#nav a[data-nav]");
     for (var i = 0; i < links.length; i++) {
-      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "cv" ? "book" : state.view === "week" || state.view === "journal" || state.view === "monthly" ? "todos" : state.view);
+      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "cv" || state.view === "vault" ? "book" : state.view === "week" || state.view === "journal" || state.view === "monthly" ? "todos" : state.view);
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
     if (state.view === "todos" || state.view === "journal") {                 // 選單上「待辦・日誌」那一格：回到上次看的那一邊
@@ -4762,7 +5008,7 @@
     var y = root.scrollY, key = null, act = doc.activeElement;
     if (keep && act && act.getAttribute) key = act.getAttribute("data-keep");
     useWords();
-    var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "lit" ? viewLit() : state.view === "cv" ? viewCv() : state.view === "book" ? viewBook()
+    var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "lit" ? viewLit() : state.view === "cv" ? viewCv() : state.view === "vault" ? viewVault() : state.view === "book" ? viewBook()
       : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "monthly" ? viewMonthly() : state.view === "samples" ? viewSamples() : state.view === "settings" ? viewSettings() : viewDay();
     if (!keep) view.classList.add("enter");
     if (state.view === "todos" || state.view === "journal") view.insertBefore(pairTabs(), view.firstChild);
@@ -4773,7 +5019,7 @@
     renderBanner();
     renderSel();
     if (Y.on || S.demo) renderTip();
-    $fab.hidden = !!sel || state.view === "settings" || !!(state.view === "book" && state.pageId) || !!(state.view === "lit" && state.litId);
+    $fab.hidden = !!sel || state.view === "settings" || state.view === "vault" || !!(state.view === "book" && state.pageId) || !!(state.view === "lit" && state.litId);
     watchDeck();
     renderSide();
     if (keep) {
@@ -4807,6 +5053,7 @@
     closeDialog();
     state.calMonth = "";
     route();
+    if (state.view !== "vault") vaultLock(true);               // 離開那一頁就鎖回去
     render(false);
     if (cardNext) { var cn = cardNext; cardNext = null; if (state.litId === cn.id) cn.run(); }        // 架構卡要等換頁做完再開（換頁會關掉小視窗）
   }
@@ -4920,11 +5167,14 @@
     root.addEventListener("resize", function () { renderSide(); });
     root.addEventListener("pagehide", function () { flushEditor(); flushPlan(); if (S.mode === "pc") S.pc.bye(); });
     doc.addEventListener("visibilitychange", function () {
-      if (doc.visibilityState === "hidden") { flushEditor(); flushPlan(); return; }
+      if (doc.visibilityState === "hidden") { flushEditor(); flushPlan(); vaultLock(); return; }          // 切到別的地方：上鎖的空間鎖回去
+      vaultBack();
       tick();
       if (S.mode === "pc") S.refresh().then(followHub);
     });
-    root.addEventListener("focus", function () { if (S.mode === "pc") S.refresh().then(followHub); });
+    root.addEventListener("focus", function () { vaultBack(); if (S.mode === "pc") S.refresh().then(followHub); });
+    doc.addEventListener("pointerdown", function () { if (state.view === "vault") vaultTouch(); }, true);
+    doc.addEventListener("keydown", function () { if (state.view === "vault") vaultTouch(); }, true);
 
     S.init().then(F.init).then(function () {
       lastToday = S.today();

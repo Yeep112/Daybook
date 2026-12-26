@@ -94,7 +94,7 @@
 
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
-8. 畫面（`docs/`）不用任何套件（唯一的例外是 `docs/vendor/pdfjs/`，見第 45 條）、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`crop.js`（在圖上框一個範圍）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
+8. 畫面（`docs/`）不用任何套件（唯一的例外是 `docs/vendor/pdfjs/`，見第 45 條）、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`crop.js`（在圖上框一個範圍）、`vault.js`（上鎖的空間的加密）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
    `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
@@ -248,12 +248,23 @@
     - 照順序貼：只收使用者貼進來的那一張圖（`paste` 事件）；**不叫 `navigator.clipboard.read`、不讀截圖的資料夾**（那會涉及隱私，要先問）。
     - 伺服器回 4xx／5xx 以後要 `_linger()`（把沒讀的讀掉再關）：拿掉的話 Windows 上被擋的上傳會變成「連線中止」。
 
+47. 上鎖的空間（v0.37.0，`docs/vault.js`、`core.js` 的 `vault*`、`app.js` 的 `viewVault`；使用者 2026-12-26 兩次確認過，會涉及隱私）：
+    - **程式裡不能有任何地方把解開的內容、解鎖密碼、救援碼、鑰匙放到記憶體以外**：不進 `S`、偏好、`localStorage`、IndexedDB、log、提示（toast）、網址、Yeep Hub 卡片、簡報、網頁檔、備份（備份裡只有密文）。
+      解開的鑰匙一律 `extractable: false`。Python 那邊不解密、不可以加解密的程式；AI 連線、別的軟體一樣拿不到。
+    - `core.live()` 不給 `vl[tk]` 開頭的那幾頁（`isVault`），所以清單、搜尋都拿不到；**不要為了別的功能把它們放回 `S.items()`**。要用只能走 `C.vaultParts(S.map)`（拿到的是密文）。`#/book/<上鎖的 id>` 只能到鎖著的畫面。
+    - 不能放寬的：60 萬次（`ITER`）、至少 12 個字（`MIN`）、5 分鐘自動上鎖、藏起來和離開那一頁就鎖、密碼預設遮著。要放寬、要加「記住我」「下次不用打」「用 Face ID」都是新的改動，**要重新問使用者兩次**。
+      Face ID 只有在它真的能當加密的鑰匙時才可以做（WebAuthn PRF 之類）；「刷臉才顯示、鑰匙放在裝置裡」不算保護，不可以這樣做了又說是上鎖。
+    - 打密碼的格子一律用 `secretBox`（不放在 `<form>` 裡、`autocomplete="off"`；iPhone 以外不用 `type=password`，瀏覽器才不會問要不要記住）。複製一律走 `vaultCopy`（不可以用會把字放進提示的 `copy`）。
+    - 說明要老實：解鎖以後畫面上的字、複製出去的那一段、舊檔和備份裡刪掉的舊密文都擋不住；忘了解鎖密碼和救援碼就救不回來，**不可以做「後門」或把救援碼存起來**。
+    - 測試、示範只用編的字；使用者的解鎖密碼、裡面的內容不可以請他打在對話裡。`?demo` 裡不能用。
+    - 存法不加欄位：每一筆是一頁固定標題的記事、字是密文；舊版會看到那一頁（所以更新說明要請使用者兩邊都更新、不要在舊版改）。電腦那邊 `_keep_both` 不替它們做副本。
+
 ### 測試（交付前全部要過）
 
 ```
 python -m unittest discover -s tests -t .     # 電腦版全部（Windows 上還會真的建捷徑、讀回工作列身分）
 python -m daybook --selftest                  # 在暫存資料夾真的開一次伺服器
-node --test tests/core.test.js tests/scene.test.js                # 畫面的邏輯
+node --test tests/core.test.js tests/scene.test.js tests/paper.test.js tests/vault.test.js   # 畫面的邏輯、讀 PDF、上鎖的空間的加密
 node tests/e2e.js shots                       # 真的用瀏覽器走一遍（要 Playwright）：手機 390 寬＋電腦 1280 寬＋電腦版；截圖放 shots/
 ```
 

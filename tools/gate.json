@@ -3,7 +3,7 @@
  "watch": [
   "tools/gate.json", "tools/receive.py", "tools/lock.py", "tools/net_audit.js", "tests/fixtures/exits.json",
   "Daybook.pyw", "收更新.bat", "收更新.command", "設定防火牆.bat", "daybook/lock.py", "daybook/yeep_core/updategate.py", "daybook/yeep_core/netlock.py",
-  "docs/pdfdraw.mjs", "docs/vendor/pdfjs/_vendor.json"
+  "docs/pdfdraw.mjs", "docs/vendor/pdfjs/_vendor.json", "docs/vault.js"
  ],
  "keep": [
   ["daybook/window.py", "\"--proxy-server=http://127.0.0.1:9\""],
@@ -14,7 +14,10 @@
   ["daybook/server.py", "X-Daybook-Key"],
   ["docs/pdfdraw.mjs", "isEvalSupported: false"],
   ["docs/pdfdraw.mjs", "useWasm: false"],
-  ["docs/pdfdraw.mjs", "enableXfa: false"]
+  ["docs/pdfdraw.mjs", "enableXfa: false"],
+  ["docs/vault.js", "ITER = 600000"],
+  ["docs/core.js", "!isVault(k)"],
+  ["docs/app.js", "vaultLock(true);"]
  ],
  "look": ["daybook/server.py", "daybook/phone.py", "daybook/tailnet.py", "daybook/hub.py", "daybook/window.py", "daybook/files.py", "docs/index.html", "docs/sync.js", ".github/workflows/*"]
 }

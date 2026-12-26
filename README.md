@@ -145,7 +145,7 @@ Windows 第一次可能會問要不要執行：按「其他資訊」→「仍要
 ```
 python -m unittest discover -s tests -t .     # 電腦版的測試
 python -m daybook --selftest                  # 在暫存資料夾真的開一次，不碰你的資料
-node --test tests/core.test.js tests/scene.test.js                # 畫面的邏輯
+node --test tests/core.test.js tests/scene.test.js tests/paper.test.js tests/vault.test.js   # 畫面的邏輯、讀 PDF、上鎖的空間的加密
 node tests/e2e.js shots                       # 用瀏覽器走一遍（要先裝 Playwright）
 ```
 

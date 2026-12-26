@@ -107,6 +107,23 @@ class TwoComputersTest(unittest.TestCase):
         self.a.put([{"id": copy["id"], "t": "note", "u": int(self.now * 1000) + 5, "c": 1, "by": "pc-a", "x": 1}])
         self.assertEqual(self.texts(self.open("a")), ["乙改"])                # 副本刪掉了就不會再冒出來
 
+    def test_locked_entries_never_get_a_readable_spare_copy(self):
+        """上鎖的空間（v0.37.0）：兩台同時改同一筆也不做「同時改的另一版」——副本換了 id 就解不開，還會變成記事本裡一頁看得到的亂碼。留比較新的那一版。"""
+        vid, title = "vlt0123456789abcdef", "上鎖的內容（請更新 Daybook 再看，不要在這裡改）"
+        def put(store, text, u, b=None):
+            store.put([dict({"id": vid, "t": "page", "u": u, "c": 1, "by": store.device, "title": title, "text": text}, **({"b": b} if b else {}))])
+        put(self.a, "dbv1:vlk0123456789abcdef:AAAA:BBBB", 1000)
+        self.carry()
+        self.b.refresh()
+        put(self.a, "dbv1:vlk0123456789abcdef:CCCC:DDDD", 2000, "1000|pc-a")
+        put(self.b, "dbv1:vlk0123456789abcdef:EEEE:FFFF", 3000, "1000|pc-a")
+        self.carry()
+        self.a.refresh()
+        self.b.refresh()
+        for store in (self.a, self.b, self.open("a")):
+            pages = [i for i in store.all() if not i.get("x")]
+            self.assertEqual([(i["id"], i["text"]) for i in pages], [(vid, "dbv1:vlk0123456789abcdef:EEEE:FFFF")])
+
     def test_found_when_the_program_opens(self):
         self.start()
         self.write(self.a, "甲改", 2000)

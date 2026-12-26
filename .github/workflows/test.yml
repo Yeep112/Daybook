@@ -91,7 +91,7 @@ jobs:
 
       - name: 畫面的邏輯
         if: runner.os == 'Linux'
-        run: node --test tests/core.test.js tests/scene.test.js
+        run: node --test tests/core.test.js tests/scene.test.js tests/paper.test.js tests/vault.test.js
 
       - name: 畫面（手機 390 寬、電腦 1280 寬、電腦版；Chromium 和 WebKit）
         if: runner.os == 'Linux'

@@ -609,8 +609,25 @@
   // ---------------------------------------------------------------- 查詢
   function live(map) {
     var out = [];
-    for (var k in map) if (!map[k].x) out.push(map[k]);
+    for (var k in map) if (!map[k].x && !isVault(k)) out.push(map[k]);          // 上鎖的空間（v0.37.0）不在這裡：清單、搜尋、匯出的畫面都拿不到，只有 vaultParts 拿得到（而且是密文）
     return out;
+  }
+
+  // ---------------------------------------------------------------- 上鎖的空間（v0.37.0）：存成一般的一頁，字是加密過的（docs/vault.js）
+  // 鑰匙那一筆 id 是 vlk 開頭、每一筆是 vlt 開頭。舊版看到的是一頁標題寫著「請更新」的字；新版的 live() 不給。
+  var VAULT_TITLE = "上鎖的內容（請更新 Daybook 再看，不要在這裡改）";
+  function isVault(id) { return /^vl[tk][0-9a-z]{16}$/.test(id || ""); }
+  function isVaultKey(id) { return /^vlk[0-9a-z]{16}$/.test(id || ""); }
+  function vaultNewId() { return "vlt" + derivedId("vlt:" + newId()); }
+  function makeVaultKey(record, ctx) { return clean(stamp({ id: "vlk" + derivedId("vlk:" + newId()), t: "page", c: ctx.now, title: VAULT_TITLE, text: record }, null, ctx)); }
+  function makeVaultItem(id, sealed, ctx) { return clean(stamp({ id: id, t: "page", c: ctx.now, title: VAULT_TITLE, text: sealed }, null, ctx)); }
+  /** 上鎖的東西（還沒刪的）：{ keys: [鑰匙那幾筆，舊的在前], items: [每一筆，新的在前] }。字都是密文。 */
+  function vaultParts(map) {
+    var keys = [], items = [];
+    for (var k in map) if (isVault(k) && !map[k].x && map[k].t === "page") (isVaultKey(k) ? keys : items).push(map[k]);
+    keys.sort(function (a, b) { return a.c - b.c || (a.id < b.id ? -1 : 1); });
+    items.sort(function (a, b) { return b.c - a.c || (a.id < b.id ? -1 : 1); });
+    return { keys: keys, items: items };
   }
 
   function byCreated(a, b) { return a.c - b.c || (a.id < b.id ? -1 : 1); }
@@ -1968,7 +1985,7 @@
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
     openedIn: openedIn, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
-    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
+    litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, VAULT_TITLE: VAULT_TITLE, isVault: isVault, isVaultKey: isVaultKey, vaultNewId: vaultNewId, makeVaultKey: makeVaultKey, makeVaultItem: makeVaultItem, vaultParts: vaultParts, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,

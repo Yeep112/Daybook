@@ -219,7 +219,7 @@ class PageTest(unittest.TestCase):
 
     def test_page_never_builds_html_from_text(self):
         """日誌、待辦的字一律當純文字放進畫面（匯入別人給的備份檔也不會被塞進程式碼）。"""
-        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js", "sync.js", "draw.js", "crop.js", "pdfdraw.mjs", "share.js", "demo.js"):
+        for name in ("app.js", "store.js", "core.js", "touch.js", "qr.js", "pics.js", "sync.js", "draw.js", "crop.js", "vault.js", "pdfdraw.mjs", "share.js", "demo.js"):
             src = read("docs/" + name)
             for bad in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function"):
                 self.assertNotIn(bad, src, f"docs/{name} 用了 {bad}")

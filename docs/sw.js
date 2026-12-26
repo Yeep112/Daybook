@@ -2,10 +2,10 @@
  * 第一次打開時把畫面需要的檔案都存起來，之後沒有網路也打得開。資料不在這裡：資料在 IndexedDB（store.js）。
  * 版本號和 release.json、version.js 一樣（tests/test_repo.py 會檢查）；換版本 = 換一個快取、舊的刪掉。 */
 "use strict";
-var VERSION = "0.36.0";
+var VERSION = "0.37.0";
 var CACHE = "daybook-" + VERSION;
 var FILES = [
-  "./", "index.html", "style.css", "version.js", "core.js", "words.js", "pics.js", "store.js", "files.js", "sync.js", "draw.js", "crop.js", "tidy.js", "paper.js", "scene.js", "touch.js", "qr.js", "share.js", "demo.js", "app.js", "manifest.webmanifest",
+  "./", "index.html", "style.css", "version.js", "core.js", "words.js", "pics.js", "store.js", "files.js", "sync.js", "draw.js", "crop.js", "vault.js", "tidy.js", "paper.js", "scene.js", "touch.js", "qr.js", "share.js", "demo.js", "app.js", "manifest.webmanifest",
   "icons/favicon.png", "icons/apple-touch-icon.png", "icons/icon-192.png", "icons/icon-512.png", "icons/icon-maskable-512.png", "pdfdraw.mjs"
 ];
 // 畫 PDF 頁面的程式（v0.35.0，約 1.9 MB）：放在自己的快取、照它的版本編號，Daybook 換版本時不用重新下載；換了 pdf.js 的版本才換名字。

@@ -342,8 +342,15 @@
   }
 
   function pcPut(items) {
-    return api("/api/put", { items: items }).then(function (res) { S._rev = res.rev; });
+    var sent = api("/api/put", { items: items }).then(function (res) { S._rev = res.rev; });
+    var both = Promise.all([S._putting, sent.then(null, function () {})]);
+    S._putting = both;
+    both.then(function () { if (S._putting === both) S._putting = null; });
+    return sent;
   }
+  /** 等還沒寫進電腦的都寫完（v0.37.0）。電腦那邊只給「有哪一筆在用」的檔：剛放進去的圖，那一筆還沒寫到就去拿，會拿到「沒有」、畫面誤說「截圖在電腦上」。
+   *  先讓一步再看：存檔是先重畫、後送出（S.save），重畫當下 _putting 還沒有這一次的。 */
+  function putDone() { return Promise.resolve().then(function () { return S._putting; }); }
 
   function pcInit() {
     return api("/api/items").then(function (res) {
@@ -398,7 +405,7 @@
       });
     },
     magic: function (tag) { return api("/api/magic?tag=" + encodeURIComponent(tag)).then(function (r) { return r.steps || []; }); },
-    fileGet: function (id) { return blobFrom("/api/file?id=" + id); },
+    fileGet: function (id) { return putDone().then(function () { return blobFrom("/api/file?id=" + id); }); },
     file: function (blob, name, id) {                            // 放一個檔進來：直接送內容，不轉成文字（大檔才不會卡）
       return root.fetch("/api/file", { method: "POST", headers: { "X-Daybook-Key": S._key, "X-Daybook-Name": encodeURIComponent(name), "X-Daybook-Id": id || "", "Content-Type": "application/octet-stream" }, body: blob })
         .then(function (r) { return r.json().then(function (d) { if (!r.ok) throw new Error(d.say || "存不進資料夾"); return d; }); });

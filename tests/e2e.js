@@ -106,7 +106,10 @@ async function until(page, fn, arg) {
   const end = Date.now() + 30000;
   for (;;) {
     if (await page.evaluate(fn, arg)) return;
-    if (Date.now() > end) throw new Error("等了 30 秒等不到：" + String(fn).replace(/\s+/g, " ").slice(0, 160));
+    if (Date.now() > end) {                                       // 說出當下的畫面：偶爾才出現的失敗，只看條件猜不出來（內容都是編的）
+      const now = await page.evaluate(() => { const t = document.getElementById("toast"), d = document.querySelector(".dialog h2"); return { hash: location.hash.slice(0, 40), toast: t && !t.hidden ? t.textContent : "", dialog: d ? d.textContent : "", vis: document.visibilityState, figs: [...document.querySelectorAll(".fig-cell")].map((c) => { const i = c.querySelector(".fig-img"); return (i.hidden ? "沒圖" : "有圖") + "/" + [...c.querySelectorAll(".say.small")].map((e) => e.textContent).join("|").slice(0, 40); }), held: document.querySelectorAll(".held").length }; }).catch((e) => String(e));
+      throw new Error("等了 30 秒等不到：" + String(fn).replace(/\s+/g, " ").slice(0, 160) + "　當時：" + JSON.stringify(now));
+    }
     await new Promise((r) => setTimeout(r, 40));
   }
 }
@@ -741,6 +744,149 @@ const PNG = (page, w, h) => page.evaluate(([w, h]) => {           // 測試用�
   return c.toDataURL("image/png").split(",")[1];
 }, [w, h]).then((b) => ({ name: "flake.png", mimeType: "image/png", buffer: Buffer.from(b, "base64") }));
 const shown = (page, sel) => until(page, (s) => { const l = [...document.querySelectorAll(s)]; return l.length && l.every((i) => i.complete && i.naturalWidth); }, sel);
+
+/** 上鎖的空間（v0.37.0）：設定、救援碼、加一筆、鎖回去、解鎖、複製、自動上鎖、用救援碼重設；存檔裡只有密文。全部是編的字。 */
+async function vaultFlow(kind, browser, base) {
+  for (const v of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " " + v.name + " 上鎖的空間";
+    console.log("網站：" + label);
+    const problems = [];
+    const ctx = await browser.newContext({ viewport: { width: v.w, height: v.h }, deviceScaleFactor: v.touch ? 2 : 1, hasTouch: v.touch, isMobile: v.touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.addInitScript(() => { window.__clip = []; try { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: (t) => { window.__clip.push(t); return Promise.resolve(); } } }); } catch (e) { /* 這個瀏覽器不給換：複製那幾項會說 */ } });
+    await page.goto(base);
+    await ready(page);
+    const tapOn = (sel) => v.touch ? page.tap(sel) : page.click(sel);
+    const PASS = "made-up orange tractor 58", SECRET = "Zx9-made-up-PIN-4471", NAME = "made-up evaporator login", NOTE = "編的備註：星期三換靶";
+    const stored = () => page.evaluate(() => JSON.stringify(Object.keys(DaybookStore.map).map((k) => DaybookStore.map[k])));
+    const msg = () => page.locator("[data-vault-msg]").textContent();
+    await goto(page, base, "#/book");
+    await page.waitForSelector("[data-vault-open]");
+    ok(label + "：記事本最上面有「上鎖的空間」", /放密碼、門禁碼/.test(await page.locator("[data-vault-open]").textContent()));
+    await tapOn("[data-vault-open]");
+    await page.waitForSelector("[data-vault-set]");
+    // 設定：太短、兩次不一樣都不收
+    await page.fill('[data-vault-in="p1"]', "short");
+    await page.fill('[data-vault-in="p2"]', "short");
+    await tapOn("[data-vault-set]");
+    await page.waitForSelector("[data-vault-msg]");
+    ok(label + "：解鎖密碼太短不收，說原因", /至少要 12 個字/.test(await msg()));
+    await page.fill('[data-vault-in="p1"]', PASS);
+    await page.fill('[data-vault-in="p2"]', PASS + "x");
+    await tapOn("[data-vault-set]");
+    await until(page, () => /兩次打的不一樣/.test((document.querySelector("[data-vault-msg]") || {}).textContent || ""));
+    ok(label + "：打密碼的格子是遮起來的，而且不會讓瀏覽器問要不要記住", await page.evaluate(() => [].every.call(document.querySelectorAll('[data-vault-in="p1"], [data-vault-in="p2"]'), (e) => (e.type === "password" || e.classList.contains("secret")) && e.getAttribute("autocomplete") === "off" && !e.closest("form"))));
+    await page.waitForTimeout(260);
+    eq(label + "：設定的畫面沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-上鎖的空間-設定");
+    await page.fill('[data-vault-in="p2"]', PASS);
+    await tapOn("[data-vault-set]");
+    await page.waitForSelector("[data-vault-code]", { timeout: 60000 });
+    const code = await page.locator("[data-vault-code]").textContent();
+    ok(label + "：設定好給一組救援碼，要勾「抄好了」才能進去", /^[A-HJ-NP-Z2-9]{5}(-[A-HJ-NP-Z2-9]{5}){3}$/.test(code) && await page.locator("[data-vault-go]").isDisabled(), code.length + "");
+    await page.locator("[data-vault-wrote]").check();
+    await tapOn("[data-vault-go]");
+    await page.waitForSelector("[data-vault-add]");
+    // 加一筆
+    await tapOn("[data-vault-add]");
+    await page.fill('[data-vault-in="n"]', NAME);
+    await page.fill('[data-vault-in="u"]', "made-up-user");
+    await page.fill('[data-vault-in="p"]', SECRET);
+    await page.fill('[data-vault-in="m"]', NOTE);
+    ok(label + "：密碼那一格預設遮著，按「顯示」才看得到", await page.evaluate(() => { const e = document.querySelector('[data-vault-in="p"]'); return e.type === "password" || e.classList.contains("secret"); }));
+    await tapOn('[data-vault-see="p"]');
+    await until(page, () => { const e = document.querySelector('[data-vault-in="p"]'); return e.type === "text" && !e.classList.contains("secret"); });
+    eq(label + "：按了顯示，打的字還在", await page.inputValue('[data-vault-in="p"]'), SECRET);
+    await tapOn("[data-vault-save]");
+    await page.waitForSelector("[data-vault-item]");
+    const raw1 = await stored();
+    ok(label + "：存起來的每一筆裡都沒有名稱、帳號、密碼、備註、解鎖密碼、救援碼（只有密文）", [NAME, "made-up-user", SECRET, NOTE, "星期三", PASS, code, code.replace(/-/g, "")].every((t) => !raw1.includes(t)) && /dbv1:vlk[0-9a-z]{16}:/.test(raw1) && /dbk1:/.test(raw1), raw1.slice(0, 200));
+    ok(label + "：瀏覽器自己的儲存空間裡也沒有（偏好、localStorage）", await page.evaluate(([a, b]) => { let all = ""; try { for (let i = 0; i < localStorage.length; i++) all += localStorage.getItem(localStorage.key(i)); for (let i = 0; i < sessionStorage.length; i++) all += sessionStorage.getItem(sessionStorage.key(i)); } catch (e) { /* 沒有也算 */ } return !all.includes(a) && !all.includes(b); }, [SECRET, PASS]));
+    eq(label + "：剛存的那一筆展開著：名稱、帳號看得到，密碼遮著", [await page.locator("[data-vault-item] .title-line").textContent(), await page.locator("[data-vault-pass]").textContent()], [NAME, "••••••••"]);
+    ok(label + "：畫面上找不到那組密碼（還沒按顯示）", !(await page.evaluate(() => document.body.textContent)).includes(SECRET));
+    await tapOn("[data-vault-show]");
+    await until(page, (t) => document.querySelector("[data-vault-pass]").textContent === t, SECRET);
+    await page.waitForTimeout(260);
+    eq(label + "：解鎖後的畫面沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-上鎖的空間");
+    // 複製：30 秒後清掉剪貼簿
+    await tapOn("[data-vault-copy]");
+    await until(page, () => /複製好了/.test(document.getElementById("toast").textContent));
+    const canClip = await page.evaluate(() => window.__clip.length > 0);
+    if (canClip) {
+      ok(label + "：複製密碼：提示裡沒有那組密碼", !(await page.locator("#toast").textContent()).includes(SECRET) && (await page.evaluate(() => window.__clip.slice(-1)[0])) === SECRET);
+      await page.evaluate(() => { document.hasFocus = () => true; });
+      await page.clock.fastForward(31000);
+      await until(page, () => window.__clip.slice(-1)[0] === "" && /剪貼簿清掉了/.test(document.getElementById("toast").textContent));
+      ok(label + "：30 秒後把剪貼簿清掉", true);
+    }
+    // 在別的地方都找不到
+    await goto(page, base, "#/book");
+    await page.waitForSelector("[data-vault-open]");
+    ok(label + "：離開那一頁：記事本只說有幾筆，清單裡沒有那一頁", /1 筆，要解鎖密碼才看得到/.test(await page.locator("[data-vault-open]").textContent()) && !(await page.evaluate(() => document.body.textContent)).includes("上鎖的內容（請更新"));
+    eq(label + "：平常的清單、搜尋都拿不到", await page.evaluate((n) => [DaybookStore.items().filter((i) => DaybookCore.isVault(i.id)).length, DaybookCore.search(DaybookStore.items(), "dbv1").length, DaybookCore.search(DaybookStore.items(), n).length], NAME), [0, 0, 0]);
+    // 回來：已經鎖回去了；直接用那一筆的網址也只會到鎖著的畫面
+    const vid = await page.evaluate(() => DaybookCore.vaultParts(DaybookStore.map).items[0].id);
+    await goto(page, base, "#/book/" + vid);
+    await page.waitForSelector("[data-vault-unlock]");
+    ok(label + "：離開就鎖回去；拿那一筆的網址來開也只看到解鎖的畫面", !(await page.evaluate(() => document.body.textContent)).includes(NAME) && await page.locator("textarea").count() === 0);
+    await page.fill('[data-vault-in="pass"]', "wrong made-up phrase 00");
+    await tapOn("[data-vault-unlock]");
+    await until(page, () => /解鎖密碼不對/.test((document.querySelector("[data-vault-msg]") || {}).textContent || ""));
+    ok(label + "：密碼不對：打不開，畫面上還是沒有內容", await page.locator("[data-vault-item]").count() === 0);
+    await page.fill('[data-vault-in="pass"]', PASS);
+    await page.press('[data-vault-in="pass"]', "Enter");
+    await page.waitForSelector("[data-vault-item]", { timeout: 60000 });
+    await tapOn("[data-vault-item]");
+    await page.waitForSelector("[data-vault-show]");
+    await tapOn("[data-vault-show]");
+    await until(page, (t) => document.querySelector("[data-vault-pass]").textContent === t, SECRET);
+    ok(label + "：對的密碼（按 Enter 也可以）：解得開，內容和存的一樣", (await page.evaluate(() => document.querySelector(".vault-more").textContent)).includes(NOTE));
+    // 5 分鐘沒動：自己鎖回去
+    await page.clock.fastForward(5 * 60 * 1000 + 2000);
+    await page.waitForSelector("[data-vault-unlock]");
+    ok(label + "：5 分鐘沒動自己鎖回去，畫面上沒有內容了", !(await page.evaluate(() => document.querySelector("#main, main, body").textContent)).includes(SECRET) && /鎖回去了/.test(await page.locator("#toast").textContent()));
+    // 用救援碼重設解鎖密碼（打小寫、不打橫線）
+    const NEW = "another made-up canoe 3141";
+    await tapOn("[data-vault-forgot]");
+    await page.fill('[data-vault-in="code"]', "AAAAA-AAAAA-AAAAA-AAAAA");
+    await page.fill('[data-vault-in="p1"]', NEW);
+    await page.fill('[data-vault-in="p2"]', NEW);
+    await tapOn("[data-vault-reset]");
+    await until(page, () => /救援碼不對/.test((document.querySelector("[data-vault-msg]") || {}).textContent || ""));
+    await page.fill('[data-vault-in="code"]', code.toLowerCase().replace(/-/g, ""));
+    await tapOn("[data-vault-reset]");
+    await page.waitForSelector("[data-vault-item]", { timeout: 60000 });
+    ok(label + "：用救援碼重設：進得去，原本那一筆還在", (await page.locator("[data-vault-item] .title-line").textContent()) === NAME);
+    await tapOn("[data-vault-lock]");
+    await page.waitForSelector("[data-vault-unlock]");
+    await page.fill('[data-vault-in="pass"]', PASS);
+    await tapOn("[data-vault-unlock]");
+    await until(page, () => /解鎖密碼不對/.test((document.querySelector("[data-vault-msg]") || {}).textContent || ""));
+    await page.fill('[data-vault-in="pass"]', NEW);
+    await tapOn("[data-vault-unlock]");
+    await page.waitForSelector("[data-vault-item]", { timeout: 60000 });
+    ok(label + "：舊的解鎖密碼不能用了，新的可以", true);
+    // 改一筆、刪一筆
+    await tapOn("[data-vault-item]");
+    await tapOn("[data-vault-edit]");
+    await page.fill('[data-vault-in="n"]', NAME + " v2");
+    await tapOn("[data-vault-save]");
+    await until(page, (t) => (document.querySelector("[data-vault-item] .title-line") || {}).textContent === t, NAME + " v2");
+    await tapOn("[data-vault-del]");
+    await tapOn(".dialog .btn.danger");
+    await until(page, () => !document.querySelector("[data-vault-item]") && DaybookCore.vaultParts(DaybookStore.map).items.length === 0);
+    ok(label + "：可以改、可以刪", true);
+    // 切到別的地方（畫面藏起來）就鎖
+    await page.evaluate(() => { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }); Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await page.waitForSelector("[data-vault-unlock]");
+    ok(label + "：切到別的 App（畫面藏起來）就鎖回去", true);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
 
 async function photoFlow(kind, browser, base) {
   const label = kind + " 照片和範本";
@@ -2863,6 +3009,34 @@ async function pcFlow(browser) {
     const drawn = await page.evaluate((u) => document.querySelector("svg.qr path").getAttribute("d") === DaybookQR.path(DaybookQR.matrix(u)).d, site);
     ok("電腦版：QR code 是那個網址", drawn);
     await shot(page, "pc-settings");
+    // ---- v0.37.0：上鎖的空間在電腦版：資料夾、設定檔、給 Yeep Hub 的檔裡都只有密文（內容是編的）
+    {
+      const VP = "made-up granite lantern 907", VS = "Qm7-made-up-door-2291", VN = "made-up cleanroom door";
+      await goto(page, base, "#/vault");
+      await page.waitForSelector("[data-vault-set]");
+      await page.fill('[data-vault-in="p1"]', VP);
+      await page.fill('[data-vault-in="p2"]', VP);
+      await page.click("[data-vault-set]");
+      await page.waitForSelector("[data-vault-code]", { timeout: 60000 });
+      const vcode = await page.locator("[data-vault-code]").textContent();
+      await page.locator("[data-vault-wrote]").check();
+      await page.click("[data-vault-go]");
+      await page.click("[data-vault-add]");
+      await page.fill('[data-vault-in="n"]', VN);
+      await page.fill('[data-vault-in="p"]', VS);
+      await page.click("[data-vault-save]");
+      await page.waitForSelector("[data-vault-item]");
+      const everyFile = () => { const out = []; (function walk(d) { for (const n of fs.readdirSync(d)) { const f = path.join(d, n), st = fs.statSync(f); if (st.isDirectory()) walk(f); else if (st.size < 50e6) out.push(fs.readFileSync(f, "latin1") + "\n" + fs.readFileSync(f, "utf8")); } })(tmp); return out.join("\n"); };
+      for (let i = 0; i < 100 && !/dbv1:vlk/.test(everyFile()); i++) await page.waitForTimeout(100);
+      const disk = everyFile();
+      ok("電腦版：上鎖的那一筆寫進資料夾了，而且整個資料夾（資料、設定、給 Yeep Hub 的檔）都找不到名稱、密碼、解鎖密碼、救援碼", /dbv1:vlk[0-9a-z]{16}:/.test(disk) && /dbk1:/.test(disk) && [VN, VS, VP, vcode, vcode.replace(/-/g, "")].every((t) => !disk.includes(t)), String(disk.length));
+      await page.click("[data-vault-del]");                          // 剛存的那一筆是展開著的
+      await page.click(".dialog .btn.danger");
+      await until(page, () => DaybookCore.vaultParts(DaybookStore.map).items.length === 0);
+      await goto(page, base, "#/book");
+      await page.waitForSelector("[data-vault-open]");
+      ok("電腦版：離開以後鎖回去，記事本的清單裡沒有上鎖的那幾頁", !(await page.evaluate(() => document.body.textContent)).includes("上鎖的內容（請更新"));
+    }
     // ---- v0.35.0：電腦版也畫得出 PDF 的頁面（.mjs 和背景的 worker 都由自己的伺服器給；沒有連到別的地方）
     const drawn1 = await page.evaluate(async (b64) => {
       await new Promise((ok, no) => { const el = document.createElement("script"); el.type = "module"; el.src = "pdfdraw.mjs"; el.onload = ok; el.onerror = no; document.head.appendChild(el); });
@@ -2880,8 +3054,10 @@ async function pcFlow(browser) {
       fields: { gist: "編的結論", figs: "- Fig. 1：Made-up map one 〔p.2〕\n- Fig. 2：Made-up map two 〔p.3〕\n- Fig. 3：Made-up map three 〔p.4〕" } }, S.ctx()); return S.save([it]).then(() => it.id); });
     await goto(page, base, "#/lit/" + manyId);
     await page.waitForSelector("[data-fig-many-btn]");
+    await page.route("**/api/put", async (r) => { await new Promise((ok) => setTimeout(ok, 700)); await r.continue(); });          // 故意寫得慢（v0.37.0 修的）：圖要等那一筆寫進電腦才拿得到
     await page.setInputFiles("[data-fig-many]", ["iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM4oaFxQkODAUIBACEuBGGeECA5AAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPQWGCjscCGAUIBABwuBBHvXJsrAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPQsDmhYXOCAUIBAB5eBLGu08xuAAAAAElFTkSuQmCC"].map((b, i) => ({ name: "map" + (i + 1) + ".png", mimeType: "image/png", buffer: Buffer.from(b, "base64") })));
     await until(page, () => document.querySelectorAll(".fig-img:not([hidden])").length === 3);
+    await page.unroute("**/api/put");
     await until(page, () => document.getElementById("toast").hidden);
     await page.click('[data-read-mode="read"]');
     await page.waitForSelector("[data-read-deck]");
@@ -3437,6 +3613,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "pc") { if (kind === "chromium") await pcFlow(browser); continue; }
         if (process.env.E2E_ONLY === "touch") { for (let i = 0; i < (+process.env.E2E_TIMES || 1); i++) await touchFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "vault") { await vaultFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "tidy") { await tidyFlow(kind, browser, base); continue; }
@@ -3449,6 +3626,7 @@ async function talFlow(kind, browser) {
         await touchFlow(kind, browser, base);
         await keysFlow(kind, browser, base);
         await photoFlow(kind, browser, base);
+        await vaultFlow(kind, browser, base);
         await drawFlow(kind, browser, base);
         await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);

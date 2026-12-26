@@ -61,13 +61,14 @@ class FilesTest(Shared, ServerCase):
         self.there()
         self.state.store.put([event(1, "看牙醫", at="10:00"), event(2, "很久以前", date="2030-01-01"), event(3, "很久以後", date="2036-01-01"), event(4, "刪掉的", x=1),
                               todo(1, "秘密待辦", date=DAY), note(1, "秘密日誌", date=DAY), dict(todo(2, "p"), t="page", title="秘密記事", text="內容"),
+                              dict(todo(5, "p"), id="vlt0123456789abcdef", t="page", title="上鎖的內容（請更新 Daybook 再看，不要在這裡改）", text="dbv1:vlk0123456789abcdef:AAAA:BBBB"),
                               todo(3, "房租", date=DAY, rep="month", fix={"day": 18, "mon": DAY[:7], "amt": 12000, "grp": "pay"})])
         self.assertTrue(tallomi.write(self.state.store, True, NOW))
         with open(os.path.join(self.box, "daybook-events.json"), encoding="utf-8") as f:
             text = f.read()
         data = json.loads(text)
         self.assertEqual(data["items"], [{"id": "e00000000001", "name": "看牙醫", "date": DAY, "to": "", "time": "10:00", "end": ""}])
-        for word in ("秘密", "房租", "12000", "刪掉", "pc-test"):
+        for word in ("秘密", "房租", "12000", "刪掉", "pc-test", "上鎖", "dbv1", "vlt"):
             self.assertNotIn(word, text)
         known = json.loads(self.read_fixture())
         key = next(k for k in known if k.startswith("和 Tallomi"))
