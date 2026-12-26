@@ -1190,3 +1190,8 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .deck-row.drag .grip { cursor: grabbing; }
 .deck-pics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
 .deck-pics .chip[disabled] { opacity: .45; }
+
+/* v0.34.0：分頁整理——格數可以加減 */
+.deck-edit .lab { align-items: center; }
+.deck-edit .lab .grow { flex: 1; }
+.deck-more { margin: 4px 0 12px; align-items: center; gap: 10px; }

@@ -3873,7 +3873,7 @@
   }
   function b64(blob) { return new Promise(function (ok) { var r = new root.FileReader(); r.onload = function () { ok(String(r.result).replace(/^data:[^,]*,/, "")); }; r.onerror = function () { ok(""); }; r.readAsDataURL(blob); }); }
   /**
-   * 一篇文獻 → 三頁整理（v0.31.0）：先看、可以直接改字，再存成網頁檔（手機最好讀）、手機比例的 PDF（電腦列印）、PowerPoint（電腦版）。
+   * 一篇文獻 → 分頁整理（v0.31.0 叫三頁整理；v0.34.0 起可以加格、刪格，一開始三格、最多六格）：先看、可以直接改字，再存成網頁檔（手機最好讀）、手機比例的 PDF（電腦列印）、PowerPoint（電腦版）。
    * 一開始的字是筆記裡的（照抄，只換排法）；你改過的記在那一篇裡「# 三頁整理」下面，下次打開還在。圖放在第 2 頁：「圖」那一格前兩張有截圖的。
    */
   function openLitDeck(p) {
@@ -3882,20 +3882,20 @@
     var links = C.litLinks(d).map(function (l) { return l.rel + "：" + ((S.map[l.id] && !S.map[l.id].x && S.map[l.id].title) || l.title); });
     var fresh = C.litSlides(d, W.lit.plain || {}, links), saved = C.litDeckRead(d), fileName = (d.title || W.lit.name).replace(/[\\/:*?"<>|\s]+/g, "_").slice(0, 60);
     var refit = null;
-    var opened = openDialog("三頁整理", function (dlg, api) {
+    var opened = openDialog("分頁整理", function (dlg, api) {
       dlg.classList.add("card-dlg");
       var withLook = h("input", { type: "checkbox" }), state0 = h("p", { class: "say small", role: "status", "data-deck-say": "1" });
       withLook.checked = !!S.info.template;
       // shots：這一篇有截圖的圖。每一格可以自己選最多兩張（v0.33.0）；沒選過就是預設（第 2 格放前兩張）。記著的代號已經不在的就不算。
-      var shots = C.litShots(d).filter(function (x) { return (cur.files || []).some(function (f) { return f.id === x.file; }); }), PICS = 2;
+      var shots = C.litShots(d).filter(function (x) { return (cur.files || []).some(function (f) { return f.id === x.file; }); }), PICS = 4, PPT_PICS = 2, MAXP = 6;          // 一格最多四張圖（PowerPoint 的版面只排得下前兩張）；最多六格（slides.PAGES_MAX）
       function okPics(list) { var out = []; (list || []).forEach(function (id) { if (out.length < PICS && out.indexOf(id) < 0 && shots.some(function (x) { return x.file === id; })) out.push(id); }); return out; }
-      function start(i) { var sv = saved && saved[i]; return { title: sv ? sv.title : fresh[i].title, lines: (sv ? sv.lines : fresh[i].lines).slice(), pics: okPics(sv && sv.pics ? sv.pics : fresh[i].pics) }; }
-      // model：現在三格的字（畫面上兩種改法都改它）。rowsMode：一行一列（可以上下移、移到別格）或整格文字（一次貼一大段、大改）。sel：現在點的是哪一行。
-      var model = fresh.map(function (f, i) { return start(i); }), rowsMode = true, sel = null, bodies = [], titles = [];
-      function now() { return fresh.map(function (f, i) { return { title: model[i].title.replace(/\s+/g, " ").trim() || f.title, sub: f.sub, lines: model[i].lines.slice(), pics: model[i].pics.slice() }; }); }
+      function copy(list) { return list.slice(0, MAXP).map(function (pg, i) { return { title: pg.title, lines: (pg.lines || []).slice(), pics: okPics(pg.pics ? pg.pics : fresh[i] ? fresh[i].pics : []) }; }); }
+      // model：現在每一格的字（畫面上兩種改法都改它；格數可以加減）。rowsMode：一行一列（可以上下移、移到別格）或整格文字（一次貼一大段、大改）。sel：現在點的是哪一行。
+      var model = copy(saved || fresh), rowsMode = true, sel = null, bodies = [], titles = [];
+      function now() { return model.map(function (m, i) { return { title: m.title.replace(/\s+/g, " ").trim() || (fresh[i] ? fresh[i].title : "第 " + (i + 1) + " 格"), sub: (i ? fresh[1] : fresh[0]).sub, lines: m.lines.slice(), pics: m.pics.slice() }; }); }
       function say() {
         var same = C.litDeckSame(now(), fresh);
-        state0.textContent = same ? "現在是照筆記排的（照抄，只換排法）。" + (rowsMode ? "抓著左邊的把手拖，或點一行再按下面的上移、下移、移到別格；字可以直接改。" : "可以直接改字、貼一大段。") : "這三格你改過了。按「記下來」或存檔，改過的會記在這一" + W.lit.unit + "裡；按「照筆記重排」回到筆記的字。";
+        state0.textContent = same ? "現在是照筆記排的（照抄，只換排法）。" + (rowsMode ? "抓著左邊的把手拖，或點一行再按下面的上移、下移、移到別格；字可以直接改。" : "可以直接改字、貼一大段。") : "你改過了。按「記下來」或存檔，改過的會記在這一" + W.lit.unit + "裡；按「照筆記重排」回到筆記的字。";
         reset.hidden = same;
       }
       function touched() { api.dirty(); say(); }
@@ -3953,7 +3953,7 @@
       function picsRow(i) {
         if (!shots.length) return null;
         var m = model[i], full = m.pics.length >= PICS;
-        return h("div", { class: "deck-pics", "data-deck-pics": String(i) }, h("span", { class: "say small", text: "這一格的圖" + (full ? "（最多 " + PICS + " 張，要換先點掉一張）" : "") + "：" }),
+        return h("div", { class: "deck-pics", "data-deck-pics": String(i) }, h("span", { class: "say small", text: "這一格的圖" + (full ? "（最多 " + PICS + " 張，要換先點掉一張）" : m.pics.length > PPT_PICS ? "（PowerPoint 只放前 " + PPT_PICS + " 張，網頁檔和 PDF 全部放）" : "") + "："}),
           shots.map(function (x) {
             var on = m.pics.indexOf(x.file) >= 0;
             return h("button", { class: "chip" + (on ? " on" : ""), type: "button", "aria-pressed": on ? "true" : "false", "data-deck-pic": x.file, disabled: !on && full, text: "Fig. " + x.no, title: x.text,
@@ -3990,7 +3990,7 @@
           });
           function bt(what, text, label, to) { return h("button", { class: "btn small", type: "button", "data-deck-do": what, "data-deck-to": to === undefined ? "" : String(to), text: text, "aria-label": label, onclick: function () { act(i, what, to); } }); }
           add(body, h("div", { class: "acts deck-tools", "data-deck-tools": String(i) }, bt("up", "上移", "點到的那一行往上移"), bt("down", "下移", "點到的那一行往下移"),
-            model.map(function (x, j) { return j === i ? null : bt("to", "移到第 " + (j + 1) + " 格", "點到的那一行移到第 " + (j + 1) + " 格的最後", j); }),
+            model.map(function (x, j) { return j === i ? null : bt("to", model.length > 3 ? "到第 " + (j + 1) + " 格" : "移到第 " + (j + 1) + " 格", "點到的那一行移到第 " + (j + 1) + " 格的最後", j); }),          // 格子多的時候字短一點，手機上才不會排成好幾列
             bt("del", "刪掉", "刪掉點到的那一行"), bt("add", "加一行", "在點到的那一行下面加一行（沒有點就加在最後）")));
           add(body, picsRow(i));
         });
@@ -3998,7 +3998,7 @@
         fitAll();                                              // 當場量（不等下一個畫面：測試把時鐘停住時不會有下一個畫面）；視窗還沒放上去時量不到，打開以後再量一次
         if (focus && rowsMode && sel) { var el = dlg.querySelector('[data-deck-line="' + sel.i + "-" + sel.k + '"]'); if (el) el.focus(); }
       }
-      /** 把現在的三頁記進那一篇（和筆記排的一樣就不記）；太長放不進去 → false（這次照樣可以存檔）。 */
+      /** 把現在的每一格記進那一篇（和筆記排的一樣就不記）；太長放不進去 → false（這次照樣可以存檔）。 */
       function keep() {
         var pages = now(), same = C.litDeckSame(pages, fresh), fits = true;
         litPut(cur.id, function (x) {
@@ -4010,19 +4010,41 @@
         litEdit = null;
         return fits;
       }
-      var reset = h("button", { class: "btn small", type: "button", "data-deck-reset": "1", text: "照筆記重排", onclick: function () { fresh.forEach(function (f, i) { model[i] = { title: f.title, lines: f.lines.slice(), pics: okPics(f.pics) }; titles[i].value = f.title; }); sel = null; api.dirty(); paint(); say(); } });
+      var reset = h("button", { class: "btn small", type: "button", "data-deck-reset": "1", text: "照筆記重排", onclick: function () { model = copy(fresh); sel = null; api.dirty(); build(); say(); } });
+      var pagesBox = h("div", { class: "deck-pages" }), addNote = h("span", { class: "say small" });
+      var addPage = h("button", { class: "btn small", type: "button", "data-deck-addpage": "1", text: "加一格", "aria-label": "在最後加一格（最多 " + MAXP + " 格）", onclick: function () {
+        if (model.length >= MAXP) return;
+        model.push({ title: "", lines: [], pics: [] }); sel = null; touched(); build();
+        titles[titles.length - 1].focus();
+      } });
+      /** 刪掉一格：裡面的字不丟，併到上一格的最後（第 1 格併到下一格的最前面）；圖也跟過去（放得下的）。 */
+      function delPage(i) {
+        if (model.length < 2) return;
+        var gone = model[i], to = model[i ? i - 1 : 1];
+        to.lines = i ? to.lines.concat(gone.lines) : gone.lines.concat(to.lines);
+        to.pics = okPics(to.pics.concat(gone.pics));
+        model.splice(i, 1); sel = null; touched(); build();
+      }
+      /** 格數變了：整排重畫（標題、內容、刪掉這一格）。 */
+      function build() {
+        pagesBox.textContent = ""; bodies = []; titles = [];
+        model.forEach(function (m, i) {
+          var title = h("input", { class: "box-input", type: "text", "data-deck-title": String(i), value: m.title, placeholder: "第 " + (i + 1) + " 格的標題", "aria-label": "第 " + (i + 1) + " 格的標題" }), body = h("div", { class: "deck-body" });
+          title.addEventListener("input", function () { m.title = title.value; touched(); });
+          titles.push(title); bodies.push(body);
+          add(pagesBox, h("div", { class: "deck-edit", "data-deck-page": String(i) }, h("div", { class: "lab" }, h("span", { text: "第 " + (i + 1) + " 格" }), h("span", { class: "say small" }), h("span", { class: "grow" }),
+            model.length > 1 ? h("button", { class: "btn small", type: "button", "data-deck-delpage": String(i), text: "刪掉這一格", "aria-label": "刪掉第 " + (i + 1) + " 格：裡面的字會併到" + (i ? "上一格" : "下一格") + "，不會不見", onclick: function () { delPage(i); } }) : null), title, body));
+        });
+        addPage.disabled = model.length >= MAXP;
+        addNote.textContent = model.length >= MAXP ? "最多 " + MAXP + " 格" : model.length > 1 ? "刪掉一格時，裡面的字會併到上一格" : "";
+        paint();
+      }
       var mode = h("button", { class: "btn small", type: "button", "data-deck-mode": "1", text: "改成整格文字", "aria-label": "換一種改法：一行一列，或整格文字", onclick: function () { rowsMode = !rowsMode; sel = null; mode.textContent = rowsMode ? "改成整格文字" : "改成一行一列"; paint(); say(); } });
-      add(dlg, [h("p", { class: "say small", text: "這一" + W.lit.unit + "的重點排成三格，句子後面是論文的頁碼。圖一開始放在第 2 格（前兩張有截圖的），每一格下面可以自己選。" }), state0]);
-      fresh.forEach(function (f, i) {
-        var title = h("input", { class: "box-input", type: "text", "data-deck-title": String(i), value: model[i].title, "aria-label": "第 " + (i + 1) + " 格的標題" }), body = h("div", { class: "deck-body" });
-        title.addEventListener("input", function () { model[i].title = title.value; touched(); });
-        titles.push(title); bodies.push(body);
-        add(dlg, h("div", { class: "deck-edit", "data-deck-page": String(i) }, h("label", { class: "lab" }, h("span", { text: "第 " + (i + 1) + " 格" }), h("span", { class: "say small", text: model[i].pics.length ? model[i].pics.length + " 張截圖" : "" })), title, body));
-      });
-      paint();
+      add(dlg, [h("p", { class: "say small", text: "這一" + W.lit.unit + "的重點一開始排成三格（可以加格、刪格），句子後面是論文的頁碼。圖一開始放在第 2 格（前兩張有截圖的），每一格下面可以自己選。" }), state0, pagesBox, h("div", { class: "acts deck-more" }, addPage, addNote)]);
+      build();
       if (!shots.length) add(dlg, h("p", { class: "say small", text: "這一" + W.lit.unit + "還沒有截圖：在「圖」那一格放截圖，這裡才能選圖。" }));
       function busy(btn, work) { btn.disabled = true; return work().then(function () { btn.disabled = false; }, function (x) { btn.disabled = false; toast(x && x.message ? x.message : "做不出來"); }); }
-      function kept() { if (!keep()) toast("這一" + W.lit.unit + "的字太多了，改過的三格記不進去（這次照樣可以存檔）", "", null, 7000); }
+      function kept() { if (!keep()) toast("這一" + W.lit.unit + "的字太多了，改過的記不進去（這次照樣可以存檔）", "", null, 7000); }
       var canPpt = S.mode === "pc" && !S.demo, coarse = T.coarse();
       add(dlg, h("div", { class: "acts deck-acts" },
         h("button", { class: "btn" + (canPpt ? "" : " primary"), type: "button", "data-deck-html": "1", "data-first": true, text: "存成網頁檔", "aria-label": "存成一個網頁檔：手機上照螢幕排，最好讀", onclick: function (e) {
@@ -4039,7 +4061,7 @@
       add(dlg, [canPpt ? h("div", { class: "acts" }, S.info.template ? h("label", { class: "check" }, withLook, h("span", { text: "PowerPoint 套我的範本（" + cut(S.info.template, 24) + "）" })) : h("span", { class: "say small", text: "PowerPoint 還沒有放範本（日誌的「做成簡報、PDF」那裡可以放）" })) : null,
         h("p", { class: "say small", text: (coarse ? "手機上讀，網頁檔最舒服：照螢幕寬度排，不會跑版。PDF、PowerPoint 要在電腦上存。" : "手機上讀，網頁檔最舒服（照螢幕寬度排，不會跑版）；PDF 是手機比例的固定頁面，印表機選「另存為 PDF」。") + "存出去的檔沒有加密，給誰看由你決定；存出去以後要改，回來這裡改了再存一次。" }),
         h("div", { class: "acts deck-acts" }, reset, mode, h("span", { class: "grow" }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }),
-          h("button", { class: "btn", type: "button", "data-deck-keep": "1", text: "記下來", "aria-label": "把改過的三格記在這一" + W.lit.unit + "裡，不存檔", onclick: function () { var ok = keep(); closeDialog(); render(true); toast(ok ? "記下來了" : "這一" + W.lit.unit + "的字太多了，改過的三格記不進去"); } }))]);
+          h("button", { class: "btn", type: "button", "data-deck-keep": "1", text: "記下來", "aria-label": "把改過的記在這一" + W.lit.unit + "裡，不存檔", onclick: function () { var ok = keep(); closeDialog(); render(true); toast(ok ? "記下來了" : "這一" + W.lit.unit + "的字太多了，改過的記不進去"); } }))]);
       say();
     });
     if (refit) refit();
@@ -4065,7 +4087,7 @@
         var pg = pages[i], one = { title: pg.title, sub: pg.sub, rows: pg.lines.map(C.deckLine), imgs: [] };
         f.pages.push(one);
         return F.each(shots[i], function (b) { return b64(b).then(function (data) { one.imgs.push(data); }); });
-      }).then(function () { hideToast(); giveFile(fileName + "-3pages.html", H.deck(f), "text/html", function () {}); });
+      }).then(function () { hideToast(); giveFile(fileName + "-pages.html", H.deck(f), "text/html", function () {}); });
     });
   }
   /** 三頁整理 → 列印（手機比例的頁面、一頁一格）：印表機選「另存為 PDF」就是手機看的 PDF。 */
@@ -4151,7 +4173,7 @@
       });
     }
     if (any) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "acts" },
-      h("button", { class: "btn small", type: "button", "data-read-deck": "1", text: "三頁整理", "aria-label": "把這一" + W.lit.unit + "的重點排成三格：可以改，存成網頁檔、手機看的 PDF 或 PowerPoint", onclick: function () { openLitDeck(p); } }),
+      h("button", { class: "btn small", type: "button", "data-read-deck": "1", text: "分頁整理", "aria-label": "把這一" + W.lit.unit + "的重點排成幾格（一開始三格）：可以改，存成網頁檔、手機看的 PDF 或 PowerPoint", onclick: function () { openLitDeck(p); } }),
       h("button", { class: "btn small", type: "button", "data-read-save": "1", text: "存成網頁檔", "aria-label": "把重點整理存成一個網頁檔（可以印成 PDF、傳給別人）", onclick: function () { saveRead(p); } }),
       h("span", { class: "say small", text: "存出去的檔沒有加密，給誰看由你決定。" })))));
     if (!any) add(rows, hint("還沒有內容：按「回去編輯」，放 PDF 自動整理，或自己寫。"));

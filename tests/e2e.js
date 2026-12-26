@@ -1946,10 +1946,65 @@ async function litFlow(kind, browser, base) {
     await tapOn("[data-read-deck]");
     await page.waitForSelector("[data-deck-html]");
     eq(label + "：再打開，改過的還在（一行一列）", [await deckText(page, 0), await page.locator('[data-deck-line^="0-"]').count()], ["我自己改的一句\n【小標】\n・第二句 (p.2)", 3]);
+    // ---- v0.34.0：加一格、刪一格（最多六格）；刪掉的那一格的字併到旁邊，一個字都不少
+    const p0 = await deckText(page, 0), p1 = await deckText(page, 1), p2 = await deckText(page, 2);
+    const pagesNow = () => page.locator("[data-deck-page]").count();
+    eq(label + "：一開始三格，每一格可以刪，下面有「加一格」", [await pagesNow(), await page.locator("[data-deck-delpage]").count(), await page.locator("[data-deck-addpage]").isEnabled()], [3, 3, true]);
+    await tapOn("[data-deck-addpage]");
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 4);
+    eq(label + "：加一格：第 4 格是空的，游標在它的標題，原本三格沒有動", [await deckText(page, 3), await page.evaluate(() => document.activeElement.getAttribute("data-deck-title")), await deckText(page, 0), await deckText(page, 1), await deckText(page, 2)], ["", "3", p0, p1, p2]);
+    await page.locator('[data-deck-title="3"]').fill("自己加的一格");
+    await tapOn('[data-deck-line="0-2"]');
+    await until(page, () => document.querySelector('[data-deck-line="0-2"]').classList.contains("on"));
+    await tapOn('[data-deck-tools="0"] [data-deck-do="to"][data-deck-to="3"]');
+    await until(page, () => document.querySelectorAll('[data-deck-line^="3-"]').length === 1);
+    eq(label + "：一行可以移到新的那一格", [await deckText(page, 3), await deckText(page, 0)], [p0.split("\n")[2], p0.split("\n").slice(0, 2).join("\n")]);
+    await page.waitForTimeout(260);
+    eq(label + "：四格的時候沒有超出畫面", await overflow(page), []);
+    await shot(page, (v.touch ? "phone" : "desktop") + "-" + kind + "-文獻-分頁整理-四格");
+    await tapOn("[data-deck-addpage]");
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 5);
+    await tapOn("[data-deck-addpage]");
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 6);
+    eq(label + "：最多六格：「加一格」按不了，旁邊說為什麼", [await page.locator("[data-deck-addpage]").isDisabled(), /最多 6 格/.test(await page.locator(".deck-more .say").textContent())], [true, true]);
+    eq(label + "：六格的時候沒有超出畫面", await overflow(page), []);
+    await tapOn('[data-deck-delpage="5"]');
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 5);
+    await tapOn('[data-deck-delpage="4"]');
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 4);
+    // 刪第 3 格（中間的）：它的字接在第 2 格後面；刪第 1 格：它的字放到下一格的最前面
+    await tapOn('[data-deck-delpage="2"]');
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 3);
+    eq(label + "：刪掉中間一格：字併到上一格的最後，後面的格子往前排，一個字都沒少", [await deckText(page, 1), await deckText(page, 2), await page.locator('[data-deck-title="2"]').inputValue()], [p1 + "\n" + p2, p0.split("\n")[2], "自己加的一格"]);
+    await tapOn('[data-deck-delpage="0"]');
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 2);
+    eq(label + "：刪掉第 1 格：字放到下一格的最前面", await deckText(page, 0), p0.split("\n").slice(0, 2).join("\n") + "\n" + p1 + "\n" + p2);
+    await tapOn('[data-deck-delpage="1"]');
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 1);
+    eq(label + "：剩一格就不能再刪，所有的字都還在", [await page.locator("[data-deck-delpage]").count(), await deckText(page, 0)], [0, p0.split("\n").slice(0, 2).join("\n") + "\n" + p1 + "\n" + p2 + "\n" + p0.split("\n")[2]]);
+    // 照筆記重排 → 回到三格；再做成四格記下來
+    await tapOn("[data-deck-reset]");
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 3);
+    await tapOn("[data-deck-addpage]");
+    await until(page, () => document.querySelectorAll("[data-deck-page]").length === 4);
+    await page.locator('[data-deck-title="3"]').fill("自己加的一格");
+    await tapOn('[data-deck-tools="3"] [data-deck-do="add"]');
+    await until(page, () => document.querySelectorAll('[data-deck-line^="3-"]').length === 1);
+    await page.locator('[data-deck-line="3-0"]').fill("第四格的一句");
+    await page.locator('[data-deck-line="0-0"]').fill("我自己改的一句\n【小標】\n・第二句 (p.2)");
+    await tapOn("[data-deck-mode]");
+    await tapOn("[data-deck-mode]");
+    await tapOn("[data-deck-keep]");
+    await until(page, () => !document.querySelector(".dialog") && /記下來了/.test(document.getElementById("toast").textContent));
+    eq(label + "：四格記下來：第 4 格在那一篇裡", await page.evaluate((t) => { const C = DaybookCore, it = DaybookStore.items().find((i) => C.isLit(i.id) && !i.x && i.title === t), deck = C.litDeckRead(C.litRead(it)); return [deck.length, deck[3].title, deck[3].lines]; }, sci.title), [4, "自己加的一格", ["第四格的一句"]]);
+    await until(page, () => document.getElementById("toast").hidden);
+    await tapOn("[data-read-deck]");
+    await page.waitForSelector("[data-deck-html]");
+    eq(label + "：再打開還是四格", [await pagesNow(), await deckText(page, 3), await page.locator('[data-deck-title="3"]').inputValue()], [4, "第四格的一句", "自己加的一格"]);
     if (!v.touch) {
       const [dw] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-html]")]);
       const dh = require("fs").readFileSync(await dw.path(), "utf8");
-      ok(label + "：存成網頁檔：三格、改過的字、小標和頁碼都在，沒有程式和外面的網址", (dh.match(/<section class="slide">/g) || []).length === 3 && dh.includes("<p>我自己改的一句</p>") && dh.includes("<h3>小標</h3>") && dh.includes('<li>第二句 <span class="pg">p.2</span></li>') && !/<script|https?:/i.test(dh));
+      ok(label + "：存成網頁檔：四格、改過的字、小標和頁碼都在，沒有程式和外面的網址", (dh.match(/<section class="slide">/g) || []).length === 4 && dh.includes("<h2>自己加的一格</h2>") && dh.includes("<p>第四格的一句</p>") && dh.includes("<p>我自己改的一句</p>") && dh.includes("<h3>小標</h3>") && dh.includes('<li>第二句 <span class="pg">p.2</span></li>') && !/<script|https?:/i.test(dh));
       await until(page, () => !document.querySelector(".dialog"));
     } else {
       await page.click('.dialog button:text-is("取消")');
@@ -2722,6 +2777,36 @@ async function pcFlow(browser) {
     const drawn = await page.evaluate((u) => document.querySelector("svg.qr path").getAttribute("d") === DaybookQR.path(DaybookQR.matrix(u)).d, site);
     ok("電腦版：QR code 是那個網址", drawn);
     await shot(page, "pc-settings");
+    // ---- v0.34.0：一格最多四張圖；PowerPoint 只放前兩張（版面只排得下兩張），網頁檔全部放（內容是編的）
+    const manyId = await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: "Made-up maps with many figures", authors: "Ann Tester", year: "2036",
+      fields: { gist: "編的結論", figs: "- Fig. 1：Made-up map one 〔p.2〕\n- Fig. 2：Made-up map two 〔p.3〕\n- Fig. 3：Made-up map three 〔p.4〕" } }, S.ctx()); return S.save([it]).then(() => it.id); });
+    await goto(page, base, "#/lit/" + manyId);
+    await page.waitForSelector("[data-fig-many-btn]");
+    await page.setInputFiles("[data-fig-many]", ["iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGM4oaFxQkODAUIBACEuBGGeECA5AAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPQWGCjscCGAUIBABwuBBHvXJsrAAAAAElFTkSuQmCC", "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEklEQVR4nGPQsDmhYXOCAUIBAB5eBLGu08xuAAAAAElFTkSuQmCC"].map((b, i) => ({ name: "map" + (i + 1) + ".png", mimeType: "image/png", buffer: Buffer.from(b, "base64") })));
+    await until(page, () => document.querySelectorAll(".fig-img:not([hidden])").length === 3);
+    await until(page, () => document.getElementById("toast").hidden);
+    await page.click('[data-read-mode="read"]');
+    await page.waitForSelector("[data-read-deck]");
+    await page.click("[data-read-deck]");
+    await page.waitForSelector("[data-deck-save]");
+    const picsOf = (i) => page.evaluate((i) => [].map.call(document.querySelectorAll('[data-deck-pics="' + i + '"] [data-deck-pic]'), (b) => b.textContent + ":" + b.getAttribute("aria-pressed")).join(","), i);
+    eq("電腦版：三張截圖：一開始第 2 格放前兩張", [await picsOf(1), await page.locator('[data-deck-page="1"] .lab .say').textContent()], ["Fig. 1:true,Fig. 2:true,Fig. 3:false", "2 張截圖"]);
+    await page.click('[data-deck-pics="1"] [data-deck-pic]:nth-of-type(3)');
+    await until(page, () => /3 張截圖/.test(document.querySelector('[data-deck-page="1"] .lab .say').textContent));
+    ok("電腦版：第三張也放得進去（以前最多兩張），旁邊說 PowerPoint 只放前 2 張", (await picsOf(1)) === "Fig. 1:true,Fig. 2:true,Fig. 3:true" && /PowerPoint 只放前 2 張/.test(await page.locator('[data-deck-pics="1"] .say').textContent()), await page.locator('[data-deck-pics="1"] .say').textContent());
+    eq("電腦版：選了三張圖的時候沒有超出畫面", await overflow(page), []);
+    const [manyPpt] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-save]")]);
+    const manyIn = spawnSync(PYTHON, ["-c", "import sys, zipfile; x = zipfile.ZipFile(sys.argv[1]).read('ppt/slides/slide2.xml').decode('utf-8'); print(x.count('<p:pic>'))", await manyPpt.path()], { encoding: "utf8" });
+    eq("電腦版：PowerPoint 那一頁放前兩張", manyIn.stdout.trim(), "2");
+    await until(page, () => !document.querySelector(".dialog"));
+    await until(page, () => document.getElementById("toast").hidden);
+    await page.click("[data-read-deck]");
+    await page.waitForSelector("[data-deck-html]");
+    eq("電腦版：再打開，三張都還選著", await picsOf(1), "Fig. 1:true,Fig. 2:true,Fig. 3:true");
+    const [manyWeb] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-html]")]);
+    eq("電腦版：網頁檔三張都放", (fs.readFileSync(await manyWeb.path(), "utf8").match(/<img /g) || []).length, 3);
+    await until(page, () => !document.querySelector(".dialog"));
+    await until(page, () => document.getElementById("toast").hidden);
     // ---- v0.30.0：一篇文獻做成三頁簡報（只有電腦版做得了；內容是編的）
     const deckId = await page.evaluate(() => { const C = DaybookCore, S = DaybookStore, it = C.makeLit({ title: "Made-up junctions for the deck", authors: "Ann Tester, Bo Sample", year: "2036", journal: "Made-up J. Phys. 12, 345",
       fields: { gist: "編的結論", nums: "- 420 nA at 30 mK 〔p.2〕", figs: "- Fig. 1：Made-up maps 〔p.2〕", mine: "和我的實驗的關係" } }, S.ctx()); return S.save([it]).then(() => it.id); });
@@ -2765,7 +2850,7 @@ async function pcFlow(browser) {
     eq("電腦版：再打開，改過的還在", [await page.locator('[data-deck-title="2"]').inputValue(), await deckText(page, 2), await page.locator('[data-deck-pics="0"] [data-deck-pic]').getAttribute("aria-pressed")], ["我改過的標題", "・和我的實驗的關係\n自己加的一行\n# 井字開頭的一行", "true"]);
     const [deckWeb] = await Promise.all([page.waitForEvent("download"), page.click("[data-deck-html]")]);
     const web = fs.readFileSync(await deckWeb.path(), "utf8");
-    ok("電腦版：存成網頁檔：三格、改過的字、截圖都在，列印是手機比例，沒有程式和外面的網址", deckWeb.suggestedFilename() === "Made-up_junctions_for_the_deck-3pages.html" && (web.match(/<section class="slide">/g) || []).length === 3 && web.includes("<h2>我改過的標題</h2>") && (web.match(/>Made-up junctions for the deck</g) || []).length === 2 && web.includes("自己加的一行") && web.includes('<span class="pg">p.2</span>') && (web.match(/<img /g) || []).length === 1 && web.indexOf("<img ") < web.indexOf("2／3") && /@page\{size:80mm 142mm/.test(web) && !/<script|https?:/i.test(web), deckWeb.suggestedFilename());
+    ok("電腦版：存成網頁檔：三格、改過的字、截圖都在，列印是手機比例，沒有程式和外面的網址", deckWeb.suggestedFilename() === "Made-up_junctions_for_the_deck-pages.html" && (web.match(/<section class="slide">/g) || []).length === 3 && web.includes("<h2>我改過的標題</h2>") && (web.match(/>Made-up junctions for the deck</g) || []).length === 2 && web.includes("自己加的一行") && web.includes('<span class="pg">p.2</span>') && (web.match(/<img /g) || []).length === 1 && web.indexOf("<img ") < web.indexOf("2／3") && /@page\{size:80mm 142mm/.test(web) && !/<script|https?:/i.test(web), deckWeb.suggestedFilename());
     if (SHOTS) fs.copyFileSync(await deckWeb.path(), path.join(SHOTS, "paper-deck.html"));
     await until(page, () => !document.querySelector(".dialog"));
     await until(page, () => document.getElementById("toast").hidden);
