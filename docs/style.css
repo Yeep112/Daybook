@@ -1234,3 +1234,12 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .vault-val { flex: 1 1 9em; min-width: 0; overflow-wrap: anywhere; }
 .vault-val.mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
 .vault-val.pre { white-space: pre-wrap; }
+
+/* v0.41.0：一次記好幾件 */
+.dump-list { display: grid; margin: 6px 0 10px; }
+.dump-row { display: flex; align-items: center; gap: 10px; padding: 7px 0; border-top: 1px solid var(--rule); min-width: 0; }
+.dump-row .chip { flex: none; }
+.dump-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dump-when { flex: none; font-size: 13px; color: var(--ink-2); text-align: right; }
+.dump-when.dated { color: var(--margin); font-weight: 600; }
+.dump-row.off-row .dump-text { text-decoration: line-through; color: var(--ink-2); }

@@ -1357,6 +1357,85 @@ async function sampleFlow(kind, browser, base) {
   await ctx.close();
 }
 
+/** v0.41.0：一次記好幾件。手機和電腦的寬度都走一遍。 */
+async function dumpFlow(kind, browser, base) {
+  for (const size of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "窄手機", w: 320, h: 640, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " 一次記好幾件（" + size.name + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.touch, isMobile: size.touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    const all = () => page.evaluate(() => DaybookStore.items().filter((x) => !x.x).map((x) => [x.t, x.text, x.date || "", x.at || "", x.rep || ""]).sort((a, b) => JSON.stringify(a) < JSON.stringify(b) ? -1 : 1));
+    const rows = () => page.$$eval(".dump-row", (els) => els.map((e) => [e.dataset.dumpRow, e.querySelector(".dump-text").textContent, e.querySelector(".dump-when").textContent]));
+    await goto(page, base, "#/day");
+    const before = await all();
+    await page.click('[data-dump-open="day"]');
+    await page.waitForSelector("[data-dump]");
+    ok(label + "：沒打字時不能按記下來", await page.isDisabled("[data-dump-save]"));
+    const lines = ["看牙醫 週五 16:00", "每週一三 7:00 運動", "買牛奶", "- 明天 回信", "這行不要"];
+    await page.fill("[data-dump]", lines.join("\n"));
+    await until(page, () => document.querySelectorAll(".dump-row").length === 6);
+    eq(label + "：馬上看到每一件排在什麼時候", await rows(), [["todo", "看牙醫", "後天 16:00"], ["todo", "運動", "每週一 07:00"], ["todo", "運動", "每週三 07:00"], ["todo", "買牛奶", "沒排日期"], ["todo", "回信", "明天"], ["todo", "這行不要", "沒排日期"]]);
+    eq(label + "：還沒按之前什麼都沒存", await all(), before);
+    await page.click('.dump-row:has-text("買牛奶") .chip');            // 待辦 → 日誌（沒有行程的人看不到「行程」）
+    eq(label + "：點左邊換成日誌", (await rows())[3], ["note", "買牛奶", "今天的日誌"]);
+    await page.click('.dump-row:has-text("這行不要") .chip');
+    await page.click('.dump-row:has-text("這行不要") .chip');
+    ok(label + "：不記的那一件不算", /記下這 5 件/.test(await page.textContent("[data-dump-save]")), await page.textContent("[data-dump-save]"));
+    await page.fill("[data-dump]", ["掃地"].concat(lines).join("\n"));   // 在最上面加一行：改過的種類還跟著原本那幾行
+    eq(label + "：上面多一行，改過的不會跑掉", (await rows()).map((r) => r[0]), ["todo", "todo", "todo", "todo", "note", "todo", "no"]);
+    eq(label + "：沒有超出畫面", await overflow(page), []);
+    const tall = await page.$$eval(".dump-row", (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    ok(label + "：一件一行，每一行一樣高", Math.max(...tall) - Math.min(...tall) <= 2 && Math.max(...tall) < 62, tall);
+    const box = await page.evaluate(() => { const b = document.querySelector("[data-dump-save]"); b.scrollIntoView({ block: "nearest" }); const r = b.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight + 1; });
+    ok(label + "：「記下來」看得到、按得到", box);
+    await shot(page, kind + "-一次記好幾件-" + size.name);
+    await page.keyboard.press("Escape");                                // 不小心關掉：打的字還在
+    await until(page, () => !document.querySelector("[data-dump]"));
+    await page.click('[data-dump-open="day"]');
+    eq(label + "：關掉再打開，打的字還在", await page.inputValue("[data-dump]"), ["掃地"].concat(lines).join("\n"));
+    for (const [text, times] of [["買牛奶", 1], ["這行不要", 2]]) for (let i = 0; i < times; i++) await page.click('.dump-row:has-text("' + text + '") .chip');
+    await page.click("[data-dump-save]");
+    await until(page, () => DaybookStore.items().filter((x) => !x.x && x.text === "運動").length === 2);
+    const want = before.concat([["note", "買牛奶", "2036-03-12", "", ""], ["todo", "看牙醫", "2036-03-14", "16:00", ""], ["todo", "運動", "2036-03-12", "07:00", "week"], ["todo", "運動", "2036-03-17", "07:00", "week"], ["todo", "回信", "2036-03-13", "", ""], ["todo", "掃地", "", "", ""]]);
+    const sort = (l) => l.map((x) => JSON.stringify(x)).sort();
+    eq(label + "：一次全部記下來，日期時間都對", sort(await all()), sort(want));
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => !DaybookStore.items().some((x) => !x.x && x.text === "運動"));
+    eq(label + "：復原就全部拿掉", sort(await all()), sort(before));
+    await page.click('[data-dump-open="day"]');
+    eq(label + "：復原以後打的字還在", await page.inputValue("[data-dump]"), ["掃地"].concat(lines).join("\n"));
+    await page.fill("[data-dump]", "");
+    await page.keyboard.press("Escape");
+    // 有在用行程的人：多一個「行程」可以換
+    await page.evaluate(() => DaybookStore.save([DaybookCore.makeEvent({ text: "編的行程", date: "2036-03-20", at: "" }, DaybookStore.ctx())]).then(() => 0));
+    await goto(page, base, "#/day");
+    await page.click('[data-dump-open="day"]');
+    await page.fill("[data-dump]", "週五 14:00 開會\n想到的事");
+    await page.click('.dump-row:has-text("開會") .chip');
+    await page.click('.dump-row:has-text("想到的事") .chip');
+    eq(label + "：有日期的可以換成行程，沒日期的不行", (await rows()).map((r) => r[0]), ["event", "note"]);
+    await page.click("[data-dump-save]");
+    await until(page, () => DaybookStore.items().some((x) => x.t === "event" && x.text === "開會" && x.date === "2036-03-14" && x.at === "14:00"));
+    // 「記一筆」的待辦那一格貼進好幾行：自動換成一次記好幾件，前面打的字不會不見
+    await page.evaluate(() => { location.hash = "#/todos"; });
+    await until(page, () => location.hash === "#/todos");
+    await page.evaluate(() => { const b = document.querySelector("#fab, .fab, [data-act=quick]"); if (b) b.click(); });
+    if (!(await page.$(".dialog textarea"))) await page.keyboard.press("n");
+    await page.waitForSelector(".dialog textarea");
+    await page.click('.dialog .seg button:has-text("待辦")');
+    await page.fill(".dialog textarea", "先打的");
+    await page.evaluate(() => { const t = document.querySelector(".dialog textarea"), d = new DataTransfer(); d.setData("text/plain", "甲\n乙 明天"); const e = new Event("paste", { bubbles: true, cancelable: true }); Object.defineProperty(e, "clipboardData", { value: d }); t.dispatchEvent(e); });
+    await page.waitForSelector("[data-dump]");
+    eq(label + "：貼進好幾行會分開", (await rows()).map((r) => r[1] + "/" + r[2]), ["先打的/沒排日期", "甲/沒排日期", "乙/明天"]);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 /** v0.7.0：標籤改成一樣、每週重點、照片說明、兩版比較。 */
 async function pickFlow(kind, browser, base) {
   const label = kind + " 回顧重點和兩版比較";
@@ -3716,6 +3795,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "photo") { await photoFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "samples") { await sampleFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "vault") { await vaultFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "dump") { await dumpFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "gem") { await gemFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "month") { await monthlyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "tidy") { await tidyFlow(kind, browser, base); continue; }
@@ -3729,6 +3809,7 @@ async function talFlow(kind, browser) {
         await keysFlow(kind, browser, base);
         await photoFlow(kind, browser, base);
         await vaultFlow(kind, browser, base);
+        await dumpFlow(kind, browser, base);
         await drawFlow(kind, browser, base);
         await gemFlow(kind, browser, base);
         await sampleFlow(kind, browser, base);

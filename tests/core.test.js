@@ -781,3 +781,29 @@ test("Word 檔解得開；壞的、太大的不會卡住", { skip: typeof Decomp
   await assert.rejects(T.unzip(ab(cut), ["a"]));
 });
 require("./paper.test.js");                                 // 文獻（讀 PDF、引用資料）：收更新和雲端跑這個檔時一起跑
+
+test("一次記好幾件：時間寫前面、後面都認得，「每週一三五」分成三項，看不懂的字一個都不少", () => {
+  const T = "2036-03-12";                                     // 星期三
+  const f = (x) => C.readDump(x, T).map((r) => [r.text, r.date, r.at, r.rep]);
+  assert.deepEqual(f("看牙醫 週二 16:00"), [["看牙醫", "2036-03-18", "16:00", ""]]);
+  assert.deepEqual(f("週二 16:00 看牙醫"), f("看牙醫 週二 16:00"), "寫前面、寫後面一樣");
+  assert.deepEqual(f("交 報告 給 老師 明天 下午3點"), [["交 報告 給 老師", "2036-03-13", "15:00", ""]]);
+  assert.deepEqual(f("每週一三五 7:00 運動"), [["運動", "2036-03-17", "07:00", "week"], ["運動", "2036-03-12", "07:00", "week"], ["運動", "2036-03-14", "07:00", "week"]]);
+  assert.deepEqual(f("運動 每週一、三、五 7:00"), f("每週一三五 7:00 運動"));
+  assert.deepEqual(f("買牛奶\n\n  - 訂機票\n2. 回信\n☐ 換電池"), [["買牛奶", "", "", ""], ["訂機票", "", "", ""], ["回信", "", "", ""], ["換電池", "", "", ""]]);
+  const rent = C.readDump("每月5號 繳房租 12,000 元", T)[0];
+  assert.deepEqual([rent.text, rent.rep, rent.fix.day, rent.fix.amt], ["繳房租", "month", 5, 12000]);
+  // 不該猜的：照原本的字留著，沒有日期
+  for (const x of ["每週三天運動", "每週三天 運動", "每週一二次 打掃", "2.5 mm 的螺絲要買", "3.14 是圓周率", "看完第 3 章", "比較 A 和 B"]) assert.deepEqual(f(x), [[x, "", "", ""]], x);
+  // 亂數：每一行至少一項、原本的字都還在 line 裡；沒有日期的 text 就是那一行
+  let seed = 7; const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  const bits = ["明天", "週五", "每天", "每週一三", "7:00", "下午3點", "3/20", "買", "菜", "報告", "的", "每月底", "、", "10", "回信", "晚上"];
+  for (let i = 0; i < 3000; i++) {
+    const line = Array.from({ length: 1 + rnd(6) }, () => bits[rnd(bits.length)]).join(rnd(3) ? " " : ""), got = C.readDump(line, T);
+    assert.ok(got.length >= 1, line);
+    got.forEach((r) => { assert.equal(r.line, line.trim()); assert.ok(r.text.trim(), line); assert.ok(!r.text.includes("※"), line); if (!r.date) assert.equal(r.text, line.trim()); });
+  }
+  assert.equal(C.readDump("x".repeat(200), T)[0].note, true);
+  assert.equal(C.readDump(Array(100).fill("一件").join("\n"), T).length, 60);
+  assert.deepEqual(C.readDump("", T), []);
+});

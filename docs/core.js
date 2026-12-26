@@ -1948,6 +1948,43 @@
     return o;
   }
 
+  /**
+   * 一次倒出來的好幾件（v0.41.0「一次記好幾件」）：一行一件 → [{ line 原本那一行, text, date, at, rep, fix, note }]。
+   * 先看最前面（readTodo），看不出來再看最後面（「看牙醫 週二 16:00」，要用空格隔開）；「每週一三五 7:00 健身」變成三項。
+   * 比 readTodo 敢猜，因為記下來之前每一行都會先給人看；一行一定至少有一項，字不會不見。note：很長的一行，比較像日誌。
+   */
+  function readDump(text, today) {
+    var out = [];
+    function when(s) {                                         // → [{ text, date, at, rep, fix }] 或 null
+      var m = /^每(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天](?:[、,，和\/]?[一二三四五六日天])+)(?![次個])\s*(.*)$/.exec(s), days, got;
+      if (m && !/^[一二三四五六]天$/.test(m[1])) {              // 「每週三天」是三天，不是星期三和星期日
+        days = m[1].replace(/[、,，和\/]/g, "").replace(/天/g, "日").split("").filter(function (d, i, a) { return a.indexOf(d) === i; });
+        got = days.map(function (d) { return readTodo("每週" + d + " " + m[2], today); });
+        return got.every(Boolean) ? got : null;
+      }
+      if (/^每(?:個)?(?:週|周|星期|禮拜)(?:[一二三四五六]天|[一二兩三四五六]+[次個])/.test(s)) return null;      // 「每週三天」「每週一二次」是幾次，不是星期幾
+      got = readTodo(s, today);
+      return got ? [got] : null;
+    }
+    String(text || "").split(/\r?\n/).forEach(function (line) {
+      var s = line.replace(/^[\s\u3000]*(?:[-*•・‧▪☐□○◦]+|\[[ xX]?\]|\d{1,2}[.)、](?!\d))[\s\u3000]*/, "").trim(), got, w, k, head;
+      if (!s || out.length >= 60) return;
+      got = when(s);
+      if (!got) {
+        w = s.split(/[\s\u3000]+/);
+        for (k = 1; k < w.length && !got; k++) {               // 時間寫在後面：從最長的尾巴試起
+          got = when(w.slice(k).join(" ") + " ※");
+          if (got && got.every(function (g) { return g.text === "※"; })) { head = w.slice(0, k).join(" "); got.forEach(function (g) { g.text = head; }); }
+          else got = null;
+        }
+      }
+      (got || [{ text: s, date: "", at: "", rep: "" }]).forEach(function (g) {
+        out.push({ line: s, text: g.text, date: g.date, at: g.at, rep: g.rep, fix: g.fix, note: !got && s.length > 120 });
+      });
+    });
+    return out;
+  }
+
   /** 行程打的字：「明天 10:00 看牙醫」。沒寫哪一天的（「14:00 組會」）用選好的那一天，不是今天。pick = { date, at }。 */
   function readEvent(text, today, pick) {
     var got = readTodo(text, today), next;
@@ -1990,7 +2027,7 @@
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeEvent: makeEvent, readEvent: readEvent, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, pages: pages, search: search, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown

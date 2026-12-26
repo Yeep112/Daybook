@@ -41,13 +41,20 @@ def build(home):
     return {"USERPROFILE": home, "HOME": home, "LOCALAPPDATA": local, "APPDATA": roam, "OneDrive": drive, "XDG_DATA_HOME": os.path.join(home, ".local", "share")}
 
 
+# Windows 的 PowerShell 自己寫的啟動快取（建捷徑的測試會叫它；內容和使用者無關）。只放行這一個資料夾，其他多一個檔都算沒過。
+WINDOWS_OWN = "AppData/Local/Microsoft/Windows/PowerShell/"
+
+
 def look(home):
     out = {}
     for base, _dirs, names in os.walk(home):
         for n in names:
             p = os.path.join(base, n)
+            rel = os.path.relpath(p, home).replace(os.sep, "/")
+            if rel.startswith(WINDOWS_OWN):
+                continue
             with open(p, "rb") as f:
-                out[os.path.relpath(p, home).replace(os.sep, "/")] = hashlib.sha256(f.read()).hexdigest()
+                out[rel] = hashlib.sha256(f.read()).hexdigest()
     return out
 
 

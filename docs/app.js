@@ -10,7 +10,7 @@
   var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, R = root.DaybookTidy, A = root.DaybookPaper, K = root.DaybookCrop, VA = root.DaybookVault, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
   var state = { view: "day", day: "", pageId: "", litId: "", lq: "", lst: null, lby: "", lrev: false, ln: 0, jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
-  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [] };
+  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [], dump: "" };
   var composingNow = false, waiting = false;       // 中文輸入法選字中：這時候同步進來的先不重畫，選完再畫
   var sel = null;                       // 多選中：{ 待辦的 id: 1 }；null = 沒有在選
   var lastToday = "";
@@ -1085,7 +1085,9 @@
         h("button", { class: "btn small", type: "button", text: "加行程", onclick: function () { openQuick("event"); } }))));
       evs.forEach(function (e) { add(rows, eventRow(e)); });
     }
-    add(rows, label("待辦", left ? left + " 項還沒做" : (t.done.length ? "都做完了" : "")));
+    var todoHead = label("待辦", left ? left + " 項還沒做" : (t.done.length ? "都做完了" : ""), rel === 0 ? "back" : "");
+    if (rel === 0) add(todoHead.lastChild, [h("span", { class: "grow" }), h("button", { class: "btn small", type: "button", "data-dump-open": "day", text: "一次記好幾件", onclick: openDump })]);
+    add(rows, todoHead);
 
     var input = h("input", { class: "line-input", type: "text", "data-keep": "day-todo", enterkeyhint: "done", maxlength: String(C.MAX.todo),
                              placeholder: rel === 0 ? "新增今天的待辦" : "新增" + relText + "的待辦", "aria-label": "新增待辦", value: draft.todo });
@@ -2781,9 +2783,11 @@
         });
       }));
       var tabs = h("div", { class: "seg", role: "group", "aria-label": "記成什麼" }), more = h("div"), saveBtn, done = false;
+      var dumpBtn = h("button", { class: "btn small", type: "button", "data-dump-open": "quick", text: "一次記好幾件", onclick: function () { if (ta.value.trim()) { draft.dump = ta.value.trim() + (draft.dump ? "\n" + draft.dump : "") + "\n"; draft.quickText = ""; } openDump(); } });
       function paint() {
         var todo = draft.quick === "todo", event = draft.quick === "event", one = todo || event;
         tabs.textContent = ""; more.textContent = "";
+        dumpBtn.hidden = draft.quick !== "todo";
         extra.hidden = one; pics.strip.hidden = one || !draft.quickPics.length; files.list.hidden = one;
         [["todo", "待辦"], ["note", "日誌"]].concat(hasEvents() ? [["event", "行程"]] : []).forEach(function (p) {
           add(tabs, h("button", { type: "button", "aria-pressed": draft.quick === p[0] ? "true" : "false", text: p[1], onclick: function () { draft.quick = p[0]; paint(); ta.focus(); } }));
@@ -2812,12 +2816,87 @@
         }, function () { done = false; });
       }
       ta.addEventListener("input", function () { draft.quickText = ta.value; grow(ta); });      // 關掉再打開，打到一半的字還在
+      ta.addEventListener("paste", function (e) {               // 待辦那一格貼進好幾行：改用「一次記好幾件」（以前會變成很長的一項）
+        var t = e.clipboardData && e.clipboardData.getData ? String(e.clipboardData.getData("text/plain") || "") : "";
+        if (draft.quick !== "todo" || t.trim().split(/\r?\n/).filter(function (l) { return l.trim(); }).length < 2) return;
+        e.preventDefault();
+        draft.dump = (ta.value.trim() ? ta.value.trim() + "\n" : "") + t.trim() + "\n"; draft.quickText = "";
+        openDump();
+      });
       ta.addEventListener("keydown", function (e) {
         if (e.key === "Enter" && !composing(e) && (draft.quick !== "note" ? !e.shiftKey : e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); }
       });
       saveBtn = h("button", { class: "btn primary", type: "button", text: "記下來", onclick: submit });
-      add(dlg, [tabs, ta, pics.strip, files.list, more, h("div", { class: "acts" }, saveBtn, h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("span", { class: "grow" }), extra)]);
+      add(dlg, [tabs, ta, pics.strip, files.list, more, h("div", { class: "acts" }, saveBtn, h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }), h("span", { class: "grow" }), dumpBtn, extra)]);
       paint();
+    });
+  }
+
+  // ------------------------------------------------------------ 一次記好幾件（v0.41.0；使用者 2026-12-26 給的影片裡的「Clear your head」）
+  /** 想到什麼全部倒出來，一行一件；下面馬上看到每一件會排在什麼時候，不對的點一下換，再一次全部記下來。只用規則認，不連網、不用 AI。 */
+  function openDump() {
+    var kinds = {}, today = S.today(), done = false;             // kinds：人改過的那幾件（照那一行的字和第幾項記，上面加一行也不會跑掉）
+    openDialog("一次記好幾件", function (dlg) {
+      var ta = h("textarea", { class: "box-input dump-in", rows: "5", "data-first": true, "data-dump": "1", maxlength: "6000", "aria-label": "一行一件", placeholder: "想到什麼就打什麼，一行一件，例如：\n看牙醫 週二 16:00\n每週一三五 7:00 運動\n買牛奶", value: draft.dump });
+      var list = h("div", { class: "dump-list", "aria-live": "polite" }), say = h("p", { class: "say small", "data-dump-say": "1" }), saveBtn;
+      var NAMES = { todo: "待辦", event: "行程", note: "日誌", no: "不記" };
+      function rows() {
+        var seen = {};
+        return C.readDump(draft.dump, today).map(function (r) {
+          var key = r.line + "|" + (seen[r.line] = (seen[r.line] || 0) + 1);
+          r.key = key; r.kind = kinds[key] || (r.note ? "note" : "todo");
+          if (r.kind === "event" && !r.date) r.kind = "todo";
+          return r;
+        });
+      }
+      function whenText(r) {
+        if (r.kind === "note") return "今天的日誌";
+        if (r.kind === "no") return "不會記";
+        if (!r.date) return "沒排日期";
+        var rep = r.kind === "event" ? "" : r.rep === "month" && r.fix ? (r.fix.day === 31 ? "每月底" : "每月 " + r.fix.day + " 號") : r.rep === "week" ? "每週" + C.weekday(r.date) : r.rep === "day" ? "每天" : "";
+        return (rep || C.fmtRel(r.date, today)) + (r.at ? " " + r.at : "");
+      }
+      function paint() {
+        var all = rows(), n = all.filter(function (r) { return r.kind !== "no"; }).length;
+        list.textContent = "";
+        all.forEach(function (r) {
+          var order = ["todo"].concat(hasEvents() && r.date ? ["event"] : [], ["note", "no"]);
+          add(list, h("div", { class: "dump-row" + (r.kind === "no" ? " off-row" : ""), "data-dump-row": r.kind },
+            h("button", { class: "chip", type: "button", "aria-label": "「" + r.text.slice(0, 30) + "」現在記成" + NAMES[r.kind] + "，按一下換", text: NAMES[r.kind], onclick: function () { kinds[r.key] = order[(order.indexOf(r.kind) + 1) % order.length]; paint(); } }),
+            h("span", { class: "dump-text", text: r.kind === "note" ? r.line : r.text }), h("span", { class: "dump-when" + (r.date && r.kind !== "note" && r.kind !== "no" ? " dated" : ""), text: whenText(r) })));
+        });
+        say.textContent = !all.length ? "時間寫在前面或後面都可以。看不懂的就當成沒排日期的待辦，字不會少。" : "記錯種類的點左邊換；時間不對就改上面那一行。";
+        saveBtn.disabled = !n;
+        saveBtn.textContent = n ? "記下這 " + n + " 件" : "記下來";
+      }
+      function submit() {
+        var ctx = S.ctx(), made;
+        if (done) return;
+        made = rows().map(function (r) {
+          if (r.kind === "no") return null;
+          if (r.kind === "note") return C.makeNote({ text: r.line, date: today }, ctx);
+          if (r.kind === "event") return C.makeEvent({ text: r.text, date: r.date, at: r.at }, ctx);
+          return C.makeTodo({ text: r.text, date: r.date, at: r.at, rep: r.rep, fix: r.fix }, ctx);
+        }).filter(Boolean);
+        if (!made.length) return;
+        done = true;
+        save(made);
+        var was = draft.dump;
+        draft.dump = "";
+        closeDialog();
+        T.tick();
+        toast("記了 " + made.length + " 件。沒排日期的在「待辦」那一頁。", "復原", function () {
+          save(made.map(function (it) { return S.map[it.id] && !S.map[it.id].x ? C.remove(S.map[it.id], S.ctx()) : null; }).filter(Boolean));
+          draft.dump = was;
+          toast("拿掉了；打的字還在「一次記好幾件」裡。");
+        });
+      }
+      saveBtn = h("button", { class: "btn primary", type: "button", "data-dump-save": "1", onclick: submit });
+      ta.addEventListener("input", function () { draft.dump = ta.value; grow(ta); paint(); });      // 只重畫下面那一塊：注音打到一半不會斷
+      ta.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e) && (e.ctrlKey || e.metaKey)) { e.preventDefault(); submit(); } });
+      add(dlg, [ta, say, list, h("div", { class: "acts" }, saveBtn, h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+      paint();
+      root.setTimeout(function () { grow(ta); }, 0);
     });
   }
 
