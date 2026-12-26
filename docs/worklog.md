@@ -24,6 +24,7 @@
 - **選圖**：`core.litShots`（這一篇有截圖的圖）；`app.js` `openLitDeck` 的 `picsRow`：每一格下面一排 chip，點了就放、再點拿掉，一格最多 2 張。`model[i].pics` 跟著 `litDeckWrite` 記成「## 標題」下面一行「圖檔：…」；
   `litDeckRead` 讀回 `pics`（沒有這一行就沒有這個欄位＝照預設）；`litDeckSame` 連選的圖一起比。記著的代號已經不在這一篇的附檔裡就不算。存 PowerPoint、網頁檔、PDF 都照每一格選的放。
 - **用拖的**：每一行左邊一個把手（`deck-row` 裡的 `.grip`）；`drag` 跟記事本匯入那一套一樣，放開才改 `model`，可以拖到別格，靠近視窗上下邊自己捲。
+- **雲端第一次沒過（測試的問題）**：拖曳的檢查先量目的地的位置、再把要拖的那一行捲進畫面，雲端的字比較高會捲，位置就是舊的。改成兩邊都捲好再量，沒拖成會印出位置。這裡另外裝了和雲端同一版的 Playwright（1.66.1，用這裡的 Chrome）來跑。
 - **第 2 項「三欄再多對幾篇」沒有做**：使用者這次傳的是兩個連結（一個 Nature 系列的文章頁、一個 arXiv 的網頁版），這裡拿不到 PDF 檔本身，讀 PDF 的程式沒辦法對；回覆裡請他把 PDF 傳上來。沒有為了這件事讓程式連網。
 - **測試**：`tests/paper.test.js` 多 1 個（選圖的讀寫、舊的照讀、「圖檔：」開頭的內文）；`tests/e2e.js` `litFlow` 多拖曳三種（同格、跨格、拖回來），`pcFlow` 多選圖（改放到第 1 格、記得住、網頁檔裡圖在第 1 格）。
 - **改的檔**：`docs/app.js`、`core.js`、`style.css`、`tests/paper.test.js`、`tests/e2e.js`、`release.json`、`docs/version.js`、`docs/sw.js`、`CLAUDE.md`、`docs/worklog.md`。

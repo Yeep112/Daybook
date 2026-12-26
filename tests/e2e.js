@@ -1887,16 +1887,29 @@ async function litFlow(kind, browser, base) {
     eq(label + "：下移：回到原來的順序", await deckText(page, 0), row0);
     // v0.33.0：抓著左邊的把手拖——同一格裡換位置、拖到別格，再拖回來
     const mid = async (sel) => { const b = await page.locator(sel).boundingBox(); return { x: b.x + b.width / 2, y: b.y + b.height / 2, top: b.y, bottom: b.y + b.height }; };
-    const dragTo = async (from, y) => { await page.locator(from).scrollIntoViewIfNeeded(); const a = await mid(from); await page.mouse.move(a.x, a.y); await page.mouse.down(); await page.mouse.move(a.x, a.y + (y > a.y ? 6 : -6), { steps: 2 }); await page.mouse.move(a.x, y, { steps: 6 }); await page.mouse.up(); };
+    // 先把目的地和要拖的那一行都捲進畫面，再當場量位置（先量再捲的話，位置是舊的：雲端的字比較高，會捲）
+    let dragSaid = "";
+    const dragTo = async (from, to, where) => {
+      await page.locator(to).scrollIntoViewIfNeeded();
+      await page.locator(from).scrollIntoViewIfNeeded();
+      const a = await mid(from), t = await mid(to), y = where === "below" ? t.bottom + 4 : where === "above" ? t.top - 4 : t.top + 3, dir = y > a.y ? 1 : -1;
+      dragSaid = JSON.stringify({ from, to, where, a, t, y, view: page.viewportSize() });
+      await page.mouse.move(a.x, a.y);
+      await page.mouse.down();
+      await page.mouse.move(a.x, a.y + 8 * dir, { steps: 3 });
+      await page.mouse.move(a.x, y, { steps: 8 });
+      await page.mouse.move(a.x, y + dir);
+      await page.mouse.up();
+    };
+    const settle = async (fn, arg) => { try { await until(page, fn, arg); } catch (e) { console.log("    拖曳沒有發生：" + dragSaid); } };
     ok(label + "：每一行左邊有把手", await page.locator('[data-deck-page="0"] .deck-row .grip').count() === l0.length);
-    await dragTo('[data-deck-grip="0-0"]', (await mid('[data-deck-line="0-1"]')).bottom + 4);
-    await until(page, (want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[1]);
+    await dragTo('[data-deck-grip="0-0"]', '[data-deck-line="0-1"]', "below");
+    await settle((want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[1]);
     eq(label + "：拖到下一行的下面：兩行換過來，一個字都沒少", (await deckText(page, 0)).split("\n"), [l0[1], l0[0]].concat(l0.slice(2)));
-    await dragTo('[data-deck-grip="0-1"]', (await mid('[data-deck-line="0-0"]')).top - 4);
-    await until(page, (want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[0]);
-    await page.locator('[data-deck-line="1-0"]').scrollIntoViewIfNeeded();
-    await dragTo('[data-deck-grip="0-' + (l0.length - 1) + '"]', (await mid('[data-deck-line="1-0"]')).top + 3);
-    await until(page, (n) => document.querySelectorAll('[data-deck-line^="1-"]').length === n, l1.length + 1);
+    await dragTo('[data-deck-grip="0-1"]', '[data-deck-line="0-0"]', "above");
+    await settle((want) => document.querySelector('[data-deck-line="0-0"]').value === want, l0[0]);
+    await dragTo('[data-deck-grip="0-' + (l0.length - 1) + '"]', '[data-deck-line="1-0"]', "top");
+    await settle((n) => document.querySelectorAll('[data-deck-line^="1-"]').length === n, l1.length + 1);
     eq(label + "：拖到第 2 格的最上面：那一行搬過去", [(await deckText(page, 1)).split("\n")[0], await deckText(page, 0)], [l0[l0.length - 1], l0.slice(0, -1).join("\n")]);
     await tapOn('[data-deck-line="1-0"]');
     await tapOn('[data-deck-tools="1"] [data-deck-do="to"][data-deck-to="0"]');
