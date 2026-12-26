@@ -213,10 +213,11 @@
     return p.done();
   }
 
-  /** 照著做的步驟：一步一格排成一片，做完的填滿、下一步那一格線粗一點。on = [做完沒有]，wide 最寬多少，pop 剛剛按的那一步。→ { list, w, h } */
-  function chain(on, wide, pop) {
+  /** 照著做的步驟：一步一格排成一片，做完的填滿、下一步那一格線粗一點。on = [做完沒有]，wide 最寬多少，pop 剛剛按的那一步，next 下一步是第幾格（沒給就是還沒做的第一格）。→ { list, w, h } */
+  function chain(on, wide, pop, next) {
     on = on.slice(0, 200);
-    var n = on.length, r = n > 90 ? 7 : n > 36 ? 9 : n > 10 ? 12 : 15, dx = r * S3, per = Math.max(3, Math.floor((wide - 4) / dx - .5)), rows = Math.ceil(n / per), next = on.indexOf(false), p = pack();
+    var n = on.length, r = n > 90 ? 7 : n > 36 ? 9 : n > 10 ? 12 : 15, dx = r * S3, per = Math.max(3, Math.floor((wide - 4) / dx - .5)), rows = Math.ceil(n / per), p = pack();
+    if (next === undefined) next = on.indexOf(false);
     on.forEach(function (did, i) {
       var row = Math.floor(i / per), c = hex(2 + dx * (i % per + .5 + (row & 1) / 2), 2 + r + row * r * 1.5, r * .88);
       if (did) p.add(c, "g", 1, { k: i === pop ? 1 : 0 });

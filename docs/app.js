@@ -10,7 +10,7 @@
   var C = root.DaybookCore, S = root.DaybookStore, T = root.DaybookTouch, Q = root.DaybookQR, H = root.DaybookShare, V = root.DaybookWords, P = root.DaybookPics, Y = root.DaybookSync, F = root.DaybookFiles, D = root.DaybookDraw, Z = root.DaybookScene, X = root.DaybookCrystal, R = root.DaybookTidy, A = root.DaybookPaper, K = root.DaybookCrop, VA = root.DaybookVault, doc = root.document;
   var $main, $side, $layer, $toast, $banner, $tip, $fab, $selbar, $unit;
   var state = { view: "day", day: "", pageId: "", litId: "", lq: "", lst: null, lby: "", lrev: false, ln: 0, jq: "", jkind: "", jtag: "", tag: "", week: "", jlimit: 60, bq: "", sq: "", fold: {}, calMonth: "", tables: {} };      // tables：每張表格現在怎麼排、找什麼（只在這次打開）
-  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [], dump: "", edit: null };      // 打的字會留在這台裝置（keepHalf）；edit：改到一半的那一筆日誌
+  var draft = { todo: "", note: "", noteKind: "log", listTodo: "", listWhen: "today", listDate: "", quick: "todo", quickText: "", notePics: [], quickPics: [], noteFiles: [], quickFiles: [], dump: "", edits: {} };      // 打的字會留在這台裝置（keepHalf）；edits：改到一半的日誌 { 哪一筆: { v 改的是哪一版, text } }，最多三筆
   var composingNow = false, waiting = false;       // 中文輸入法選字中：這時候同步進來的先不重畫，選完再畫
   var sel = null;                       // 多選中：{ 待辦的 id: 1 }；null = 沒有在選
   var lastToday = "";
@@ -157,15 +157,15 @@
 
   function goTag(tag) { go("#/tag/" + encodeURIComponent(tag)); }
 
-  /** 到那一筆：切到它那一天、捲到它、亮一下（記事就打開那一頁）。date：會重複的行程是哪一次。 */
+  /** 到那一筆：切到它那一天、捲到它、亮一下（記事就打開那一頁）。date：會重複的行程是哪一次。hit：畫好以後要捲到哪裡（選擇器）。 */
   var hit = "";
   function goItem(it, date) {
     if (it.t === "page") { go("#/book/" + it.id); return; }
-    date = date || it.date; hit = it.id;
+    date = date || it.date; hit = '.row[data-id="' + it.id + '"]';
     go(date === S.today() ? "#/day" : "#/day/" + date);
   }
   function showHit() {
-    var el = hit && $main.querySelector('.row[data-id="' + hit + '"]');
+    var el = hit && $main.querySelector(hit);
     hit = "";
     if (!el) return;
     el.scrollIntoView({ block: "center" });
@@ -226,7 +226,8 @@
     opener = keepOpener;
     var dirty = false;
     var dlg = h("div", { class: "dialog", role: "dialog", "aria-modal": "true", "aria-label": title }, h("div", { class: "grab", "aria-hidden": "true" }), h("h2", { text: title }));
-    build(dlg, { dirty: function () { dirty = true; } });
+    kept = null;
+    build(dlg, { dirty: function () { dirty = true; }, keeps: function (fn) { kept = fn; } });
     changed = function () { return dirty; }; escAt = 0;
     var scrim = h("div", { class: "scrim" }, dlg);
     scrim.addEventListener("mousedown", function (e) { if (e.target === scrim && !dirty) closeDialog(); });
@@ -239,12 +240,29 @@
     return dlg;
   }
 
-  /** Esc：改到一半的先說一聲，再按一次才關掉（以前一按就不見了）。改日誌的那一個會自己留著，不用問。 */
-  var changed = null, escAt = 0;
-  function escDialog() {
-    if (changed() && !draft.edit && Date.now() - escAt > 5000) { escAt = Date.now(); toast("還沒存。再按一次 Esc，這次改的就不要了", "", null, 5000); return; }
+  /** 手機往回滑、按「上一頁」的時候開著小視窗（v0.46.1）：先關掉它，頁面不動（以前連頁面一起退，改到一半的也不見了）。
+   *  走過的網址都在 history.state 做了記號：換到有記號的 ＝ 往回走的，不是按了別的頁。→ true：已經處理，不用換頁。 */
+  var shown = "";                                              // 畫面上這一頁的網址
+  function rename(hash) {                                      // 做記號；給 hash 就順便換網址（新的一頁存好以後有了自己的編號）
+    try { if (hash) root.history.replaceState({ seen: 1 }, "", hash); else root.history.replaceState({ seen: 1 }, ""); } catch (e) { /* 網址沒換也沒關係 */ }
+    shown = root.location.hash || "#/day";
+  }
+  function walkedBack() {
+    if (!root.history.state || !root.history.state.seen) { rename(); return false; }
+    var peek = doc.querySelector(".peek"), draw = doc.querySelector(".draw");
+    if (!peek && !draw && !$layer.firstChild) return false;
+    try { root.history.pushState({ seen: 1 }, "", shown); } catch (e) { return false; }
+    if (peek) peek.click(); else if (draw) toast("照片標註到一半：按「儲存」或「取消」才會離開"); else escDialog("再往回一次");
+    return true;
+  }
+
+  /** Esc：改到一半的先說一聲，再按一次才關掉（以前一按就不見了）。改日誌的那一個，字會自己留著（kept：""｜"some" 只留得住字｜"all" 改的都留得住，不用問）。 */
+  var changed = null, kept = null, escAt = 0;
+  function escDialog(again) {
+    var keep = kept ? kept() : "";
+    if (changed() && keep !== "all" && Date.now() - escAt > 5000) { escAt = Date.now(); toast("還沒存。" + (again || "再按一次 Esc") + (keep ? "就關掉：打的字會留著，時間、照片這些改的就不要了" : "，這次改的就不要了"), "", null, 5000); return; }
     closeDialog();
-    if (draft.edit) toast("還沒存。改到一半的先留著，再點開那一筆就會接著。"); else if (escAt) hideToast();
+    if (keep) toast("還沒存。改到一半的字先留著，再點開那一筆就會接著。"); else if (escAt) hideToast();
   }
 
   function confirmBox(title, say, yesLabel, yes) {
@@ -654,7 +672,7 @@
       S.setPref("told", JSON.stringify(told));
     }
     var one = list[0], say = one.it.text.slice(0, 60) + (one.left === null ? "" : "　" + one.it.at + (one.left > 0 ? "，還有 " + (one.left === 60 ? "1 小時" : one.left + " 分鐘") : "，開始了"));
-    toast("提醒　" + (list.length > 1 ? "有 " + list.length + " 項到時間了：" : "") + say, "知道了", function () { go(one.date === today ? "#/day" : "#/day/" + one.date); }, 300000);           // 人可能不在螢幕前：留 5 分鐘
+    toast("提醒　" + (list.length > 1 ? "有 " + list.length + " 項到時間了：" : "") + say, "知道了", function () { if (state.view === "day" && !$layer.firstChild) goItem(one.it, one.date); }, 300000);           // 人可能不在螢幕前：留 5 分鐘。在別頁、小視窗裡按「知道了」只收起來：正在照步驟做、改到一半的不能被帶走（v0.46.1）
   }
 
   function hmNow() { return C.hm(new Date()); }                  // 「30 分鐘後 關火」要知道現在幾點
@@ -1224,13 +1242,22 @@
   function openNote(id) {
     var n = S.map[id];
     if (!n || n.x) return;
-    var was = draft.edit && draft.edit.id === id && draft.edit.v === C.verOf(n) ? draft.edit.text : null;      // 上次改到一半就被關掉的
-    function drop() { draft.edit = null; keepHalf(); }
+    var old = draft.edits[id], was = old && old.v === C.verOf(n) ? old.text : null;      // 上次改到一半就被關掉的
+    function drop() { delete draft.edits[id]; keepHalf(); }
     var f = { text: was === null ? n.text : was, kind: n.kind, date: n.date, time: n.time, pics: n.pics || [], files: n.files || [] };
     openDialog("修改日誌", function (dlg, api) {
       var ta = h("textarea", { class: "box-input", rows: "5", "data-first": true, "aria-label": "日誌內容", value: f.text });
-      ta.addEventListener("input", function () { f.text = ta.value; api.dirty(); draft.edit = f.text === n.text ? null : { id: id, v: C.verOf(n), text: f.text }; });
+      ta.addEventListener("input", function () {
+        f.text = ta.value; api.dirty();
+        delete draft.edits[id];
+        if (f.text !== n.text) draft.edits[id] = { v: C.verOf(n), text: f.text };
+        var ids = Object.keys(draft.edits);
+        if (ids.length > 3) delete draft.edits[ids[0]];
+      });
       if (was !== null) api.dirty();
+      function rest() { return JSON.stringify([f.kind, f.date, f.time, f.pics, f.files]); }
+      var rest0 = rest();
+      api.keeps(function () { return !draft.edits[id] ? "" : rest() === rest0 ? "all" : "some"; });
       var d = h("input", { class: "pick", type: "date", "aria-label": "日期", value: f.date });
       var t = h("input", { class: "pick", type: "time", "aria-label": "時間", value: f.time });
       d.addEventListener("change", function () { if (C.isYmd(d.value)) { f.date = d.value; api.dirty(); } });
@@ -2710,6 +2737,8 @@
     if (slot < 0) { for (slot = 0; slot < 3 && S.getPref("run" + slot, ""); slot++); if (slot === 3) { slot = 0; S.setPref("run0", S.getPref("run1", "")); S.setPref("run1", S.getPref("run2", "")); slot = 2; } }
     S.setPref("run" + slot, id + "|" + S.today() + "|" + n + "|" + on);
   }
+  function nextStep(on) { var i = on.indexOf(false, on.lastIndexOf(true) + 1); return i < 0 ? on.indexOf(false) : i; }      // 最後做完的那一步的後面（故意跳過的不回頭）；後面都做了 → 跳過的第一步；全部做完 → -1
+  function stepsOf(bl) { return bl.reduce(function (all, b) { return b.k === "steps" ? all.concat(b.items) : all; }, []); }
   function packRun(list) { var s = ""; for (var i = 0; i < list.length; i += 5) { var v = 0; for (var k = 0; k < 5; k++) if (list[i + k]) v += 1 << k; s += v.toString(32); } return s; }
   function unpackRun(s, n) { var out = []; for (var i = 0; i < n; i++) out.push(!!(parseInt(s.charAt(Math.floor(i / 5)) || "0", 32) & (1 << i % 5))); return out; }
 
@@ -2726,9 +2755,8 @@
   function backBtn(name, fn) { return h("button", { class: "btn small back", type: "button", onclick: fn }, icon("left"), name); }
 
   function viewRead(p) {
-    var bl = C.blocks(p.text), steps = [], body = h("div", { class: "editor read" }), name = p.title || "這一頁";
-    bl.forEach(function (b) { if (b.k === "steps") steps = steps.concat(b.items); });
-    var n = Math.min(steps.length, 200), on = unpackRun(readRun(p.id, n).on, n), at = 0, items = [], pop = -1;
+    var bl = C.blocks(p.text), body = h("div", { class: "editor read" }), name = p.title || "這一頁";
+    var n = Math.min(stepsOf(bl).length, 200), on = unpackRun(readRun(p.id, n).on, n), at = 0, items = [], pop = -1;
     var bar = h("div", { class: "run", role: "status" });
     function paintBar() {
       var k = on.filter(Boolean).length;
@@ -2736,9 +2764,9 @@
       bar.hidden = !n;
       bar.classList.toggle("going", k > 0);
       if (!n) return;
-      var grid = X.chain(on, Math.min(560, root.innerWidth - 84), pop), art = crystal(grid.list, grid.w, grid.h, isGem() ? "mid" : "flat"), nextAt = k ? on.indexOf(false) : -1;
+      var next = nextStep(on), grid = X.chain(on, Math.min(560, root.innerWidth - 84), pop, next), art = crystal(grid.list, grid.w, grid.h, isGem() ? "mid" : "flat");
       art.setAttribute("width", grid.w); art.setAttribute("height", grid.h);
-      items.forEach(function (li, i) { li.classList.toggle("next", i === nextAt); });
+      items.forEach(function (li, i) { li.classList.toggle("next", k > 0 && i === next); });
       add(bar, [h("div", { class: "run-art" }, art), h("div", { class: "run-line" }, h("span", { text: k === 0 ? n + " 個步驟，做完一步點一下" : k === n ? "全部做完了" : "做到 " + k + "／" + n }),
         k ? h("button", { class: "btn small", type: "button", text: "從頭", onclick: function () { on = on.map(function () { return false; }); writeRun(p.id, n, ""); render(true); } }) : null,
         k ? h("button", { class: "btn small" + (k === n ? " primary" : ""), type: "button", text: "記進日誌", onclick: function () {
@@ -2755,7 +2783,7 @@
       else if (b.k === "steps") add(body, h("ol", { class: "steps-list" }, b.items.map(function (t, k) {
         var i = at++, li = h("li"), btn = h("button", { class: "step-no", type: "button", role: "checkbox", "aria-label": "第 " + (k + 1) + " 步：" + t.slice(0, 60) }, h("b", { text: String(k + 1) }), svg("check"));
         function paint() { li.className = on[i] ? "on" : ""; btn.setAttribute("aria-checked", on[i] ? "true" : "false"); }
-        function flip() { if (i >= n) return; on[i] = !on[i]; pop = on[i] ? i : -1; T.tick(); writeRun(p.id, n, packRun(on)); paint(); paintBar(); if (on.every(Boolean)) burst(); }
+        function flip() { if (i >= n) return; on[i] = !on[i]; pop = on[i] ? i : -1; T.tick(); writeRun(p.id, n, packRun(on)); paint(); paintBar(); stepTicked(p.id, i); if (on.every(Boolean)) burst(); }
         btn.addEventListener("click", function (e) { e.stopPropagation(); flip(); });
         li.addEventListener("click", flip);
         add(li, [btn, h("div", null, rich(t), countChips(p.id, i, t))]);
@@ -2810,9 +2838,30 @@
     if (same && same.end > Date.now()) { openCount(same); return; }
     if (same) l.splice(l.indexOf(same), 1);
     if (l.length >= COUNTS) { toast("一次最多三個倒數，先停掉一個"); return; }
-    l.push({ page: page, secs: secs, end: Date.now() + secs * 1000, step: step, name: text.replace(/[|\s]+/g, " ").trim().slice(0, 36) });
+    l.push({ page: page, secs: secs, end: Date.now() + secs * 1000, step: step, name: countName(text) });
     T.tick(); wakeSound(); keepCounts(); beat();
   }
+  function countName(text) { return text.replace(/[|\s]+/g, " ").trim().slice(0, 36); }
+  /** 倒數的那一步，現在能不能打勾：→ { n, on, more 後面還有沒有 }；那一頁拿掉了、那一步改過了、已經打勾了 → null。 */
+  function stepAt(c) {
+    var p = S.map[c.page], all = p && !p.x ? stepsOf(C.blocks(p.text)) : [], n = Math.min(all.length, 200), on;
+    if (c.step >= n || countName(all[c.step]) !== c.name) return null;
+    on = unpackRun(readRun(c.page, n).on, n);
+    return on[c.step] ? null : { n: n, on: on, more: on.some(function (x, i) { return !x && i !== c.step; }) };
+  }
+  /** 時間到了按「做完，下一步」：那一步打勾、不再響，捲到下一步（別頁的話先過去）。下一步有寫時間也不自己開始：東西通常還沒放好。 */
+  function stepDone(c) {
+    var s = stepAt(c);
+    stopCount(c);
+    if (!s) return;
+    s.on[c.step] = true; writeRun(c.page, s.n, packRun(s.on)); T.tick();
+    if (state.pageId === c.page) flushEditor();
+    state.pageEdit = ""; hit = s.more ? ".steps-list li.next" : ".run";
+    go("#/book/" + c.page);
+    if (!s.more) burst();
+  }
+  /** 自己把那一步打勾了：時間已經到的那一個就收起來，不用再按「知道了」。 */
+  function stepTicked(page, i) { countsOf().filter(function (c) { return c.done && c.page === page && c.step === i; }).forEach(stopCount); }
   function moreCount(c) { c.end = Math.max(c.end, Date.now()) + 60000; c.done = false; wakeSound(); keepCounts(); beat(); }
   function stopCount(c) { var l = countsOf(), i = l.indexOf(c); if (i >= 0) l.splice(i, 1); keepCounts(); beat(); }
   function wakeSound() {                                       // 聲音要在點下去的那一刻打開，之後才響得了
@@ -2856,7 +2905,7 @@
     if (l.length) beatTimer = root.setTimeout(beat, next);
   }
   function paintCounts(now) {
-    var l = countsOf(), here = state.pageId, key = l.map(function (c) { return c.page + c.step + "." + c.secs + (c.done ? "!" : c.page === here ? "-" : ""); }).join();
+    var l = countsOf(), here = state.pageId, key = l.map(function (c) { c.can = c.done ? stepAt(c) : null; return c.page + c.step + "." + c.secs + (c.can ? c.can.more ? "!+" : "!=" : c.done ? "!" : c.page === here ? "-" : ""); }).join();
     if (!$counts) { if (!l.length) return; $counts = h("div", { class: "timers", role: "region", "aria-label": "倒數" }); doc.body.appendChild($counts); }
     $counts.hidden = !l.length;                                // 先露出來才量得到多高
     $counts.classList.toggle("right", $fab.hidden);            // 沒有「＋」的頁面靠右：左邊是步驟的字
@@ -2866,7 +2915,8 @@
       $counts.classList.toggle("loud", l.some(function (c) { return c.done; }));
       l.forEach(function (c) {
         add($counts, c.done ? h("div", { class: "timer done", role: "alert" }, h("div", { class: "timer-say" }, h("b", { text: "時間到" }, h("i", { class: "late-by", "aria-hidden": "true" })), h("span", { text: c.name })),
-            h("button", { class: "btn small", type: "button", text: "再 1 分鐘", onclick: function () { moreCount(c); } }), h("button", { class: "btn small primary", type: "button", text: "知道了", onclick: function () { stopCount(c); } }))
+            h("div", { class: "timer-acts" }, h("button", { class: "btn small", type: "button", text: "再 1 分鐘", onclick: function () { moreCount(c); } }), h("button", { class: "btn small" + (c.can ? "" : " primary"), type: "button", text: "知道了", onclick: function () { stopCount(c); } }),
+              c.can ? h("button", { class: "btn small primary", type: "button", "data-next": "1", text: c.can.more ? "做完，下一步" : "做完了", onclick: function () { stepDone(c); } }) : null))
           : h("button", { class: "timer", type: "button", onclick: function () { openCount(c); } }, h("i", { class: "timer-ring", "aria-hidden": "true" }), h("span", { class: "sr", text: "正在倒數 " }), h("b"),
             h("span", { class: c.page === here ? "sr" : "", text: c.name })));         // 就在那一頁：步驟上看得到是哪一步，不用再寫一次擋住字
       });
@@ -3018,7 +3068,7 @@
       editor.id = made.id;
       save([made]);
       if (/^#\/book\/new/.test(root.location.hash)) state.pageId = state.pageEdit = made.id;                 // 已經按去別頁了：只存，不把網址拉回來
-      if (state.pageId === made.id) try { root.history.replaceState(null, "", "#/book/" + made.id); } catch (e) { /* 網址沒換也沒關係 */ }
+      if (state.pageId === made.id) rename("#/book/" + made.id);
       editor.onCreated();
     }
     editor.say("已儲存");
@@ -3085,7 +3135,7 @@
           here.id = next.id;
           if (editor === here) {
             state.pageId = state.pageEdit = next.id;
-            try { root.history.replaceState(null, "", "#/book/" + next.id); } catch (e) { /* 網址沒換也沒關係 */ }
+            rename("#/book/" + next.id);
             here.onCreated();
           }
         }
@@ -3381,18 +3431,18 @@
   // 只留在這台裝置（和偏好放在一起）：不同步、不進備份檔。照片和檔案還沒存，留不住。上鎖的空間打的字不經過這裡。
   var TYPED = ["note", "todo", "listTodo", "quickText", "dump"], half = "", halfTimer = 0;
   function keepHalf() {
-    var o = { at: S.today(), quick: draft.quick, noteKind: draft.noteKind }, any = !!draft.edit;
+    var o = { at: S.today(), quick: draft.quick, noteKind: draft.noteKind }, any = Object.keys(draft.edits).length > 0;
     root.clearTimeout(halfTimer); halfTimer = 0;
     if (S.demo) return;
     TYPED.forEach(function (k) { if (String(draft[k] || "").trim()) { o[k] = draft[k]; any = true; } });
-    if (draft.edit) o.edit = draft.edit;
+    if (any) o.edits = draft.edits;
     o = any ? JSON.stringify(o) : "";
     if (o !== half) { half = o; S.setPref("draft", o); }
   }
   function halfSoon() { if (!halfTimer) halfTimer = root.setTimeout(keepHalf, 1500); }
   /** 打開時放回去 → [是什麼, 打開它的動作]；沒有、放太久（兩週）→ null。 */
   function takeHalf() {
-    var o = null, e;
+    var o = null, e, last = "";
     if (S.demo) return null;
     half = S.getPref("draft", "");
     try { o = half ? JSON.parse(half) : null; } catch (x) { /* 沒寫完整的不要 */ }
@@ -3400,9 +3450,12 @@
     TYPED.forEach(function (k) { if (typeof o[k] === "string") draft[k] = o[k].slice(0, C.MAX.text); });
     if (/^(todo|note|event)$/.test(o.quick)) draft.quick = o.quick;
     if (C.KINDS.some(function (k) { return k.id === o.noteKind; })) draft.noteKind = o.noteKind;
-    e = o.edit;
-    if (e && typeof e.text === "string" && S.map[e.id] && !S.map[e.id].x && C.verOf(S.map[e.id]) === e.v) draft.edit = { id: e.id, v: e.v, text: e.text.slice(0, C.MAX.text) };
-    if (draft.edit) return ["改到一半的日誌", function () { openNote(draft.edit ? draft.edit.id : ""); }];
+    e = o.edits && typeof o.edits === "object" ? o.edits : {};
+    Object.keys(e).forEach(function (id) {
+      var n = S.map[id], x = e[id];
+      if (n && !n.x && n.t === "note" && x && typeof x.text === "string" && x.v === C.verOf(n)) { draft.edits[id] = { v: x.v, text: x.text.slice(0, C.MAX.text) }; last = id; }
+    });
+    if (last) return ["改到一半的日誌", function () { openNote(last); }];
     if (draft.note.trim()) return ["寫到一半的日誌", function () { go("#/day"); root.setTimeout(function () { var el = $main.querySelector('[data-keep="day-note"]'); if (el) { el.focus(); el.scrollIntoView({ block: "center" }); } }, 80); }];
     if (draft.quickText.trim()) return ["打到一半的", function () { openQuick(); }];
     if (draft.dump.trim()) return ["一次記好幾件打到一半的", openDump];
@@ -5954,6 +6007,8 @@
   }
 
   function onRoute() {
+    if (walkedBack()) return;
+    shown = root.location.hash || "#/day";
     if (!state.pageId) scrolls[state.view] = root.scrollY;
     flushEditor();
     flushPlan();
@@ -5987,6 +6042,7 @@
     S.go = null;
     applyTheme();                                              // Yeep Hub 的深淺色可能剛換
     if (!g) return;
+    if ($layer.firstChild && changed()) { toast("這裡改到一半，先不換頁。存好再從 Yeep Hub 按一次"); return; }
     if (g.new === "todo") openQuick("todo");
     else if (g.date && C.isYmd(g.date)) go("#/day/" + g.date);
     else if (g.tag) goTag(String(g.tag).slice(0, 30));
@@ -6102,6 +6158,7 @@
       S.onChange(onData);
       greet();
       var left = takeHalf();
+      rename();
       route();
       render(false);
       renderTip();

@@ -555,9 +555,10 @@ button.timer:active { transform: var(--press); }
 .timer b { flex: none; font: 700 17px/1.2 var(--num); font-variant-numeric: tabular-nums; }
 .timer > span, .timer-say span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
 .timer-ring { flex: none; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle, var(--sheet) 56%, transparent 58%), conic-gradient(var(--margin) calc(var(--p, 0) * 1deg), var(--rule) 0); }
-.timer.done { width: 100%; padding: 8px 10px 8px 16px; border-color: var(--margin); border-width: 2px; animation: timer-in .5s cubic-bezier(.3, 1.7, .5, 1); }
-.timer.done .btn { flex: none; }
-.timer-say { flex: 1 1 0; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
+.timer.done { width: 100%; flex-wrap: wrap; gap: 6px 9px; padding: 9px 12px 10px 16px; border-color: var(--margin); border-width: 2px; animation: timer-in .5s cubic-bezier(.3, 1.7, .5, 1); }
+.timer-acts { flex: 1 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; }
+@media (max-width: 359px) { .timer-acts { gap: 6px; } .timer-acts .btn { padding: 0 9px; } }      /* 窄手機也排得成一行 */
+.timer-say { flex: 1 1 170px; min-width: 0; overflow: hidden; display: flex; flex-direction: column; }
 .timer.done b { color: var(--margin-ink); white-space: nowrap; }
 .late-by { font: 600 13px/1 var(--num); font-variant-numeric: tabular-nums; }
 @keyframes timer-in { from { transform: scale(.9, .8); } }
