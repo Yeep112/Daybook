@@ -23,6 +23,7 @@
 """
 from __future__ import annotations
 
+import datetime
 import glob
 import hashlib
 import json
@@ -35,7 +36,7 @@ import time
 
 from . import files
 
-FORMAT = 10                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）
+FORMAT = 11                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
@@ -165,6 +166,14 @@ def _fix(f):
     return out
 
 
+def _wd(raw, date):
+    """每週哪幾天（"135"＝一、三、五）→ 排好、不重複；和那一天的星期幾一樣就不用記。和 core.js 的 cleanWd 一樣。"""
+    if not isinstance(raw, str) or not re.match(r"^[1-7]{1,20}\Z", raw):
+        return ""
+    s = "".join(c for c in "1234567" if c in raw)
+    return "" if s == str(datetime.date.fromisoformat(date).isoweekday()) else s
+
+
 def clean(raw):
     """檔案裡、畫面送來的一個項目 → 整理好的 dict；看不懂的回 None。畫面那邊（core.js 的 clean）會再整理一次。"""
     if not isinstance(raw, dict):
@@ -189,6 +198,12 @@ def clean(raw):
         done = bool(raw.get("done"))
         out.update(text=text, date=date, done=done, doneOn=(_ymd(raw.get("doneOn")) or date) if done else "",
                    rep=raw.get("rep") if date and raw.get("rep") in REPS else "", tags=tags)
+        if out["rep"] == "week":
+            wd = _wd(raw.get("wd"), date)
+            if wd:
+                out["wd"] = wd
+            if type(raw.get("ev")) is int and raw["ev"] == 2:
+                out["ev"] = 2
         if isinstance(raw.get("src"), str) and _ID.match(raw["src"]):
             out["src"] = raw["src"]
         if date and isinstance(raw.get("at"), str) and _HM.match(raw["at"]):

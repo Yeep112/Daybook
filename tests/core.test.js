@@ -782,13 +782,13 @@ test("Word 檔解得開；壞的、太大的不會卡住", { skip: typeof Decomp
 });
 require("./paper.test.js");                                 // 文獻（讀 PDF、引用資料）：收更新和雲端跑這個檔時一起跑
 
-test("一次記好幾件：時間寫前面、後面都認得，「每週一三五」分成三項，看不懂的字一個都不少", () => {
+test("一次記好幾件：時間寫前面、後面都認得，「每週一三五」是一項，看不懂的字一個都不少", () => {
   const T = "2036-03-12";                                     // 星期三
   const f = (x) => C.readDump(x, T).map((r) => [r.text, r.date, r.at, r.rep]);
   assert.deepEqual(f("看牙醫 週二 16:00"), [["看牙醫", "2036-03-18", "16:00", ""]]);
   assert.deepEqual(f("週二 16:00 看牙醫"), f("看牙醫 週二 16:00"), "寫前面、寫後面一樣");
   assert.deepEqual(f("交 報告 給 老師 明天 下午3點"), [["交 報告 給 老師", "2036-03-13", "15:00", ""]]);
-  assert.deepEqual(f("每週一三五 7:00 運動"), [["運動", "2036-03-17", "07:00", "week"], ["運動", "2036-03-12", "07:00", "week"], ["運動", "2036-03-14", "07:00", "week"]]);
+  assert.deepEqual(C.readDump("每週一三五 7:00 運動", T).map((r) => [r.text, r.date, r.at, r.rep, r.wd]), [["運動", "2036-03-12", "07:00", "week", "135"]]);
   assert.deepEqual(f("運動 每週一、三、五 7:00"), f("每週一三五 7:00 運動"));
   assert.deepEqual(f("買牛奶\n\n  - 訂機票\n2. 回信\n☐ 換電池"), [["買牛奶", "", "", ""], ["訂機票", "", "", ""], ["回信", "", "", ""], ["換電池", "", "", ""]]);
   const rent = C.readDump("每月5號 繳房租 12,000 元", T)[0];
@@ -840,4 +840,48 @@ test("同一天照時間排、釘在最上面的、每週重複的只搬這一�
   assert.equal(w.from, "2036-03-10");
   assert.deepEqual(w.days.map((d) => d.open.length), [0, 0, 2, 0, 1, 1, 0]);
   assert.deepEqual([w.late.map((x) => x.text), w.someday.map((x) => x.text)], [["上週的"], ["哪天都行"]]);
+});
+
+test("每週好幾天、每兩週：下一次、搬這一次、跳過、預先看得到，看不懂的不猜", () => {
+  const T = "2036-03-12";                                     // 星期三
+  const say = (x) => { const r = C.readTodo(x, T); return r && [r.text, r.date.slice(5), r.at, C.repText(r)]; };
+  assert.deepEqual(say("每週一三五 運動"), ["運動", "03-12", "", "每週一、三、五"]);      // v0.42.0 以前會變成每週一的「三五 運動」
+  assert.deepEqual(say("每週一到五 7:00 起床"), ["起床", "03-12", "07:00", "每週一到五"]);
+  assert.deepEqual(say("隔週五 補液氮"), ["補液氮", "03-14", "", "每兩週五"]);
+  assert.deepEqual(say("每兩週一三 量測"), ["量測", "03-12", "", "每兩週一、三"]);
+  assert.deepEqual(say("每週二 14:00 組會"), ["組會", "03-18", "14:00", "每週"]);
+  for (const x of ["每週三天運動", "每週一二次 打掃", "每週末 洗車", "每週的報告", "每週一的會議紀錄", "隔壁的人", "每隔一天 澆花", "每週天氣報告"]) assert.equal(C.readTodo(x, T), null, x);
+
+  let k = 0; const ctx = (today) => ({ now: 1000 + ++k, dev: "a", today: today || T });
+  const run = (f, days) => {                                   // 一直做完，看排到哪幾天
+    const map = {}, it = C.makeTodo(f, ctx()), out = []; map[it.id] = it;
+    let cur = it;
+    for (let i = 0; i < days; i++) { const l = C.toggleTodo(map, cur.id, ctx(cur.date)); l.forEach((x) => { map[x.id] = x; }); cur = l[1]; out.push(cur.date.slice(5)); }
+    return out;
+  };
+  assert.deepEqual(run({ text: "運動", date: T, rep: "week", wd: "135" }, 4), ["03-14", "03-17", "03-19", "03-21"]);
+  assert.deepEqual(run({ text: "液氮", date: T, rep: "week", ev: 2 }, 3), ["03-26", "04-09", "04-23"]);
+  assert.deepEqual(run({ text: "量測", date: T, rep: "week", ev: 2, wd: "13" }, 4), ["03-24", "03-26", "04-07", "04-09"]);
+  assert.deepEqual(run({ text: "一般", date: T, rep: "week" }, 2), ["03-19", "03-26"]);
+
+  const gym = C.makeTodo({ text: "運動", date: T, rep: "week", wd: "135", at: "07:00" }, ctx()), map = { [gym.id]: gym };
+  const moved = C.moveTodo(map, gym.id, "2036-03-13", ctx());
+  assert.deepEqual(moved.map((x) => [x.date.slice(5), x.rep, x.wd]), [["03-13", "", undefined], ["03-14", "week", "135"]]);
+  const skip = C.skipTodo(map, gym.id, ctx());
+  assert.deepEqual([skip.length, skip[0].id === gym.id, skip[0].date, skip[0].done, skip[0].wd], [1, true, "2036-03-14", false, "135"]);
+  const lateSkip = C.skipTodo(map, gym.id, ctx("2036-04-02"));  // 三週沒打開：跳到今天之後的下一次，不會補一堆
+  assert.equal(lateSkip[0].date, "2036-04-04");
+  const rent = C.makeTodo({ text: "房租", date: "2036-03-15", rep: "month", fix: { day: 15, mon: "2036-03", grp: "pay" } }, ctx());
+  assert.deepEqual(C.skipTodo({ [rent.id]: rent }, rent.id, ctx()).map((x) => [x.date, x.fix.mon]), [["2036-04-15", "2036-04"]]);
+  assert.deepEqual(C.skipTodo({ a: C.makeTodo({ text: "一次的", date: T }, ctx()) }, "a", ctx()), []);
+
+  assert.deepEqual(C.comingDates(gym, "2036-03-10", "2036-03-23").map((d) => d.slice(5)), ["03-14", "03-17", "03-19", "03-21"]);
+  assert.deepEqual(C.comingDates(C.makeTodo({ text: "每天", date: T, rep: "day" }, ctx()), T, "2036-03-20"), []);
+  // 亂數：預先列的和真的一次一次做完排出來的一樣
+  let seed = 5; const rnd = (n) => (seed = (seed * 1103515245 + 12345) & 0x7fffffff) % n;
+  for (let i = 0; i < 300; i++) {
+    const f = { text: "x", date: C.addDays(T, rnd(9)), rep: "week", wd: Array.from({ length: rnd(5) }, () => 1 + rnd(7)).join(""), ev: rnd(2) ? 2 : undefined };
+    const it = C.makeTodo(f, ctx()), want = run(f, 5), got = C.comingDates(it, it.date, C.addDays(it.date, 200)).slice(0, 5).map((d) => d.slice(5));
+    assert.deepEqual(got, want, JSON.stringify(f));
+  }
 });

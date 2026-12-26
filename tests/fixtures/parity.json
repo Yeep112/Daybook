@@ -2098,6 +2098,140 @@
     "rep": "",
     "tags": []
    }
+  },
+  {
+   "name": "每週一三五",
+   "raw": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "運動",
+    "date": "2036-03-12",
+    "rep": "week",
+    "wd": "5313"
+   },
+   "expect": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "運動",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "week",
+    "tags": [],
+    "wd": "135"
+   }
+  },
+  {
+   "name": "只有自己那一天就不用記",
+   "raw": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "運動",
+    "date": "2036-03-12",
+    "rep": "week",
+    "wd": "3"
+   },
+   "expect": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "運動",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "week",
+    "tags": []
+   }
+  },
+  {
+   "name": "每兩週",
+   "raw": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "運動",
+    "date": "2036-03-12",
+    "rep": "week",
+    "ev": 2
+   },
+   "expect": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "運動",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "week",
+    "tags": [],
+    "ev": 2
+   }
+  },
+  {
+   "name": "看不懂的星期幾、幾週",
+   "raw": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "運動",
+    "date": "2036-03-12",
+    "rep": "week",
+    "wd": "18",
+    "ev": 3
+   },
+   "expect": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "運動",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "week",
+    "tags": []
+   }
+  },
+  {
+   "name": "不是每週的不留星期幾",
+   "raw": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "運動",
+    "date": "2036-03-12",
+    "rep": "day",
+    "wd": "135",
+    "ev": 2
+   },
+   "expect": {
+    "id": "aaaaaaaa9002",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "運動",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "day",
+    "tags": []
+   }
   }
  ],
  "merges": [

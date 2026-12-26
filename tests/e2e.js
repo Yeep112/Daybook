@@ -317,7 +317,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 10]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 11]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -1092,7 +1092,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [10, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [11, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1377,16 +1377,16 @@ async function dumpFlow(kind, browser, base) {
     ok(label + "：沒打字時不能按記下來", await page.isDisabled("[data-dump-save]"));
     const lines = ["看牙醫 週五 16:00", "每週一三 7:00 運動", "買牛奶", "- 明天 回信", "這行不要"];
     await page.fill("[data-dump]", lines.join("\n"));
-    await until(page, () => document.querySelectorAll(".dump-row").length === 6);
-    eq(label + "：馬上看到每一件排在什麼時候", await rows(), [["todo", "看牙醫", "後天 16:00"], ["todo", "運動", "每週一 07:00"], ["todo", "運動", "每週三 07:00"], ["todo", "買牛奶", "沒排日期"], ["todo", "回信", "明天"], ["todo", "這行不要", "沒排日期"]]);
+    await until(page, () => document.querySelectorAll(".dump-row").length === 5);
+    eq(label + "：馬上看到每一件排在什麼時候", await rows(), [["todo", "看牙醫", "後天 16:00"], ["todo", "運動", "每週一、三 07:00"], ["todo", "買牛奶", "沒排日期"], ["todo", "回信", "明天"], ["todo", "這行不要", "沒排日期"]]);
     eq(label + "：還沒按之前什麼都沒存", await all(), before);
     await page.click('.dump-row:has-text("買牛奶") .chip');            // 待辦 → 日誌（沒有行程的人看不到「行程」）
-    eq(label + "：點左邊換成日誌", (await rows())[3], ["note", "買牛奶", "今天的日誌"]);
+    eq(label + "：點左邊換成日誌", (await rows())[2], ["note", "買牛奶", "今天的日誌"]);
     await page.click('.dump-row:has-text("這行不要") .chip');
     await page.click('.dump-row:has-text("這行不要") .chip');
-    ok(label + "：不記的那一件不算", /記下這 5 件/.test(await page.textContent("[data-dump-save]")), await page.textContent("[data-dump-save]"));
+    ok(label + "：不記的那一件不算", /記下這 4 件/.test(await page.textContent("[data-dump-save]")), await page.textContent("[data-dump-save]"));
     await page.fill("[data-dump]", ["掃地"].concat(lines).join("\n"));   // 在最上面加一行：改過的種類還跟著原本那幾行
-    eq(label + "：上面多一行，改過的不會跑掉", (await rows()).map((r) => r[0]), ["todo", "todo", "todo", "todo", "note", "todo", "no"]);
+    eq(label + "：上面多一行，改過的不會跑掉", (await rows()).map((r) => r[0]), ["todo", "todo", "todo", "note", "todo", "no"]);
     eq(label + "：沒有超出畫面", await overflow(page), []);
     const tall = await page.$$eval(".dump-row", (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
     ok(label + "：一件一行，每一行一樣高", Math.max(...tall) - Math.min(...tall) <= 2 && Math.max(...tall) < 62, tall);
@@ -1399,8 +1399,8 @@ async function dumpFlow(kind, browser, base) {
     eq(label + "：關掉再打開，打的字還在", await page.inputValue("[data-dump]"), ["掃地"].concat(lines).join("\n"));
     for (const [text, times] of [["買牛奶", 1], ["這行不要", 2]]) for (let i = 0; i < times; i++) await page.click('.dump-row:has-text("' + text + '") .chip');
     await page.click("[data-dump-save]");
-    await until(page, () => DaybookStore.items().filter((x) => !x.x && x.text === "運動").length === 2);
-    const want = before.concat([["note", "買牛奶", "2036-03-12", "", ""], ["todo", "看牙醫", "2036-03-14", "16:00", ""], ["todo", "運動", "2036-03-12", "07:00", "week"], ["todo", "運動", "2036-03-17", "07:00", "week"], ["todo", "回信", "2036-03-13", "", ""], ["todo", "掃地", "", "", ""]]);
+    await until(page, () => DaybookStore.items().filter((x) => !x.x && x.text === "運動").length === 1);
+    const want = before.concat([["note", "買牛奶", "2036-03-12", "", ""], ["todo", "看牙醫", "2036-03-14", "16:00", ""], ["todo", "運動", "2036-03-12", "07:00", "week"], ["todo", "回信", "2036-03-13", "", ""], ["todo", "掃地", "", "", ""]]);
     const sort = (l) => l.map((x) => JSON.stringify(x)).sort();
     eq(label + "：一次全部記下來，日期時間都對", sort(await all()), sort(want));
     await page.click('#toast button:has-text("復原")');
@@ -1487,8 +1487,8 @@ async function planFlow(kind, browser, base) {
     ok(label + "：日期不會斷成兩行", await page.$$eval(".plan-day h2", (els) => els.filter((e) => e.offsetParent).every((e) => e.getBoundingClientRect().height < 40)));
     await shot(page, kind + "-排一週-" + size.name);
     // 真的拖：從一張卡片拖到一格。手指拖的是把手（事件自己送，走的是同一段程式）
-    const drag = (text, day, how) => page.evaluate(async ({ text, day, touch, how }) => {
-      const card = [...document.querySelectorAll(".plan-card")].find((c) => c.querySelector(".text").textContent === text), to = document.querySelector('.plan [data-day="' + day + '"]');
+    const drag = (text, day, how, what) => page.evaluate(async ({ text, day, touch, how, what }) => {
+      const card = [...document.querySelectorAll(what || ".plan-card")].find((c) => c.querySelector(".text").textContent === text), to = document.querySelector('.plan [data-day="' + day + '"]');
       const from = touch ? card.querySelector(".grip") : card;
       from.scrollIntoView({ block: "center" });
       const mid = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + Math.min(r.height / 2, 30)]; };
@@ -1496,7 +1496,7 @@ async function planFlow(kind, browser, base) {
       const a = mid(from);
       send(from, "pointerdown", a);
       send(document.body, "pointermove", [a[0] + 12, a[1] + 12]);
-      const seen = { ghost: !!document.querySelector(".plan-card.ghost") };
+      const seen = { ghost: !!document.querySelector(".ghost") };
       for (let i = 0; i < 400; i++) {                               // 目標不在畫面上：停在邊緣等它自己捲過來
         const b = mid(to), y = Math.max(20, Math.min(innerHeight - 20, b[1]));
         send(document.body, "pointermove", [b[0], y]);
@@ -1509,7 +1509,7 @@ async function planFlow(kind, browser, base) {
       else send(document.body, "pointerup", b);
       seen.left = document.querySelectorAll(".ghost, .lifted, .over").length;
       return seen;
-    }, { text, day, touch: size.touch, how });
+    }, { text, day, touch: size.touch, how, what });
     eq(label + "：拖的時候看得到、放開後收乾淨", await drag("寄出樣品", "2036-03-14"), { ghost: true, over: true, left: 0 });
     await until(page, () => DaybookStore.items().some((x) => x.text === "寄出樣品" && x.date === "2036-03-14" && x.at === "16:00"));
     eq(label + "：拖過去就改日期，時間不變", await col("2036-03-14"), ["寄出樣品"]);
@@ -1548,6 +1548,45 @@ async function planFlow(kind, browser, base) {
     await page.click('button[aria-label="下一週"]');
     await until(page, () => !!document.querySelector('.plan-board [data-day="2036-03-17"]'));      // 等畫面換好，不是等網址
     eq(label + "：下一週看得到搬過去的和下一次的", [await col("2036-03-17"), await col("2036-03-19")], [["上週沒做的"], ["換液氮"]]);
+    // v0.43.0：之後的重複先看得到、行程也能拖、每週哪幾天、這次跳過
+    await page.click('button[aria-label="上一週"]');
+    await until(page, () => !!document.querySelector('.plan-board [data-day="2036-03-12"]'));
+    await drag("編的聚餐", "2036-03-13", "", ".plan-event");
+    await until(page, () => DaybookStore.items().some((x) => x.t === "event" && x.date === "2036-03-13" && x.at === "18:30"));
+    ok(label + "：行程可以拖，時間不變", /行程搬到/.test(await page.textContent("#toast")));
+    ok(label + "：行程不能丟進沒排日期", !(await drag("編的聚餐", "", "", ".plan-event")).over);
+    await page.waitForTimeout(80);
+    await page.click('[data-day="2036-03-12"] .plan-card:has-text("整理桌面") .plan-text');
+    await page.click('.dialog button:has-text("打開來改")');
+    await page.waitForSelector(".dialog textarea");
+    await page.click('.dialog .chip:has-text("每週")');
+    await page.click('.dialog [data-wd="5"]');
+    await page.click('.dialog [data-wd="7"]');
+    eq(label + "：說清楚接下來是哪幾天", await page.textContent("[data-then]"), "這次 3/12（三），接下來 3/14（五）、3/16（日）、3/19（三）…");
+    await page.click('.dialog [data-ev="2"]');
+    eq(label + "：每兩週", await page.textContent("[data-then]"), "這次 3/12（三），接下來 3/14（五）、3/16（日）、3/26（三）…");
+    await page.click('.dialog [data-ev="1"]');
+    eq(label + "：選哪幾天的視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-每週哪幾天-" + size.name);
+    await page.click('.dialog button:has-text("儲存")');
+    await until(page, () => document.querySelectorAll(".plan-soon").length === 2);
+    eq(label + "：之後會出現的先看得到", await page.$$eval(".plan-soon", (els) => els.map((e) => e.closest("[data-day]").dataset.day + e.querySelector(".text").textContent)), ["2036-03-14整理桌面", "2036-03-16整理桌面"]);
+    await shot(page, kind + "-排一週之後的-" + size.name);
+    await page.click(".plan-soon");
+    await page.waitForSelector(".dialog [data-skip]");
+    eq(label + "：四顆按鈕的視窗沒有超出畫面", await overflow(page), []);
+    await page.$eval(".dialog [data-skip]", (b) => b.scrollIntoView({ block: "center" }));
+    await shot(page, kind + "-這次跳過-" + size.name);
+    await page.click(".dialog [data-skip]");
+    await until(page, () => DaybookStore.items().some((x) => x.text === "整理桌面" && x.date === "2036-03-14" && !x.done && x.wd === "357"));
+    eq(label + "：這次跳過：不算做完，排到下一次", await at("整理桌面"), [["2036-03-14", "week"]]);
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => DaybookStore.items().some((x) => x.text === "整理桌面" && x.date === "2036-03-12"));
+    await goto(page, base, "#/book");
+    const names = await page.$$eval(".cv-entry .title-line", (els) => els.map((e) => Math.round(e.getBoundingClientRect().height)));
+    ok(label + "：記事本最上面兩列的名字不會斷成兩行", names.length >= 2 && names.every((n) => n < 34), names);
+    await goto(page, base, "#/plan/2036-03-17");
+    await page.waitForSelector(".plan-board");
     await page.click('[data-week-tab="week"]');
     await until(page, () => !document.querySelector(".plan-board") && !!document.querySelector('[data-week-tab="week"][aria-pressed="true"]'));
     eq(label + "：回顧那一頁右邊的月曆回來", await page.evaluate(() => document.documentElement.classList.contains("wide-view")), false);

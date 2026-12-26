@@ -1279,8 +1279,8 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
 .plan .at { font: 600 13px/1.4 var(--num); color: var(--ink-2); font-variant-numeric: tabular-nums; }
 .plan-event { display: flex; flex-wrap: wrap; gap: 0 8px; margin-top: 6px; padding: 7px 10px; border-left: 3px solid var(--margin); border-radius: 4px; background: var(--wash); font-size: 14px; line-height: 1.45; }
 .plan-event .text { min-width: 0; overflow-wrap: anywhere; }
-.plan-card.lifted { opacity: .35; }
-.plan-card.ghost { position: fixed; z-index: 60; margin: 0; pointer-events: none; box-shadow: 0 8px 24px rgba(16, 22, 26, .28); }
+.plan-card.lifted, .plan-event.lifted { opacity: .35; }
+.plan-card.ghost, .plan-event.ghost { position: fixed; z-index: 60; margin: 0; pointer-events: none; box-shadow: 0 8px 24px rgba(16, 22, 26, .28); }
 html.plan-dragging, html.plan-dragging * { cursor: grabbing !important; }
 html.plan-dragging :is(.toast, .nav, .fab) { pointer-events: none; opacity: .25; }      /* 拖的時候不能擋住底下的那一天 */
 @media (max-width: 999px) { .plan-day.bare { display: none; } }      /* 上下排時，過去而且沒東西的日子先不列：今天才不會被擠到很下面 */
@@ -1300,3 +1300,19 @@ html.plan-dragging :is(.toast, .nav, .fab) { pointer-events: none; opacity: .25;
   html.wide-view .side { display: none; }
   .sheet-plan { max-width: 1320px; }
 }
+
+/* v0.43.0：每週哪幾天、之後的重複、行程的把手；記事本最上面兩列在手機上改成上下排 */
+.week-box { display: grid; gap: 8px; margin-top: 8px; }
+.week-box:empty { display: none; }
+.week-box .days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; max-width: 420px; }
+.week-box .days .chip { min-width: 0; min-height: 42px; padding: 0; justify-content: center; text-align: center; }
+.plan-event { align-items: flex-start; }
+.plan-event.mine { cursor: pointer; }
+.plan-event .grip { width: 26px; height: 24px; padding: 4px 4px 4px 0; margin: -2px 0 -2px -4px; }
+.plan-event .grip svg { width: 18px; height: 18px; }
+.plan-soon { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 6px; margin-top: 6px; padding: 5px 10px; border: 1px dashed var(--rule); border-radius: 10px; font-size: 13px; line-height: 1.45; color: var(--ink-2); cursor: pointer; }
+.plan-soon svg { width: 13px; height: 13px; align-self: center; }
+.plan-soon .text { min-width: 0; overflow-wrap: anywhere; }
+@media (min-width: 1000px) { .plan-event.mine { cursor: grab; } .plan-event .grip { display: none; } }
+@media (max-width: 520px) { .row.cv-entry .body { display: grid; gap: 1px; } .row.cv-entry .body > :not(.title-line) { margin-left: 0; font-size: 14px; color: var(--ink-2); } }
+.plan-tray-list > p { grid-column: 1 / -1; }

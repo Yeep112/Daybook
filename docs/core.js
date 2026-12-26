@@ -22,7 +22,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 10;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）
+  var FORMAT = 11;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）
   var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -198,6 +198,21 @@
     return "";
   }
 
+  /** 星期幾：1＝星期一 … 7＝星期日。 */
+  function dow(d) { return parseYmd(d).getDay() || 7; }
+  /** 每週哪幾天（"135"＝一、三、五）→ 排好、不重複；和那一天的星期幾一樣就不用記（＝普通的每週）。 */
+  function cleanWd(raw, date) {
+    if (typeof raw !== "string" || !/^[1-7]{1,20}$/.test(raw)) return "";
+    var s = "1234567".split("").filter(function (c) { return raw.indexOf(c) >= 0; }).join("");
+    return s === String(dow(date)) ? "" : s;
+  }
+  /** 重複的說法：「每天」「每週」「每週一、三、五」「每兩週三」。每月的由畫面自己寫（要看幾號）。 */
+  function repText(it) {
+    if (it.rep !== "week") return repName(it.rep);
+    var d = it.wd || (it.ev === 2 ? String(dow(it.date)) : ""), name = function (c) { return WEEKDAYS[+c % 7]; };
+    return (it.ev === 2 ? "每兩週" : "每週") + (d.length > 2 && "1234567".indexOf(d) >= 0 ? name(d[0]) + "到" + name(d[d.length - 1]) : d.split("").map(name).join("、"));
+  }
+
   // ---------------------------------------------------------------- 檢查、整理一個項目
   function okId(v) { return typeof v === "string" && /^[a-z0-9]{8,32}$/.test(v); }
 
@@ -264,6 +279,11 @@
       o.done = !!raw.done;
       o.doneOn = o.done ? (isYmd(raw.doneOn) ? raw.doneOn : (o.date || ymd(new Date(o.u)))) : "";
       o.rep = o.date && (raw.rep === "day" || raw.rep === "week" || raw.rep === "month") ? raw.rep : "";
+      if (o.rep === "week") {
+        var wd = cleanWd(raw.wd, o.date);
+        if (wd) o.wd = wd;
+        if (raw.ev === 2) o.ev = 2;
+      }
       if (okId(raw.src)) o.src = raw.src;
       if (o.date && isHm(raw.at)) o.at = raw.at;
       if (o.date && isYmd(raw.top)) o.top = raw.top;                                               // 釘在哪一天的最上面（「最重要的」）：過了那天自然就不算，不用清
@@ -345,7 +365,7 @@
   function makeTodo(f, ctx) {
     var date = isYmd(f.date) ? f.date : "";
     return clean(stamp({ id: f.id || newId(), t: "todo", c: ctx.now, text: f.text, date: date, done: false,
-                         rep: f.rep || "", src: f.src, at: f.at, fix: f.fix || (f.rep === "month" && date ? fixOf(date) : undefined) }, null, ctx));
+                         rep: f.rep || "", wd: f.wd, ev: f.ev, src: f.src, at: f.at, fix: f.fix || (f.rep === "month" && date ? fixOf(date) : undefined) }, null, ctx));
   }
 
   function makeNote(f, ctx) {
@@ -381,19 +401,47 @@
    * （以前直接改日期，會把以後每一週都搬走）。每天、每月固定的照舊只改日期（每月幾號記在 fix，不受影響）。date 空的＝沒排日期，重複的不能這樣搬。
    */
   function moveTodo(map, id, date, ctx) {
-    var it = map[id], out, nd, nid, prev, nt;
+    var it = map[id], out;
     if (!it || it.x || it.t !== "todo" || it.done || it.date === date || (!date && it.rep)) return [];
     if (it.rep !== "week") return [edit(it, { date: date }, ctx)];
-    if (weekday(it.date) === weekday(date)) return [edit(it, { date: date }, ctx)];      // 還是同一個星期幾：整串往後
+    if (!it.wd && weekday(it.date) === weekday(date)) return [edit(it, { date: date }, ctx)];      // 還是同一個星期幾：整串往後
     out = [edit(it, { date: date, rep: "" }, ctx)];
-    nd = nextDate(it.date, "week", ctx.today);
-    nid = derivedId(it.id + ":" + nd);
-    prev = map[nid];
-    if (!prev || prev.x) {
-      nt = makeTodo({ id: nid, text: it.text, date: nd, rep: "week", src: it.id, at: it.at }, ctx);
-      if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
-      nt.c = nt.u;
-      out.push(nt);
+    makeNext(map, it, ctx, out);
+    return out;
+  }
+
+  /** 下一次：{ date, fix }。每月固定的照每月幾號，其他的照星期幾。 */
+  function nextOf(it, today) {
+    var nf = it.rep === "month" ? nextFix(it, today) : null;
+    return { date: nf ? monthDay(nf.mon, nf.day) : nextDate(it.date, it.rep, today, it), fix: nf || undefined };
+  }
+  /** 把下一次排出來放進 out。已經有了（別台裝置先做）就不再產生；被拿掉過的重新放回來。 */
+  function makeNext(map, it, ctx, out) {
+    var n = nextOf(it, ctx.today), nid = derivedId(it.id + ":" + n.date), prev = map[nid], nt;
+    if (prev && !prev.x) return;
+    nt = makeTodo({ id: nid, text: it.text, date: n.date, rep: it.rep, wd: it.wd, ev: it.ev, src: it.id, at: it.at, fix: n.fix }, ctx);
+    if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
+    nt.c = nt.u;
+    out.push(nt);
+  }
+
+  /** 這次跳過（v0.43.0）：不算做完，直接排到下一次。 */
+  function skipTodo(map, id, ctx) {
+    var it = map[id], n;
+    if (!it || it.x || it.t !== "todo" || it.done || !it.rep || !it.date) return [];
+    n = nextOf(it, ctx.today);
+    return [edit(it, { date: n.date, fix: n.fix, top: "" }, ctx)];
+  }
+
+  /** 照現在的設定，from～to 之間還會出現哪幾天（這一項自己的那天不算；每天的不列）。只拿來顯示，不會先排出來。 */
+  function comingDates(it, from, to) {
+    var out = [], d = it.date, k = 0, x = it, n;
+    if (it.done || !d || (it.rep !== "week" && it.rep !== "month")) return out;
+    while (k++ < 400) {
+      n = nextOf(x, d); d = n.date;
+      if (d > to) break;
+      if (d >= from) out.push(d);
+      x = { date: d, rep: it.rep, wd: it.wd || (it.rep === "week" ? String(dow(it.date)) : ""), ev: it.ev, fix: n.fix };
     }
     return out;
   }
@@ -401,22 +449,30 @@
   /** 排一週（v0.42.0）：七天各自還沒做的、做完幾項、行程；更早沒做的；沒排日期的。more：Tallomi 的行程。 */
   function weekPlan(items, date, today, more) {
     var w = weekOf(date), out = { from: w.from, to: w.to, days: [], late: [], someday: [] }, at = {}, i;
-    for (i = 0; i < 7; i++) { var d = addDays(w.from, i); out.days.push(at[d] = { date: d, open: [], done: 0, events: dayEvents(items, more, d) }); }
+    for (i = 0; i < 7; i++) { var d = addDays(w.from, i); out.days.push(at[d] = { date: d, open: [], soon: [], done: 0, events: dayEvents(items, more, d) }); }
     items.forEach(function (it) {
       if (it.t !== "todo") return;
       if (it.done) { if (at[it.doneOn]) at[it.doneOn].done++; }
       else if (!it.date) out.someday.push(it);
       else if (at[it.date]) at[it.date].open.push(it);
       else if (it.date < today && it.date < w.from) out.late.push(it);
+      if (!it.done && it.rep) comingDates(it, w.from > today ? w.from : addDays(today, 1), w.to).forEach(function (d) { at[d].soon.push(it); });
     });
-    out.days.forEach(function (d) { d.open.sort(byAt); });
+    out.days.forEach(function (d) { d.open.sort(byAt); d.soon.sort(byAt); });
     out.late.sort(byDateThenCreated); out.someday.sort(byCreated);
     return out;
   }
 
   /** 重複的待辦下一次是哪天：一定在今天之後（逾期好幾天才打勾，不會一次冒出好幾項）。 */
-  function nextDate(date, rep, today) {
-    var d = date, k = 0;
+  function nextDate(date, rep, today, o) {
+    var d = date, k = 0, days, base;
+    if (rep === "week" && o && (o.wd || o.ev === 2)) {          // 好幾天、每兩週：一天一天往後找。每兩週從這一次的那個星期算起
+      days = o.wd || String(dow(date)); base = weekOf(date).from;
+      do {
+        d = addDays(d, 1); k += 1;
+      } while ((d <= today || days.indexOf(String(dow(d))) < 0 || (o.ev === 2 && (diffDays(base, weekOf(d).from) / 7) % 2)) && k < 9000);
+      return d;
+    }
     do {
       k += 1;
       d = rep === "day" ? addDays(date, k) : rep === "week" ? addDays(date, 7 * k) : addMonths(date, k);
@@ -431,17 +487,7 @@
     var out = [];
     if (!it.done) {
       out.push(edit(it, { done: true, doneOn: ctx.today }, ctx));
-      if (it.rep && it.date) {
-        var nf = it.rep === "month" ? nextFix(it, ctx.today) : null, nd = nf ? monthDay(nf.mon, nf.day) : nextDate(it.date, it.rep, ctx.today);
-        var nid = derivedId(it.id + ":" + nd);
-        var prev = map[nid];
-        if (!prev || prev.x) {                                          // 已經有了（別台裝置先打勾）就不再產生；被拿掉過的重新放回來
-          var nt = makeTodo({ id: nid, text: it.text, date: nd, rep: it.rep, src: it.id, at: it.at, fix: nf || undefined }, ctx);
-          if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
-          nt.c = nt.u;
-          out.push(nt);
-        }
-      }
+      if (it.rep && it.date) makeNext(map, it, ctx, out);
     } else {
       out.push(edit(it, { done: false, doneOn: "" }, ctx));
       for (var k in map) {
@@ -1941,11 +1987,20 @@
    *  只看最前面，而且後面還有字才算；「明天的…」「今天天氣」這種是內容，不動。看不懂回傳 null。
    *  回傳 { text, date, at, rep }；date 是 "" 表示沒寫日期。 */
   function readTodo(text, today) {
-    var s = String(text || "").trim(), date = "", at = "", rep = "", fix = null, m, n, h, mi;
-    m = /^每(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天])\s*/.exec(s);
-    if (m) {                                                   // 「每週一 開會」：從最近的那個星期一開始
-      rep = "week"; date = addDays(weekOf(today).from, "一二三四五六日".indexOf(m[1] === "天" ? "日" : m[1]));
-      if (date < today) date = addDays(date, 7);
+    var s = String(text || "").trim(), date = "", at = "", rep = "", fix = null, wd = "", ev, m, n, h, mi;
+    if (/^每(?:個)?(?:週|周|星期|禮拜)(?:末|天氣|[一二兩三四五六]+[次個天])/.test(s)) return null;      // 「每週三天」「每週一二次」是幾次、「每週末」是哪天說不準：不猜
+    m = /^(每(?:個)?|(?:每(?:兩|二|2)(?:個)?|每?隔(?:一)?(?:個)?)\s*)(?:週|周|星期|禮拜)((?:[一二三四五六日天](?:[到至~～\-–][一二三四五六日天])?[、,，和\/]?)*)\s*/.exec(s);
+    if (m && (m[2] || /[兩二2隔]/.test(m[1]))) {                // 「每週一 開會」「每週一三五」「每週一到五」「每兩週三」「隔週 補液氮」：從最近的那一天開始
+      if (/^的/.test(s.slice(m[0].length))) return null;
+      rep = "week"; ev = /[兩二2隔]/.test(m[1]) ? 2 : undefined;
+      m[2].replace(/天/g, "日").replace(/([一二三四五六日])(?:[到至~～\-–]([一二三四五六日]))?/g, function (all, a, b) {
+        var i = "一二三四五六日".indexOf(a), j = b ? "一二三四五六日".indexOf(b) : i;
+        for (; i <= j; i++) wd += i + 1;
+        return "";
+      });
+      date = today;
+      while (wd && wd.indexOf(String(dow(date))) < 0) date = addDays(date, 1);
+      wd = cleanWd(wd, date);
       s = s.slice(m[0].length);
     } else if ((m = /^每個?月(?:的)?(\d{1,2})[號日]\s*|^每個?月底\s*/.exec(s))) {      // 「每月5號 繳房租」：過了就從下個月開始
       n = m[1] === undefined ? 31 : +m[1];
@@ -1984,6 +2039,8 @@
     if ((!date && !at && !rep) || !s || /^的/.test(s)) return null;
     if (/^今(天\S|晚)/.test(String(text).trim()) && !at) return null;             // 「今天天氣…」：本來就會排在今天，不用拿掉字
     var o = { text: s, date: date, at: at, rep: rep };
+    if (wd) o.wd = wd;
+    if (ev) o.ev = ev;
     if (fix) {
       if ((m = /\s*([\d,]{1,11})\s*元$/.exec(s)) && s.length > m[0].length) { fix.amt = readAmt(m[1]); o.text = s.slice(0, -m[0].length); }
       o.fix = fix;
@@ -1993,22 +2050,12 @@
 
   /**
    * 一次倒出來的好幾件（v0.41.0「一次記好幾件」）：一行一件 → [{ line 原本那一行, text, date, at, rep, fix, note }]。
-   * 先看最前面（readTodo），看不出來再看最後面（「看牙醫 週二 16:00」，要用空格隔開）；「每週一三五 7:00 健身」變成三項。
+   * 先看最前面（readTodo），看不出來再看最後面（「看牙醫 週二 16:00」，要用空格隔開）；「每週一三五 7:00 健身」是一項（v0.43.0 起，以前拆成三項）。
    * 比 readTodo 敢猜，因為記下來之前每一行都會先給人看；一行一定至少有一項，字不會不見。note：很長的一行，比較像日誌。
    */
   function readDump(text, today) {
     var out = [];
-    function when(s) {                                         // → [{ text, date, at, rep, fix }] 或 null
-      var m = /^每(?:個)?(?:週|周|星期|禮拜)([一二三四五六日天](?:[、,，和\/]?[一二三四五六日天])+)(?![次個])\s*(.*)$/.exec(s), days, got;
-      if (m && !/^[一二三四五六]天$/.test(m[1])) {              // 「每週三天」是三天，不是星期三和星期日
-        days = m[1].replace(/[、,，和\/]/g, "").replace(/天/g, "日").split("").filter(function (d, i, a) { return a.indexOf(d) === i; });
-        got = days.map(function (d) { return readTodo("每週" + d + " " + m[2], today); });
-        return got.every(Boolean) ? got : null;
-      }
-      if (/^每(?:個)?(?:週|周|星期|禮拜)(?:[一二三四五六]天|[一二兩三四五六]+[次個])/.test(s)) return null;      // 「每週三天」「每週一二次」是幾次，不是星期幾
-      got = readTodo(s, today);
-      return got ? [got] : null;
-    }
+    function when(s) { var got = readTodo(s, today); return got ? [got] : null; }
     String(text || "").split(/\r?\n/).forEach(function (line) {
       var s = line.replace(/^[\s\u3000]*(?:[-*•・‧▪☐□○◦]+|\[[ xX]?\]|\d{1,2}[.)、](?!\d))[\s\u3000]*/, "").trim(), got, w, k, head;
       if (!s || out.length >= 60) return;
@@ -2022,7 +2069,7 @@
         }
       }
       (got || [{ text: s, date: "", at: "", rep: "" }]).forEach(function (g) {
-        out.push({ line: s, text: g.text, date: g.date, at: g.at, rep: g.rep, fix: g.fix, note: !got && s.length > 120 });
+        out.push({ line: s, text: g.text, date: g.date, at: g.at, rep: g.rep, wd: g.wd, ev: g.ev, fix: g.fix, note: !got && s.length > 120 });
       });
     });
     return out;
@@ -2070,7 +2117,7 @@
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, pages: pages, search: search, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown
