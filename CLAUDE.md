@@ -8,7 +8,8 @@
 - **開始改之前先讀 `docs/worklog.md`**（開發紀錄），再看 GitHub 上 `pending`、`claim/*` 分支有沒有還沒發佈的工作，新的工作接在它們後面；
   改完把改了什麼、改哪些檔案、為什麼、還沒做完的記進 `docs/worklog.md`，讓其他對話看得到（使用者 2026-12-23：「所有改動都要寫進 repo，比照其他軟體」）。
 - 回覆用繁體中文、條列式（技術名詞可以保留英文）；每次回答最後附上「目前版本可改進的地方」。
-- 推到 `pending`，不要直接推 `main`、不要在 GitHub 按 Merge。雲端測試沒通過不算完成。commit 第一行格式「Daybook <版本>：<重點>」。
+- 推到 `pending`，不要直接推 `main`、不要在 GitHub 按 Merge。雲端測試沒通過不算完成。
+  雲端沒過、修好要再推時**換下一個版本號**：使用者可能在雲端跑完之前就按了收更新，Yeep Hub 會記住那個號碼「沒收成」，同一個號碼再也不給收（v0.45.0 就是這樣）。commit 第一行格式「Daybook <版本>：<重點>」。
 - 版本號以 repo 目前的狀態為準（`main` 上最新的；已經發佈就往下一個號碼做）。版本號只寫在 `release.json`，
   `docs/version.js`、`docs/sw.js` 由 `tools/gen_news.py` 產生（`tests/test_repo.py` 會檢查）。
 - 要付費的東西先問使用者，以免費的做法為主。這個 repo 是公開的，GitHub Actions 不算額度：雲端測試每一版都要過。

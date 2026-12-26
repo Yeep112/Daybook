@@ -2,7 +2,7 @@
  * 第一次打開時把畫面需要的檔案都存起來，之後沒有網路也打得開。資料不在這裡：資料在 IndexedDB（store.js）。
  * 版本號和 release.json、version.js 一樣（tests/test_repo.py 會檢查）；換版本 = 換一個快取、舊的刪掉。 */
 "use strict";
-var VERSION = "0.45.0";
+var VERSION = "0.45.1";
 var CACHE = "daybook-" + VERSION;
 var FILES = [
   "./", "index.html", "style.css", "version.js", "core.js", "words.js", "pics.js", "store.js", "files.js", "sync.js", "draw.js", "crop.js", "vault.js", "tidy.js", "paper.js", "scene.js", "crystal.js", "touch.js", "qr.js", "share.js", "demo.js", "app.js", "manifest.webmanifest",

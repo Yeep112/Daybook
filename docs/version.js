@@ -1,9 +1,9 @@
 /* 這個檔由 tools/gen_news.py 從 release.json 產生，不要手改。畫面「設定 → 關於」用它。 */
-self.DAYBOOK_VERSION = "0.45.0";
+self.DAYBOOK_VERSION = "0.45.1";
 self.DAYBOOK_NEWS = [
  {
-  "version": "0.45.0",
-  "date": "2026-12-26",
+  "version": "0.45.1",
+  "date": "2026-12-27",
   "notes": [
    "行程也會提醒：寫了時間的預設早 10 分鐘說一次，可以改成準時、早 1 小時或不用。留在右下角的電腦會跳通知；手機是開著 Daybook 時說。從 Tallomi 來的照舊由 Tallomi 管",
    "加行程、加待辦時，視窗裡多一條那天的時間線：看得到那天還有什麼，和別的撞在一起會說；日期和時間跟著你打的字變。每月固定、經歷的視窗也有",
