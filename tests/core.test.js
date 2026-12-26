@@ -807,3 +807,37 @@ test("一次記好幾件：時間寫前面、後面都認得，「每週一三�
   assert.equal(C.readDump(Array(100).fill("一件").join("\n"), T).length, 60);
   assert.deepEqual(C.readDump("", T), []);
 });
+
+test("同一天照時間排、釘在最上面的、每週重複的只搬這一次", () => {
+  const T = "2036-03-12", map = {};                            // 星期三
+  let k = 0; const ctx = () => ({ now: 1000 + ++k, dev: "a", today: T });
+  const put = (f) => { const it = C.makeTodo(f, ctx()); map[it.id] = it; return it; };
+  const apply = (l) => l.forEach((x) => { map[x.id] = x; });
+  const live = () => Object.values(map).filter((x) => !x.x);
+  const late = put({ text: "晚", date: T, at: "16:00" }), none = put({ text: "沒時間", date: T }), early = put({ text: "早", date: T, at: "07:00" });
+  const day = () => C.dayTodos(live(), T, T);
+  assert.deepEqual(day().open.map((x) => x.text), ["早", "晚", "沒時間"]);
+  assert.deepEqual(C.todoBuckets(live(), T).today.map((x) => x.text), ["早", "晚", "沒時間"]);
+  apply([C.edit(none, { top: T }, ctx())]);
+  assert.deepEqual(C.topOf(day(), T).map((x) => x.text), ["沒時間"]);
+  assert.deepEqual(C.topOf(C.dayTodos(live(), "2036-03-13", "2036-03-13"), "2036-03-13"), []);      // 隔天自己就沒有了
+  apply(C.moveTodo(map, none.id, "2036-03-14", ctx()));
+  assert.equal(C.topOf(day(), T).length, 0);                    // 搬走了就不在今天的最上面
+
+  const gym = put({ text: "運動", date: T, at: "07:00", rep: "week" });
+  const made = C.moveTodo(map, gym.id, "2036-03-14", ctx()); apply(made);
+  assert.deepEqual(made.map((x) => [x.date, x.rep, x.at]), [["2036-03-14", "", "07:00"], ["2036-03-19", "week", "07:00"]]);
+  apply(C.toggleTodo(map, gym.id, ctx()));                      // 搬過的那次做完：不會再多生一次
+  assert.deepEqual(live().filter((x) => x.text === "運動").map((x) => [x.date, x.done]), [["2036-03-14", true], ["2036-03-19", false]]);
+  assert.deepEqual(C.moveTodo(map, late.id, T, ctx()), []);
+  assert.equal(C.moveTodo(map, made[1].id, "", ctx()).length, 0);      // 重複的不能變成沒日期
+  assert.equal(C.moveTodo(map, late.id, "", ctx())[0].at, undefined);
+  const again = C.moveTodo({ [gym.id]: gym }, gym.id, "2036-03-13", { now: 9e3, dev: "b", today: T });
+  assert.equal(again[1].id, made[1].id, "兩台各自搬，下一次是同一筆");
+  const rent = put({ text: "房租", date: "2036-03-15", rep: "month", fix: { day: 15, mon: "2036-03", amt: 9000 } }), r = C.moveTodo(map, rent.id, "2036-03-14", ctx());
+  assert.deepEqual([r.length, r[0].rep, r[0].fix.day, r[0].fix.amt], [1, "month", 15, 9000]);
+  const w = C.weekPlan(live().concat([C.makeTodo({ text: "上週的", date: "2036-03-05" }, ctx()), C.makeTodo({ text: "哪天都行" }, ctx())]), T, T, []);
+  assert.equal(w.from, "2036-03-10");
+  assert.deepEqual(w.days.map((d) => d.open.length), [0, 0, 2, 0, 1, 1, 0]);
+  assert.deepEqual([w.late.map((x) => x.text), w.someday.map((x) => x.text)], [["上週的"], ["哪天都行"]]);
+});

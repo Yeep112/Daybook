@@ -228,10 +228,25 @@
   /** 往右滑：還沒到的排到明天；已經排在之後的改成今天。 */
   function moveTodo(it) {
     var today = S.today(), to = it.date > today ? today : C.addDays(today, 1);
-    var next = C.edit(it, { date: to }, S.ctx());
-    if (!next) return;
-    save([next]);
-    toast(to === today ? "已改到今天" : "已排到明天", "復原", function () { putBack(it); });
+    moveTo(it, to, to === today ? "已改到今天" : "已排到明天");
+  }
+
+  /** 搬到哪一天（可以復原）。每週重複的只搬這一次，下一次照舊（core.moveTodo）。 */
+  function moveTo(it, date, said) {
+    if (!date && it.rep) { toast("會重複的要有日期。先打開它把「重複」拿掉。"); return false; }
+    var made = C.moveTodo(S.map, it.id, date, S.ctx());
+    if (!made.length) return false;
+    saveMany(made, (said || (date ? "搬到" + C.fmtRel(date, S.today()) : "改成沒排日期")) + (made.length > 1 ? "，只搬這一次；下次還是" + C.fmtRel(made[1].date, S.today()) : ""));
+    return true;
+  }
+
+  /** 釘成「今天最重要」：一天最多三件還沒做的；明天自己就沒有了。 */
+  var TOPS = 3;
+  function toggleTop(it) {
+    var today = S.today(), on = it.top === today;
+    if (!on && C.topOf(C.dayTodos(S.items(), today, today), today).length >= TOPS) { toast("最重要的最多三件。先拿掉一件，或做完一件。"); return; }
+    T.tick();
+    save([C.edit(it, { top: on ? "" : today }, S.ctx())]);
   }
 
   /** 一次改好幾項，可以一次復原。 */
@@ -327,7 +342,10 @@
         h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", "data-first": true, text: "改日期", onclick: function () {
           closeDialog();
           sel = null;
-          saveMany(list.map(function (it) { return C.edit(it, { date: date }, S.ctx()); }), "已把 " + list.length + " 項改到" + (date ? C.fmtRel(date, S.today()) : "沒排日期"));
+          var made = [], skip = 0;
+          list.forEach(function (it) { if (!date && it.rep) skip++; else made = made.concat(it.done ? [C.edit(it, { date: date }, S.ctx())] : C.moveTodo(S.map, it.id, date, S.ctx())); });
+          if (!made.length) { render(true); toast(skip ? "會重複的要有日期，沒有改。" : "本來就在那一天。"); return; }
+          saveMany(made, "已把 " + list.length + " 項改到" + (date ? C.fmtRel(date, S.today()) : "沒排日期"));
         } }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
     });
   }
@@ -394,7 +412,10 @@
     var body = tap(h("div", { class: "body", "aria-label": "修改待辦：" + it.text },
                      h("div", { class: "text" }, rich(it.text)), meta.length ? h("div", { class: "meta" }, meta) : null, twinBtn(it)),
                    function () { openTodo(it.id); });
-    row = h("div", { class: "row todo" + (it.done ? " done" : "") + (it.id === fresh ? " fresh" : ""), "data-id": it.id }, checkBox(it, function () { return row; }), body);
+    var topped = it.top === today;
+    row = h("div", { class: "row todo" + (it.done ? " done" : "") + (it.id === fresh ? " fresh" : ""), "data-id": it.id }, checkBox(it, function () { return row; }), body,
+      o.top && !it.done ? h("button", { class: "icon-btn pin-top" + (topped ? " on" : ""), type: "button", "data-top": it.id, "aria-pressed": topped ? "true" : "false", title: topped ? "不放最上面了" : "今天最重要", "aria-label": (topped ? "不放最上面了：" : "放到今天最重要：") + it.text,
+        onclick: function (e) { e.stopPropagation(); toggleTop(it); } }, svg("pin")) : null);
     if (T.coarse()) {
       T.hold(row, function () { pickMode(it.id); });
       T.swipe(row, { left: { label: "刪除", cls: "del", run: function () { removeWithUndo(it, "這項待辦"); } },
@@ -1079,6 +1100,11 @@
     var left = t.open.length + t.late.length, pairs = rel === 0 ? C.twins(S.map) : [];
     if (pairs.length) add(rows, tap(h("div", { class: "row fold tap twins" }, h("div", { class: "gut" }, icon("repeat")),
       h("div", { class: "body", text: pairs.length + " 項在兩台裝置同時改過，點這裡選要留哪一版" })), function () { openTwins(pairs[0].copy.id); }));
+    var tops = rel === 0 ? C.topOf(t, today) : [], here = function (x) { return tops.indexOf(x) < 0; };
+    if (tops.length) {
+      add(rows, label("最重要的", ""));
+      tops.forEach(function (x) { add(rows, todoRow(x, { top: true })); });
+    }
     if (hasEvents()) {
       var evs = C.dayEvents(items, S.tal.items, day);
       add(rows, h("div", { class: "row label back ev-head" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("h2", { text: "行程" }), h("span", { class: "count", text: evs.length ? evs.length + " 個" : "這天沒有" }), h("span", { class: "grow" }),
@@ -1102,8 +1128,8 @@
     add(rows, h("div", { class: "row add" }, h("div", { class: "gut" }, icon("plus")),
                 h("div", { class: "body" }, input, h("button", { class: "btn small", type: "button", text: "新增", onclick: submitTodo }))));
 
-    t.late.forEach(function (x) { add(rows, todoRow(x)); });
-    t.open.forEach(function (x) { add(rows, todoRow(x)); });
+    t.late.filter(here).forEach(function (x) { add(rows, todoRow(x, { top: rel === 0 })); });
+    t.open.filter(here).forEach(function (x) { add(rows, todoRow(x, { top: rel === 0 })); });
     if (!left && !t.done.length) add(rows, hint(rel === 0 ? "今天還沒有要做的事。打「" + W.smart + "」，它會自己排好時間。" : "這一天還沒有待辦。"));
     if (t.done.length) {
       var key = "done:" + day, open = state.fold[key];
@@ -1188,7 +1214,7 @@
       h("div", { class: "tile prog" + (all && !left ? " full" : "") }, h("div", { class: "ring" }, ring(), h("b", { text: all ? done + "/" + all : "–" })), h("div", { class: "tx" }, h("b", { text: say }), t.late.length ? h("span", { class: "late", text: t.late.length + " 項逾期" }) : h("span", { text: all && !left ? "辛苦了" : done ? "做完 " + done + " 項" : all ? "做完點圓圈" : "加一項試試" }))),
       h("div", { class: "tile week" }, h("span", { class: "cap", text: "這一週做完多少" }), bars),
       day === today ? h("div", { class: "tile gems" }, gemBtn("todos", "加待辦", function () { openQuick("todo"); }, true), gemBtn("journal", "寫日誌", function () { openQuick("note"); }),
-        gemBtn("photo", "拍照", function () { openQuick("note"); var f = $layer.querySelector('input[type="file"]'); if (f) f.click(); }), gemBtn("cal", "這一週", function () { go("#/week"); }), gemBtn("search", "找東西", openFind)) : null);
+        gemBtn("photo", "拍照", function () { openQuick("note"); var f = $layer.querySelector('input[type="file"]'); if (f) f.click(); }), gemBtn("cal", "這一週", function () { go("#/plan"); }), gemBtn("search", "找東西", openFind)) : null);
   }
   var ringWas = 0;
 
@@ -1203,6 +1229,7 @@
       h("div", { class: "head-main" }, h("h1", { class: "title", text: "待辦" }),
         h("p", { class: "subtitle", text: parts.length ? parts.join("　") : "沒有還沒做的事" })),
       h("div", { class: "head-tools" }, h("button", { class: "btn small", type: "button", onclick: function () { go("#/monthly"); } }, icon("monthly"), "每月固定"),
+        h("button", { class: "btn small", type: "button", "data-plan-open": "1", onclick: function () { go("#/plan"); } }, icon("cal"), "排一週"),
         !items.some(function (x) { return x.t === "todo"; }) ? null : h("button", { class: "btn small", type: "button", "aria-pressed": sel ? "true" : "false", text: sel ? "不選了" : "選取", onclick: function () { if (sel) pickEnd(); else pickMode(); } })));
 
     var rows = h("div", { class: "rows" });
@@ -1689,6 +1716,128 @@
     return [label(title, ""), h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, ta))];
   }
 
+  function weekTabs(on) {
+    return h("div", { class: "row week-tabs" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "seg", role: "group", "aria-label": "排一週或回顧" }, [["plan", "排一週"], ["week", "回顧"]].map(function (t) {
+      return h("button", { type: "button", "data-week-tab": t[0], "aria-pressed": on === t[0] ? "true" : "false", text: t[1], onclick: function () { if (on !== t[0]) go("#/" + t[0] + (state.week === C.weekOf(S.today()).from ? "" : "/" + state.week)); } });
+    }))));
+  }
+
+  // ------------------------------------------------------------ 排一週（v0.42.0）：七天並排，拖過去就改日期；手機上下排，拖把手或點一下選哪一天
+  function viewPlan() {
+    var today = S.today(), w = C.weekPlan(S.items(), state.week, today, S.tal.items), now = C.weekOf(today).from === w.from, past = w.to < today;
+    function to(d) { go("#/plan/" + d); }
+    var head = h("header", { class: "sheet-head" },
+      h("div", { class: "head-main" }, h("h1", { class: "title", text: C.fmtShort(w.from) + " – " + C.fmtShort(w.to) }), h("p", { class: "date-sub" }, h("span", { class: "rel", text: now ? "這一週" : C.addDays(w.from, -7) === C.weekOf(today).from ? "下一週" : past ? "過去了" : "之後" }))),
+      h("div", { class: "head-tools wrap" }, now ? null : h("button", { class: "btn small", type: "button", text: "這一週", onclick: function () { go("#/plan"); } }),
+        iconBtn("left", "上一週", function () { to(C.addDays(w.from, -7)); }), iconBtn("right", "下一週", function () { to(C.addDays(w.from, 7)); })));
+    var board = h("div", { class: "plan-board" }), box = h("div", { class: "plan" });
+    function card(it) {
+      var meta = [], c;
+      if (it.at) meta.push(h("span", { class: "at", text: it.at }));
+      if (it.date && it.date < today) meta.push(h("span", { class: "late", text: w.days.some(function (d) { return d.date === it.date; }) ? "過了" : C.fmtShort(it.date) }));
+      if (it.rep) meta.push(h("span", { class: "rep" }, icon("repeat")));
+      var grip = h("span", { class: "grip", "aria-hidden": "true" }, svg("grip"));
+      c = tap(h("div", { class: "plan-card", "data-id": it.id, "aria-label": "搬到別天：" + it.text }, grip,
+        h("div", { class: "plan-text" }, meta.length ? h("div", { class: "meta" }, meta) : null, h("div", { class: "text", text: it.text }))), function () { if (!planDragged) openPlace(it.id); });
+      grip.addEventListener("pointerdown", function (e) { planDrag(e, c, it, box); });
+      c.addEventListener("pointerdown", function (e) { if (e.pointerType !== "touch" && !grip.contains(e.target)) planDrag(e, c, it, box); });      // 滑鼠：抓哪裡都可以；手指只有把手（不然不能捲動）
+      return c;
+    }
+    w.days.forEach(function (d, i) {
+      var old = d.date < today, col = h("section", { class: "plan-day" + (d.date === today ? " now" : "") + (old ? " old" : "") + (old && !past && !d.open.length && !d.events.length ? " bare" : ""), "data-day": d.date, "aria-label": C.fmtLong(d.date) });
+      add(col, h("header", {}, tap(h("h2", { "aria-label": "打開 " + C.fmtShort(d.date) }, h("span", { class: "wd", text: "一二三四五六日"[i] }), " " + C.fmtShort(d.date)), function () { go(d.date === today ? "#/day" : "#/day/" + d.date); }),
+        old ? null : iconBtn("plus", "加一項到 " + C.fmtShort(d.date), function () { openQuick("todo", d.date); })));
+      d.events.forEach(function (e) { add(col, tap(h("div", { class: "plan-event" + (e.it ? "" : " outer"), "aria-label": "行程：" + e.text }, h("span", { class: "at", text: e.at || "整天" }), h("span", { class: "text", text: e.text })), function () { if (e.it) openEvent(e.it.id); else openOuter(e); })); });
+      d.open.forEach(function (it) { add(col, card(it)); });
+      if (d.done) add(col, h("p", { class: "count", text: "做完 " + d.done + " 項" }));
+      add(board, col);
+    });
+    function tray(key, title, list, day, say) {
+      var open = state.fold["plan:" + key], el = h("section", { class: "plan-tray", "data-day": day }), body;
+      if (open === undefined) open = list.length <= (T.coarse() ? 4 : 12);
+      if (!list.length && !say) return null;
+      add(el, tap(h("h2", { class: "fold-line", "aria-expanded": open ? "true" : "false" }, icon(open ? "up" : "down"), title + (list.length ? "　" + list.length + " 項" : "")), function () { state.fold["plan:" + key] = !open; render(true); }));
+      body = h("div", { class: "plan-tray-list" });
+      if (open) list.slice(0, 80).forEach(function (it) { add(body, card(it)); });
+      if (open && list.length > 80) add(body, h("p", { class: "say small", text: "只列前 80 項，其他的在「待辦」那一頁。" }));
+      if (open && !list.length) add(body, h("p", { class: "say small", text: say }));
+      add(el, body);
+      return el;
+    }
+    add(box, [past ? null : tray("late", "更早沒做的", w.late, undefined, ""), past ? null : tray("some", "沒排日期", w.someday, "", "還沒決定哪一天做的會放在這裡。把上面的拖進來也可以。"), board]);
+    return h("section", { class: "sheet sheet-plan" }, head, h("div", { class: "rows" }, weekTabs("plan")),
+      h("p", { class: "say small plan-say", text: past ? "這一週過去了，只能看。" : T.coarse() ? "點一下選哪一天，或按住左邊的把手拖過去。" : "拖到哪一天就排到哪一天，點一下也可以選。" }), box);
+  }
+
+  var planDragged = false;
+  function planDrag(e, el, it, box) {
+    if (e.button || (e.target.closest && e.target.closest("a"))) return;
+    var x0 = e.clientX, y0 = e.clientY, x = x0, y = y0, ghost = null, over = null, timer = 0, touch = e.pointerType === "touch", today = S.today();
+    if (touch) e.preventDefault();
+    function place() {
+      ghost.style.transform = "translate(" + (x - x0) + "px," + (y - y0) + "px)";
+      var hit = doc.elementFromPoint(x, y), day = hit && hit.closest ? hit.closest("[data-day]") : null;
+      if (day && (!box.contains(day) || day.classList.contains("old"))) day = null;
+      if (day === over) return;
+      if (over) over.classList.remove("over");
+      over = day;
+      if (over) { over.classList.add("over"); if (touch) T.tick(); }
+    }
+    function start() {
+      var r = el.getBoundingClientRect();
+      ghost = el.cloneNode(true);
+      ghost.className = "plan-card ghost"; ghost.removeAttribute("data-id"); ghost.setAttribute("aria-hidden", "true");
+      ghost.style.left = r.left + "px"; ghost.style.top = r.top + "px"; ghost.style.width = r.width + "px";
+      doc.body.appendChild(ghost);
+      el.classList.add("lifted");
+      doc.documentElement.classList.add("plan-dragging");
+      timer = root.setInterval(function () {                   // 靠近上下邊緣自己捲
+        var step = y < 90 ? -12 : y > root.innerHeight - 110 ? 12 : 0;
+        if (step) { root.scrollBy(0, step); place(); }
+      }, 16);
+    }
+    function on(ev) {
+      if (ev.pointerId !== e.pointerId) return;
+      x = ev.clientX; y = ev.clientY;
+      if (!ghost) { if (Math.abs(x - x0) + Math.abs(y - y0) < 6) return; start(); }
+      ev.preventDefault();
+      place();
+    }
+    function end(ev) {
+      if (ev.type === "keydown" ? ev.key !== "Escape" : ev.pointerId !== e.pointerId) return;
+      root.clearInterval(timer);
+      root.removeEventListener("pointermove", on); root.removeEventListener("pointerup", end); root.removeEventListener("pointercancel", end); root.removeEventListener("keydown", end, true);
+      doc.documentElement.classList.remove("plan-dragging");
+      el.classList.remove("lifted");
+      if (!ghost) return;
+      ghost.remove();
+      planDragged = true; root.setTimeout(function () { planDragged = false; }, 60);      // 放開那一下不算點
+      if (over) over.classList.remove("over");
+      if (ev.type !== "pointerup" || !over) return;
+      var date = over.getAttribute("data-day"), cur = S.map[it.id];
+      if (cur && !cur.x && cur.date !== date && (!date || date >= today)) moveTo(cur, date);
+    }
+    root.addEventListener("pointermove", on, { passive: false }); root.addEventListener("pointerup", end); root.addEventListener("pointercancel", end); root.addEventListener("keydown", end, true);
+  }
+
+  /** 點一下：一排七天直接選（手機、鍵盤不用拖）。 */
+  function openPlace(id) {
+    var it = S.map[id], today = S.today(), days = [], i, d;
+    if (!it || it.x) return;
+    for (i = 0; i < 7; i++) { d = C.addDays(state.week, i); if (d >= today) days.push(d); }
+    for (i = 0; i < 7 && days.length < 9; i++) days.push(C.addDays(state.week, 7 + i));
+    hideToast();                                               // 上一次的提示會蓋住要按的那幾天
+    openDialog("排到哪一天", function (dlg) {
+      function btn(text, date, first) {
+        return h("button", { class: "chip", type: "button", "data-place": date, "data-first": first || undefined, "aria-pressed": it.date === date ? "true" : "false", disabled: !date && !!it.rep, text: text, onclick: function () { closeDialog(); if (it.date !== date) moveTo(S.map[id], date); } });
+      }
+      add(dlg, [h("p", { class: "say", text: it.text }),
+        h("div", { class: "chips place" }, days.map(function (x, k) { return btn((x === today ? "今天" : x === C.addDays(today, 1) ? "明天" : "週" + C.weekday(x)) + " " + C.fmtShort(x), x, !k); }).concat([btn("沒排日期", "")])),
+        it.rep === "week" ? h("p", { class: "say small", text: "每週重複的只搬這一次，以後還是每週" + C.weekday(it.date) + "。" }) : null,
+        h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "打開來改", onclick: function () { closeDialog(); openTodo(id); } }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+    });
+  }
+
   function viewWeek() {
     var today = S.today(), w = C.week(S.items(), state.week, today), now = C.weekOf(today).from === w.from;
     function to(d) { go("#/week/" + d); }
@@ -1697,7 +1846,7 @@
       h("div", { class: "head-tools wrap" }, now ? null : h("button", { class: "btn small", type: "button", text: "這一週", onclick: function () { go("#/week"); } }),
         iconBtn("left", "上一週", function () { to(C.addDays(w.from, -7)); }), iconBtn("right", "下一週", function () { to(C.addDays(w.from, 7)); }),
         exportBtn({ from: w.from, to: w.to, week: true }, W.deck)));
-    var rows = h("div", { class: "rows" });
+    var rows = h("div", { class: "rows" }, weekTabs("week"));
     if (w.done.length || w.notes.length || w.pics || w.late.length) add(rows, h("div", { class: "row" }, h("div", { class: "gut" }), h("div", { class: "body" }, h("div", { class: "nums" },
       [[w.done.length, "做完"], [w.notes.length, "筆日誌"], [w.pics, "張照片"], [w.late.length, "還沒做"]].map(function (x, i) {
         return h("div", { class: i === 3 && x[0] ? "warn" : "" }, h("b", { text: String(x[0]) }), x[1]);
@@ -2766,10 +2915,10 @@
   }
 
   // ------------------------------------------------------------ 「＋」快速記一筆：在哪一頁都能記
-  function openQuick(kind) {
+  function openQuick(kind, on) {
     if (kind) draft.quick = kind;
     if (draft.quick === "event" && !hasEvents()) draft.quick = "todo";
-    var day = state.view === "day" ? state.day : S.today(), date = day, ev = { date: day, at: "" }, dayText = C.fmtRel(day, S.today());
+    var day = on || (state.view === "day" ? state.day : S.today()), date = day, ev = { date: day, at: "" }, dayText = C.fmtRel(day, S.today());
     openDialog("記一筆", function (dlg, api) {
       var ta = h("textarea", { class: "box-input", rows: "2", "data-first": true, "aria-label": "內容", value: draft.quickText });
       var pics = picBox(function () { return draft.quickPics; }, function (v) { draft.quickPics = v; }, ta), files = fileBox(function () { return draft.quickFiles; }, function (v) { draft.quickFiles = v; }, ta, pics), extra = h("span", { class: "extra" }, pics.button, files.button, iconBtn("form", "日誌範本", function () {
@@ -2910,7 +3059,7 @@
       var fixed = [
         ["plus", "新的待辦", function () { openQuick("todo"); }], ["plus", "新的日誌", function () { openQuick("note"); }], ["plus", "新的一頁記事", function () { go("#/book/new"); }],
         ["day", "今天", function () { go("#/day"); }], ["todos", "待辦", function () { go("#/todos"); }], ["monthly", "每月固定", function () { go("#/monthly"); }], ["journal", "日誌", function () { go("#/journal"); }],
-        ["journal", "每週回顧", function () { go("#/week"); }], [W.ico, W.unit, function () { go("#/samples"); }], ["lit", W.lit.name, function () { go("#/lit"); }], ["book", W.cv.name, function () { go("#/cv"); }], ["book", "記事本", function () { go("#/book"); }], ["gear", "設定、備份", function () { go("#/settings"); }], ["gear", "這版有哪些新功能", openNews]];
+        ["cal", "排一週", function () { go("#/plan"); }], ["journal", "每週回顧", function () { go("#/week"); }], [W.ico, W.unit, function () { go("#/samples"); }], ["lit", W.lit.name, function () { go("#/lit"); }], ["book", W.cv.name, function () { go("#/cv"); }], ["book", "記事本", function () { go("#/book"); }], ["gear", "設定、備份", function () { go("#/settings"); }], ["gear", "這版有哪些新功能", openNews]];
       function results(text) {
         var s = text.trim(), today = S.today(), out = [], d = C.readDate(s, today);
         if (d) out.push(["cal", C.fmtLong(d), function () { go("#/day/" + d); }]);
@@ -5139,6 +5288,7 @@
       state.view = "tag"; state.jlimit = 60;
       try { state.tag = decodeURIComponent(p[1]).slice(0, 30); } catch (e) { state.tag = p[1].slice(0, 30); }
     } else if (v === "monthly") { state.view = "monthly"; state.mon = p[1] && C.isYmd(p[1] + "-01") ? p[1] : ""; }
+    else if (v === "plan") { state.view = "plan"; state.week = C.weekOf(C.isYmd(p[1]) ? p[1] : S.today()).from; }
     else if (v === "week") { state.view = "week"; state.week = C.weekOf(C.isYmd(p[1]) ? p[1] : S.today()).from; }
     else if (v === "todos" || v === "journal" || v === "settings" || v === "samples") state.view = v;
     else if (v === "book") { state.view = "book"; state.pageId = p[1] && /^[a-z0-9]{3,32}$/.test(p[1]) ? p[1] : ""; if (C.planWeek(p[1])) { state.view = "week"; state.week = C.weekOf(C.planWeek(p[1])).from; state.pageId = ""; } else if (C.isClose(p[1]) && S.map[p[1]]) { state.view = "tag"; state.tag = C.tagsOf(S.map[p[1]].title)[0] || ""; state.jlimit = 60; state.pageId = ""; } }
@@ -5149,7 +5299,7 @@
   function renderNav() {
     var links = doc.querySelectorAll("#nav a[data-nav]");
     for (var i = 0; i < links.length; i++) {
-      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "cv" || state.view === "vault" ? "book" : state.view === "week" || state.view === "journal" || state.view === "monthly" ? "todos" : state.view);
+      var on = links[i].getAttribute("data-nav") === (state.view === "tag" ? "samples" : state.view === "cv" || state.view === "vault" ? "book" : state.view === "week" || state.view === "plan" || state.view === "journal" || state.view === "monthly" ? "todos" : state.view);
       if (on) links[i].setAttribute("aria-current", "page"); else links[i].removeAttribute("aria-current");
     }
     if (state.view === "todos" || state.view === "journal") {                 // 選單上「待辦・日誌」那一格：回到上次看的那一邊
@@ -5163,7 +5313,7 @@
     gear.classList.toggle("due", !!due);
     if ($unit.getAttribute("data-ico") !== W.ico || $unit.textContent !== W.unit) { $unit.textContent = W.unit; $unit.setAttribute("data-ico", W.ico); var ni = $unit.previousElementSibling; ni.textContent = ""; ni.appendChild(svg(W.ico)); }
     if (due) gear.setAttribute("aria-label", "設定（該備份了）"); else gear.removeAttribute("aria-label");
-    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", lit: W.lit.name, settings: "設定", tag: "#" + state.tag, week: "每週回顧", samples: W.unit, monthly: "每月固定" };
+    var names = { day: "", todos: "待辦", journal: "日誌", book: "記事本", lit: W.lit.name, settings: "設定", tag: "#" + state.tag, week: "每週回顧", plan: "排一週", samples: W.unit, monthly: "每月固定" };
     doc.title = (state.view === "day" ? C.fmtShort(state.day) : names[state.view]) + "｜Daybook";
   }
 
@@ -5177,9 +5327,10 @@
     if (keep && act && act.getAttribute) key = act.getAttribute("data-keep");
     useWords();
     var view = state.view === "todos" ? viewTodos() : state.view === "journal" ? viewJournal() : state.view === "lit" ? viewLit() : state.view === "cv" ? viewCv() : state.view === "vault" ? viewVault() : state.view === "book" ? viewBook()
-      : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "monthly" ? viewMonthly() : state.view === "samples" ? viewSamples() : state.view === "settings" ? viewSettings() : viewDay();
+      : state.view === "tag" ? viewTag() : state.view === "week" ? viewWeek() : state.view === "plan" ? viewPlan() : state.view === "monthly" ? viewMonthly() : state.view === "samples" ? viewSamples() : state.view === "settings" ? viewSettings() : viewDay();
     if (!keep) view.classList.add("enter");
     if (state.view === "todos" || state.view === "journal") view.insertBefore(pairTabs(), view.firstChild);
+    doc.documentElement.classList.toggle("wide-view", state.view === "plan");      // 排一週要七欄：右邊的月曆先讓開
     $main.textContent = "";
     $main.appendChild(view);
     fresh = "";

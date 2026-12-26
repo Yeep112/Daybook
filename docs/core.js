@@ -22,7 +22,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 9;                                                       // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）
+  var FORMAT = 10;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）
   var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -266,6 +266,7 @@
       o.rep = o.date && (raw.rep === "day" || raw.rep === "week" || raw.rep === "month") ? raw.rep : "";
       if (okId(raw.src)) o.src = raw.src;
       if (o.date && isHm(raw.at)) o.at = raw.at;
+      if (o.date && isYmd(raw.top)) o.top = raw.top;                                               // 釘在哪一天的最上面（「最重要的」）：過了那天自然就不算，不用清
       var fix = o.rep === "month" ? cleanFix(raw.fix) : undefined;
       if (fix) o.fix = fix;
       o.tags = tagsOf(o.text);
@@ -373,6 +374,44 @@
 
   function remove(item, ctx) {
     return stamp({ id: item.id, t: item.t, c: item.c, x: 1 }, item, ctx);
+  }
+
+  /**
+   * 搬到別天（拖曳、往右滑、一次改好幾項）→ 要存的項目。每週重複的只搬這一次：這一項不再重複，下一次照原本那個星期幾另外排好
+   * （以前直接改日期，會把以後每一週都搬走）。每天、每月固定的照舊只改日期（每月幾號記在 fix，不受影響）。date 空的＝沒排日期，重複的不能這樣搬。
+   */
+  function moveTodo(map, id, date, ctx) {
+    var it = map[id], out, nd, nid, prev, nt;
+    if (!it || it.x || it.t !== "todo" || it.done || it.date === date || (!date && it.rep)) return [];
+    if (it.rep !== "week") return [edit(it, { date: date }, ctx)];
+    if (weekday(it.date) === weekday(date)) return [edit(it, { date: date }, ctx)];      // 還是同一個星期幾：整串往後
+    out = [edit(it, { date: date, rep: "" }, ctx)];
+    nd = nextDate(it.date, "week", ctx.today);
+    nid = derivedId(it.id + ":" + nd);
+    prev = map[nid];
+    if (!prev || prev.x) {
+      nt = makeTodo({ id: nid, text: it.text, date: nd, rep: "week", src: it.id, at: it.at }, ctx);
+      if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
+      nt.c = nt.u;
+      out.push(nt);
+    }
+    return out;
+  }
+
+  /** 排一週（v0.42.0）：七天各自還沒做的、做完幾項、行程；更早沒做的；沒排日期的。more：Tallomi 的行程。 */
+  function weekPlan(items, date, today, more) {
+    var w = weekOf(date), out = { from: w.from, to: w.to, days: [], late: [], someday: [] }, at = {}, i;
+    for (i = 0; i < 7; i++) { var d = addDays(w.from, i); out.days.push(at[d] = { date: d, open: [], done: 0, events: dayEvents(items, more, d) }); }
+    items.forEach(function (it) {
+      if (it.t !== "todo") return;
+      if (it.done) { if (at[it.doneOn]) at[it.doneOn].done++; }
+      else if (!it.date) out.someday.push(it);
+      else if (at[it.date]) at[it.date].open.push(it);
+      else if (it.date < today && it.date < w.from) out.late.push(it);
+    });
+    out.days.forEach(function (d) { d.open.sort(byAt); });
+    out.late.sort(byDateThenCreated); out.someday.sort(byCreated);
+    return out;
   }
 
   /** 重複的待辦下一次是哪天：一定在今天之後（逾期好幾天才打勾，不會一次冒出好幾項）。 */
@@ -632,7 +671,11 @@
 
   function byCreated(a, b) { return a.c - b.c || (a.id < b.id ? -1 : 1); }
 
-  function byDateThenCreated(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : byCreated(a, b); }
+  /** 同一天的：有時間的照時間排在前面，沒時間的照加進去的先後（v0.42.0）。 */
+  function byAt(a, b) { return a.at && b.at && a.at !== b.at ? (a.at < b.at ? -1 : 1) : !a.at !== !b.at ? (a.at ? -1 : 1) : byCreated(a, b); }
+  function byDateThenCreated(a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : byAt(a, b); }
+  /** 這一天「最重要的」還沒做的有哪些。 */
+  function topOf(t, day) { return t.late.concat(t.open).filter(function (x) { return x.top === day; }).sort(byAt); }
 
   /** 某一天那一頁的待辦：late（之前沒做完的，只有看「今天」時才有）、open、done（那天做完的）。 */
   function dayTodos(items, day, today) {
@@ -645,7 +688,7 @@
       else if (day === today && it.date && it.date < today) late.push(it);
     }
     late.sort(byDateThenCreated);
-    open.sort(byCreated);
+    open.sort(byAt);
     done.sort(function (a, b) { return a.u - b.u; });
     return { late: late, open: open, done: done };
   }
@@ -665,8 +708,8 @@
       else b.later.push(it);
     }
     b.late.sort(byDateThenCreated);
-    b.today.sort(byCreated);
-    b.tomorrow.sort(byCreated);
+    b.today.sort(byAt);
+    b.tomorrow.sort(byAt);
     b.later.sort(byDateThenCreated);
     b.someday.sort(byCreated);
     b.done.sort(function (a, c) { return a.doneOn < c.doneOn ? 1 : a.doneOn > c.doneOn ? -1 : c.u - a.u; });
@@ -2027,7 +2070,7 @@
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, pages: pages, search: search, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown

@@ -71,7 +71,7 @@
       pics.forEach(S.holdPic);
       function ctx() { k++; return { now: Date.now() - 3600000 + k * 1000, dev: "demo", today: today }; }
       function day(n) { return C.addDays(today, n); }
-      function todo(text, date, f) { var t = C.makeTodo({ text: text, date: date, rep: (f || {}).rep }, ctx()); list.push(f && f.done ? C.edit(t, { done: true, doneOn: f.done }, ctx()) : t); }
+      function todo(text, date, f) { var t = C.makeTodo({ text: text, date: date, rep: (f || {}).rep }, ctx()); if (f && f.top) t = C.edit(t, { top: today }, ctx()); list.push(f && f.done ? C.edit(t, { done: true, doneOn: f.done }, ctx()) : t); }
       function note(text, d, time, kind, f) { f = f || {}; list.push(C.makeNote({ text: text, date: d, time: time, kind: kind, pics: f.pics, caps: f.caps, files: f.files }, ctx())); }
       function file(name, text) { var F = root.DaybookFiles, id = C.newId(), b = new root.Blob([text]); F.held[id] = { id: id, kind: "file", bytes: b.size, name: name, blob: b }; return { files: [{ id: id, n: name, s: b.size }] }; }
       if (what === "life") life(); else if (what === "work") work(); else lab();
@@ -88,7 +88,7 @@
       function cap(i, text) { var o = {}; o[pics[i].id] = text; return o; }
       function life() {
         todo("繳電話費", day(-1));
-        todo("買 #生日 蛋糕的蠟燭", today);
+        todo("買 #生日 蛋糕的蠟燭", today, { top: 1 });
         todo("運動 20 分鐘", today, { rep: "day" });
         todo("和小安吃晚餐", day(1));
         todo("訂 #旅行 的民宿", day(4));
@@ -110,7 +110,7 @@
       }
       function work() {
         todo("回客戶的信", day(-1));
-        todo("改 #報告 第二章", today);
+        todo("改 #報告 第二章", today, { top: 1 });
         todo("整理會議筆記", today);
         todo("每週進度會議", day(1), { rep: "week" });
         todo("交 #報告 初稿", day(4));
@@ -134,7 +134,7 @@
         cap0[pics[0].id] = "鍍完電極：四個接點都接得上";
         cap1[pics[1].id] = "降溫曲線：3 K 附近電阻掉到零";
         todo("寄組會的投影片", day(-1));
-        todo("量 #A012 的磁場掃描", today);
+        todo("量 #A012 的磁場掃描", today, { top: 1 });
         todo("訂手套和無塵紙", today);
         todo("換液氮", day(1), { rep: "week" });
         todo("鍍 #B034 的電極", day(4));

@@ -2022,6 +2022,82 @@
     "date": "2036-01-05"
    },
    "expect": null
+  },
+  {
+   "name": "釘在今天最上面",
+   "raw": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "寄樣品",
+    "date": "2036-03-12",
+    "top": "2036-03-12"
+   },
+   "expect": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "寄樣品",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": [],
+    "top": "2036-03-12"
+   }
+  },
+  {
+   "name": "釘的日期不對就不留",
+   "raw": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "寄樣品",
+    "date": "2036-03-12",
+    "top": "今天"
+   },
+   "expect": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "寄樣品",
+    "date": "2036-03-12",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
+  },
+  {
+   "name": "沒排日期的不能釘",
+   "raw": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "寄樣品",
+    "date": "",
+    "top": "2036-03-12"
+   },
+   "expect": {
+    "id": "aaaaaaaa9001",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "寄樣品",
+    "date": "",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
   }
  ],
  "merges": [
