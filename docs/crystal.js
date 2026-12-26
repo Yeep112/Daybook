@@ -40,7 +40,9 @@
 
   /** 待辦：蜂巢晶格。t = { late, open, done }（幾項）。中間先放逾期的，再來還沒做的（空心），外圈是最近做完的（實心）。 */
   function todos(t, w, h, up) {                                // up：手機的按鈕在下面排成一排，中心往上移一點才不會被蓋到
-    var p = pack(), r = 13, l = sites(w * .79, h * (up ? .39 : .5), r, w, h), i = 0, cap = Math.min(l.length, 70), k;
+    var p = pack(), r = 13, l = sites(w * .79, h * (up ? .39 : .5), r, w, h), i = 0, k;
+    var free = up ? l.filter(function (q) { return q[1] > r && q[1] < h * .6 && q[0] > w * .52; }) : l, cap = Math.min(free.length, 70);      // 只放在按鈕上面、字的右邊
+    if (up) l = free.concat(l.filter(function (q) { return free.indexOf(q) < 0; }));
     for (k = 0; k < t.late && i < cap; k++, i++) p.add(hex(l[i][0], l[i][1], r * .86), "l", .9, { k: 0 });
     for (k = 0; k < t.open && i < cap; k++, i++) { p.add(hex(l[i][0], l[i][1], r * .8), "m", 1, { s: 1, w: 2.2, k: 1 }); p.add(hex(l[i][0], l[i][1], r * .8), "m", .1, { k: 1 }); }
     for (k = 0; k < t.done && i < cap; k++, i++) p.add(hex(l[i][0], l[i][1], r * .86), "g", k < 12 ? .92 : k < 30 ? .62 : .36, { k: 2 + Math.min(3, Math.floor(k / 12)) });

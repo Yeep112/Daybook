@@ -87,6 +87,14 @@ test("頁首的晶體：資料變了形狀才跟著變；上鎖的空間那一�
   assert.equal(X.cube(3).filter((x) => x.c === "g").length, 3);
 });
 
+test("手機的待辦頁首：蜂巢只放在按鈕上面、字的右邊，再多也一樣（v0.45.0）", () => {
+  for (const t of [{ late: 1, open: 7, done: 5 }, { late: 0, open: 1, done: 0 }, { late: 9, open: 90, done: 200 }]) {
+    const l = X.todos(t, W, H, true).filter((x) => x.c !== "n"), at = l.map((x) => x.d).join("").match(/-?\d+(\.\d+)?/g).map(Number);
+    assert.ok(l.length);
+    at.forEach((v, i) => assert.ok(i % 2 ? v >= 0 && v <= H * .69 : v >= W * .48 && v <= W + 13, (i % 2 ? "y " : "x ") + v));
+  }
+});
+
 test("樣品的封面和點進去的頁首是同一塊薄片（v0.45.0）", () => {
   const nums = (l) => l.find((x) => x.c === "m").d.match(/-?\d+(\.\d+)?/g).map(Number);
   const shape = (l) => {                                       // 只看樣子：平移、放大縮小都不算（長寬可以各自縮放）

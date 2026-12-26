@@ -20,6 +20,9 @@ const BROWSERS = (process.env.E2E_BROWSERS || "chromium").split(",").map((s) => 
 const PYTHON = process.env.E2E_PYTHON || (process.platform === "win32" ? "python" : "python3");
 const NOW = new Date("2036-03-12T10:00:00+08:00");
 const TODAY = "2036-03-12";
+// 手機同步、行程那兩段用的是真的時鐘（電腦版那一段頁面的時鐘是固定的）：挑一個現在是中午的時區（都沒有日光節約），半夜跑也不會跑到一半換日（v0.45.0 在雲端剛好跨過台灣的十二點）
+const NOON = ["Africa/Abidjan", "Africa/Lagos", "Africa/Johannesburg", "Asia/Riyadh", "Asia/Dubai", "Asia/Karachi", "Asia/Dhaka", "Asia/Bangkok", "Asia/Taipei", "Asia/Tokyo", "Australia/Brisbane", "Pacific/Guadalcanal", "Pacific/Tarawa",
+  "Pacific/Pago_Pago", "Pacific/Honolulu", "Pacific/Gambier", "Pacific/Pitcairn", "America/Phoenix", "America/Costa_Rica", "America/Bogota", "America/Puerto_Rico", "America/Argentina/Buenos_Aires", "Atlantic/South_Georgia", "Atlantic/Cape_Verde"][(36 - new Date().getUTCHours()) % 24];
 const PAGES = ["#/day", "#/todos", "#/journal", "#/book", "#/settings"];
 const TYPES = { ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
                 ".png": "image/png", ".webmanifest": "application/manifest+json" };
@@ -686,7 +689,7 @@ async function gemFlow(kind, browser, base) {
   const cov = await outline(".row.sample .cover.own"), inBox = await page.evaluate(() => { const c = document.querySelector(".cover.own").getBoundingClientRect(), p = document.querySelector(".cover.own .cs-m").getBoundingClientRect(); return p.left >= c.left && p.right <= c.right && p.top >= c.top && p.bottom <= c.bottom; });
   await shot(page, kind + "-水晶-樣品封面");
   await page.click(".row.sample");
-  await page.waitForSelector(".head-art .cs-m");
+  await until(page, () => (document.querySelector(".sheet-head .title") || {}).textContent === "#A012" && !!document.querySelector(".head-art .cs-m"));      // 等換到那一頁：總覽的頁首也有圖
   const top_ = await outline(".head-art");
   ok(label + "：沒有照片的樣品，封面整塊看得到，和點進去的頁首是同一塊薄片", inBox && cov.length === top_.length && cov.every((v, i) => Math.abs(v - top_[i]) < .03), [inBox, cov, top_]);
 
@@ -3741,7 +3744,7 @@ elif a[:2] == ["serve", "status"]: print(json.dumps({"Web": {"my-pc.tail1234.ts.
 elif a[-1] == "off": os.remove(f)
 else: open(f, "w").write(a[-1])
 `, { mode: 0o755 });
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "",
+  const env = Object.assign({}, process.env, { TZ: NOON, DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "",
                                                PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8", DAYBOOK_TAILSCALE: fake, DAYBOOK_PHONE_PORT: String(port), DAYBOOK_RUN_VALUE: "off" });
   const run = () => new Promise((resolve, reject) => {
     const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env });
@@ -3756,7 +3759,7 @@ else: open(f, "w").write(a[-1])
   const focus = (page) => page.evaluate(() => window.dispatchEvent(new Event("focus")));
   const sync = (page) => page.evaluate(() => DaybookSync.now());
   try {
-    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: NOON });
     const a = await ctx.newPage();
     watch(a, label + " 電腦", pc.url.split("?")[0], problems);
     await a.goto(pc.url);
@@ -3774,7 +3777,7 @@ else: open(f, "w").write(a[-1])
     await shot(a, kind + "-同步-電腦設定");
 
     // 手機：先離線記一筆，再配對
-    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: NOON });
     const b = await mob.newPage();
     watch(b, label + " 手機", phoneBase, problems);
     await b.goto(phoneBase);
@@ -3878,7 +3881,7 @@ else: open(f, "w").write(a[-1])
     await ctx.close();
     pc = await run();
     await sync(b);
-    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: NOON });
     const c = await ctx.newPage();
     watch(c, label + " 電腦", pc.url.split("?")[0], problems);
     await c.goto(pc.url);
@@ -4015,14 +4018,14 @@ async function talFlow(kind, browser) {
   console.log(label + "：和 Tallomi 互相顯示");
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "daybook-test-tal-")), box = path.join(tmp, "share"), theirs = path.join(box, "tallomi-events.json"), oursAt = path.join(box, "daybook-events.json");
   const port = await new Promise((r) => { const s = http.createServer().listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
-  const env = Object.assign({}, process.env, { DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "", DAYBOOK_TAILSCALE: "", DAYBOOK_RUN_VALUE: "off",
+  const env = Object.assign({}, process.env, { TZ: NOON, DAYBOOK_HOME: path.join(tmp, "home"), YEEPHUB_STATUS_DIR: path.join(tmp, "status"), YEEP_MSG_DIR: path.join(tmp, "inbox"), DAYBOOK_TALLOMI_LNK: "", DAYBOOK_MAGIC: "", DAYBOOK_TAILSCALE: "", DAYBOOK_RUN_VALUE: "off",
     YEEP_SHARE_DIR: box, DAYBOOK_PHONE_PORT: String(port), PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8" });
   fs.mkdirSync(path.join(tmp, "home"), { recursive: true }); fs.mkdirSync(box);
   const token = "t".repeat(40), hash = require("crypto").createHash("sha256").update(token).digest("hex");
   fs.writeFileSync(path.join(tmp, "home", "settings.json"), JSON.stringify({ device: "pc-tal", phone: { on: true, url: "https://my-pc.tail1234.ts.net:8444/", devices: [{ id: "aaaa0001", name: "測試手機", hash, since: "2026-01-01", seen: 1 }] } }));
   const proc = spawn(PYTHON, ["-m", "daybook", "--no-window", "--seconds", "240"], { cwd: ROOT, env }), problems = [];
   let ctx = null, mob = null;
-  const day = (n) => { const d = new Date(Date.now() + n * 86400000); return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Taipei", year: "numeric", month: "2-digit", day: "2-digit" }).format(d); };
+  const day = (n) => { const d = new Date(Date.now() + n * 86400000); return new Intl.DateTimeFormat("en-CA", { timeZone: NOON, year: "numeric", month: "2-digit", day: "2-digit" }).format(d); };
   const today = day(0), tell = (items) => { fs.writeFileSync(theirs + ".t", JSON.stringify({ yeepshare: 1, app: "tallomi", at: Date.now(), phone: 443, items })); fs.renameSync(theirs + ".t", theirs); };
   const mine = () => (fs.existsSync(oursAt) ? JSON.parse(fs.readFileSync(oursAt, "utf8")).items.map((x) => [x.name, x.date, x.time]) : null);
   const soon = async (fn) => { const end = Date.now() + 20000; for (;;) { const got = fn(); if (got) return got; if (Date.now() > end) return got; await new Promise((r) => setTimeout(r, 60)); } };
@@ -4034,7 +4037,7 @@ async function talFlow(kind, browser) {
       proc.stderr.on("data", (d) => { buf += d; });
       proc.on("exit", () => reject(new Error("python -m daybook 一開就結束了：" + buf)));
     });
-    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    ctx = await browser.newContext({ viewport: { width: 1280, height: 900 }, locale: "zh-TW", timezoneId: NOON });
     const a = await ctx.newPage();
     watch(a, label + " 電腦", url.split("?")[0], problems);
     await a.goto(url);
@@ -4116,7 +4119,7 @@ async function talFlow(kind, browser) {
 
     // 手機：同步拿到的留著，離線也看得到；從手機打的也過去
     const host = "https://my-pc.tail1234.ts.net:8444/", local = "http://127.0.0.1:" + port + "/";
-    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: "Asia/Taipei", serviceWorkers: "block" });
+    mob = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, hasTouch: true, isMobile: true, locale: "zh-TW", timezoneId: NOON, serviceWorkers: "block" });
     let away = false;
     await mob.route(host + "**", async (route) => {
       if (away && route.request().url().includes("/sync/")) return route.abort();
