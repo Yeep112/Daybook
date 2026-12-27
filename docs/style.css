@@ -554,6 +554,17 @@ html.kb-open .find { max-height: calc(var(--vvh, 60vh) - 150px); }
 button.timer:active { transform: var(--press); }
 .timer b { flex: none; font: 700 17px/1.2 var(--num); font-variant-numeric: tabular-nums; }
 .timer > span, .timer-say span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink-2); }
+/* iPhone 旁邊的鈴：交給系統的計時器 */
+.timer-row { display: flex; align-items: center; gap: 6px; max-width: 100%; }
+.timer-row .timer { min-width: 0; }
+.timer-bell { pointer-events: auto; flex: none; border: 1px solid var(--rule); background: var(--sheet); box-shadow: var(--shadow); }
+.timer-bell.on { border-color: var(--margin); background: var(--margin-wash); color: var(--margin-ink); }
+.bell-steps { margin: 10px 0 14px; padding-left: 1.5em; line-height: 1.6; }
+.bell-steps li { margin: 0 0 10px; }
+.bell-steps .btn { margin: 6px 0 0; display: flex; width: max-content; }
+.bell-help { margin: 0 0 12px; }
+.bell-help summary { padding: 9px 0; cursor: pointer; color: var(--ink-2); }
+.bell-line { margin: 12px 0 4px; }
 .timer-ring { flex: none; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle, var(--sheet) 56%, transparent 58%), conic-gradient(var(--margin) calc(var(--p, 0) * 1deg), var(--rule) 0); }
 .timer.done { width: 100%; flex-wrap: wrap; gap: 6px 9px; padding: 9px 12px 10px 16px; border-color: var(--margin); border-width: 2px; animation: timer-in .5s cubic-bezier(.3, 1.7, .5, 1); }
 .timer-acts { flex: 1 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; }
@@ -564,7 +575,7 @@ button.timer:active { transform: var(--press); }
 @keyframes timer-in { from { transform: scale(.9, .8); } }
 .timer-big { margin: 6px 0 2px; font: 700 54px/1.1 var(--num); font-variant-numeric: tabular-nums; }
 html.kb-open .timers { bottom: calc(var(--kb, 0px) + 12px); }
-html.kb-open .timer:not(.done) { display: none; }
+html.kb-open :is(.timer:not(.done), .timer-bell) { display: none; }
 html.selecting .timers { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 24px); }
 .table-wrap { overflow-x: auto; margin: 10px 0 0; border: 1px solid var(--rule); border-radius: 10px; -webkit-overflow-scrolling: touch; }
 .table-wrap table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 15px; line-height: 1.5; }
@@ -1320,7 +1331,7 @@ a.pair-tab:hover { color: var(--margin-ink); }
 .plan-card.lifted, .plan-event.lifted { opacity: .35; }
 .plan-card.ghost, .plan-event.ghost { position: fixed; z-index: 60; margin: 0; pointer-events: none; box-shadow: 0 8px 24px rgba(16, 22, 26, .28); }
 html.plan-dragging, html.plan-dragging * { cursor: grabbing !important; }
-html.plan-dragging :is(.toast, .nav, .fab, .timer) { pointer-events: none; opacity: .25; }      /* 拖的時候不能擋住底下的那一天 */
+html.plan-dragging :is(.toast, .nav, .fab, .timer, .timer-bell) { pointer-events: none; opacity: .25; }      /* 拖的時候不能擋住底下的那一天 */
 @media (max-width: 999px) { .plan-day.bare { display: none; } }      /* 上下排時，過去而且沒東西的日子先不列：今天才不會被擠到很下面 */
 .chips.place .chip { min-height: 44px; }
 @media (min-width: 640px) { .plan-tray-list { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); } }

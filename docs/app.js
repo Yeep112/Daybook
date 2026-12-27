@@ -136,6 +136,7 @@
   }
   function openBtn(name, fn) { return h("button", { class: "row-open", type: "button", "aria-label": name, onclick: function (e) { e.stopPropagation(); fn(e); } }, svg("journal")); }      // 裡面不放字：選取、複製那一列時不會多出來
 
+  function onApple() { return /iP(hone|ad|od)/.test(root.navigator.userAgent || "") || (root.navigator.platform === "MacIntel" && root.navigator.maxTouchPoints > 1); }      // iPhone、iPad（iPad 會說自己是 Mac）
   function composing(e) { return e.isComposing || e.keyCode === 229; }     // 中文輸入法還在選字
 
   function caretEnd(el) {
@@ -2810,20 +2811,20 @@
 
   // ------------------------------------------------------------ 步驟倒數（v0.46.0）：步驟裡寫了時間（「烤 90 s」），點一下就開始數
   // 記的是「什麼時候到」，所以關掉再開、手機鎖住再回來都接得上；只在這台裝置（偏好 count0～count2）。
-  // 手機鎖住、切到別的 App 時網頁是停住的，不會響：數的時候請螢幕不要自己關（wakeLock）。電腦留在右下角的，由那邊說（remind.py）。
+  // 手機鎖住、切到別的 App 時網頁是停住的，不會響：數的時候請螢幕不要自己關（wakeLock），iPhone 可以按鈴交給系統的計時器（bellOf）。電腦留在右下角的，由那邊說（remind.py）。
   var COUNTS = 3, counts = null, $counts = null, beatTimer = 0, rang = 0, alarm = false, sound = null, awake = null, askedAt = 0;
   function countsOf() {
     if (counts) return counts;
     counts = [];
     for (var i = 0; i < COUNTS; i++) {
       var r = (S.getPref("count" + i, "") || "").split("|");
-      if (r.length === 5 && +r[1] > 0 && Date.now() - +r[2] < 3600000) counts.push({ page: r[0], secs: +r[1], end: +r[2], step: +r[3], name: r[4] });
+      if ((r.length === 5 || r.length === 6) && +r[1] > 0 && Date.now() - +r[2] < 3600000) counts.push({ page: r[0], secs: +r[1], end: +r[2], step: +r[3], name: r[4], sys: r[5] === "b" });      // sys：交給 iPhone 的計時器了
     }
     return counts;
   }
   function keepCounts() {
     for (var i = 0; i < COUNTS; i++) {
-      var c = counts[i], v = c ? [c.page, c.secs, c.end, c.step, c.name].join("|") : "";
+      var c = counts[i], v = c ? [c.page, c.secs, c.end, c.step, c.name].concat(c.sys ? "b" : []).join("|") : "";
       if (S.getPref("count" + i, "") !== v) S.setPref("count" + i, v);
     }
   }
@@ -2840,6 +2841,7 @@
     if (l.length >= COUNTS) { toast("一次最多三個倒數，先停掉一個"); return; }
     l.push({ page: page, secs: secs, end: Date.now() + secs * 1000, step: step, name: countName(text) });
     T.tick(); wakeSound(); keepCounts(); beat();
+    if (S.mode !== "pc" && onApple() && !S.getPref("bell", "")) { S.setPref("bell", "0"); toast("要鎖住手機的話，按倒數旁邊的鈴，交給 iPhone 的計時器", "", null, 7000); }
   }
   function countName(text) { return text.replace(/[|\s]+/g, " ").trim().slice(0, 36); }
   /** 倒數的那一步，現在能不能打勾：→ { n, on, more 後面還有沒有 }；那一頁拿掉了、那一步改過了、已經打勾了 → null。 */
@@ -2862,7 +2864,10 @@
   }
   /** 自己把那一步打勾了：時間已經到的那一個就收起來，不用再按「知道了」。 */
   function stepTicked(page, i) { countsOf().filter(function (c) { return c.done && c.page === page && c.step === i; }).forEach(stopCount); }
-  function moreCount(c) { c.end = Math.max(c.end, Date.now()) + 60000; c.done = false; wakeSound(); keepCounts(); beat(); }
+  function moreCount(c) {
+    if (c.sys && !c.done) toast("iPhone 的計時器不會跟著加。要的話再按一次鈴", "", null, 6000);
+    c.end = Math.max(c.end, Date.now()) + 60000; c.done = false; c.sys = false; wakeSound(); keepCounts(); beat();
+  }
   function stopCount(c) { var l = countsOf(), i = l.indexOf(c); if (i >= 0) l.splice(i, 1); keepCounts(); beat(); }
   function wakeSound() {                                       // 聲音要在點下去的那一刻打開，之後才響得了
     try { var A_ = root.AudioContext || root.webkitAudioContext; if (!sound && A_) sound = new A_(); if (sound && sound.state !== "running") sound.resume(); } catch (e) { sound = null; }
@@ -2897,15 +2902,45 @@
       var left = c.end - now;
       if (left > 0) { next = Math.min(next, left % 1000 + 20); return; }
       if (!c.done) { c.done = true; rang = 0; if ($layer.firstChild) { alarm = true; toast("時間到：" + c.name, "知道了", function () { alarm = false; stopCount(c); }, 60000); } }
-      if (left > -120000) loud = true;                         // 響兩分鐘就不響了，畫面照舊留著
+      if (left > (c.sys ? -1500 : -120000)) loud = true;       // 響兩分鐘就不響了，畫面照舊留著。交給 iPhone 的那邊會一直響，這裡響一聲就好
     });
     if (loud && now - rang > 3800) { rang = now; ring(); }
     paintCounts(now);
-    holdScreen(l.some(function (c) { return c.end > now - 120000; }));
+    holdScreen(l.some(function (c) { return !c.sys && c.end > now - 120000; }));
     if (l.length) beatTimer = root.setTimeout(beat, next);
   }
+  /** 旁邊的鈴（只有 iPhone、iPad 有，v0.47.0）：交給系統的計時器，鎖住手機也會響。網頁開不了「時鐘」，只能請內建的「捷徑」跑使用者自己做的那一個；
+   *  出去的只有剩幾秒（C.ringUrl）。有沒有成功網頁看不到，所以第一次先設定、請人自己聽過（偏好 bell：""｜"0" 說過有鈴｜"1" 聽過會響）。 */
+  function bellOf(c, wide) {
+    var a = h("a", { class: wide ? "btn" : "icon-btn timer-bell" + (c.sys ? " on" : ""), href: C.ringUrl((c.end - Date.now()) / 1000), title: "鎖住手機也會響" }, wide ? (c.sys ? "再交一次" : "交給 iPhone 的計時器") : [icon("bell"), h("span", { class: "sr", text: c.sys ? "已經交給 iPhone 的計時器" : "交給 iPhone 的計時器，鎖住手機也會響" })]);
+    a.addEventListener("click", function (e) {
+      if (S.getPref("bell", "") !== "1") { e.preventDefault(); openBell(); return; }
+      if (c.sys && !wide) { e.preventDefault(); openCount(c); return; }
+      a.href = C.ringUrl((c.end - Date.now()) / 1000);         // 按下去的那一刻還剩幾秒
+      c.sys = true; keepCounts();
+      root.setTimeout(function () { if (wide) closeDialog(); beat(); }, 0);
+    });
+    return a;
+  }
+  function openBell() {
+    hideToast();
+    openDialog("鎖住手機也會響", function (dlg) {
+      function li(text, more) { return h("li", null, text, more || null); }
+      add(dlg, [h("p", { class: "say", text: "手機鎖住時網頁是停住的，響不了；iPhone 自己的計時器可以。在內建的「捷徑」做一個來開它，做一次就好：" }),
+        h("ol", { class: "bell-steps" }, li("打開「捷徑」，會是一個新的。", h("a", { class: "btn small", href: "shortcuts://create-shortcut", text: "打開捷徑" })),
+          li("在最下面搜尋「計時」，選時鐘圖示、「開始計時」開頭的那一個。"),
+          li("點那一行的時間，在鍵盤上面那排選「捷徑輸入」（沒有的話，按住那一格）；後面的單位改成「秒」。"),
+          li(["點最上面的名稱，重新命名成 ", h("b", { text: C.RING_NAME }), "（要一模一樣），再按右上角完成。"]),
+          li("回到這裡試一次。", h("a", { class: "btn small", href: C.ringUrl(5), text: "試 5 秒" }))),
+        h("details", { class: "bell-help" }, h("summary", { text: "沒有響？" }), h("p", { class: "say small", text: "打開那個捷徑看三件事：名稱是 " + C.RING_NAME + "，前後沒有空格；數字那一格是藍色的「捷徑輸入」；單位是「秒」。" }),
+          h("a", { class: "btn small", href: "shortcuts://open-shortcut?name=" + C.RING_NAME, text: "打開那個捷徑" })),
+        h("p", { class: "say small", text: "交過去的只有幾秒，步驟的字不會過去。第一次可能會問要不要打開「捷徑」，按「打開」；響完從左上角或主畫面回到 Daybook。" }),
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "有響，以後都這樣", onclick: function () { S.setPref("bell", "1"); closeDialog(); beat(); toast("好了。以後按鈴就會交給 iPhone 的計時器"); } }), h("button", { class: "btn", type: "button", text: "關起來", onclick: closeDialog }))]);
+    });
+  }
+
   function paintCounts(now) {
-    var l = countsOf(), here = state.pageId, key = l.map(function (c) { c.can = c.done ? stepAt(c) : null; return c.page + c.step + "." + c.secs + (c.can ? c.can.more ? "!+" : "!=" : c.done ? "!" : c.page === here ? "-" : ""); }).join();
+    var l = countsOf(), here = state.pageId, key = l.map(function (c) { c.can = c.done ? stepAt(c) : null; return c.page + c.step + "." + c.secs + (c.can ? c.can.more ? "!+" : "!=" : c.done ? "!" : (c.page === here ? "-" : "") + (c.sys ? "b" : "")); }).join(), bell = S.mode !== "pc" && onApple();
     if (!$counts) { if (!l.length) return; $counts = h("div", { class: "timers", role: "region", "aria-label": "倒數" }); doc.body.appendChild($counts); }
     $counts.hidden = !l.length;                                // 先露出來才量得到多高
     $counts.classList.toggle("right", $fab.hidden);            // 沒有「＋」的頁面靠右：左邊是步驟的字
@@ -2914,11 +2949,11 @@
       $counts.textContent = "";
       $counts.classList.toggle("loud", l.some(function (c) { return c.done; }));
       l.forEach(function (c) {
+        var pill = c.done ? null : h("button", { class: "timer", type: "button", onclick: function () { openCount(c); } }, h("i", { class: "timer-ring", "aria-hidden": "true" }), h("span", { class: "sr", text: "正在倒數 " }), h("b"),
+          h("span", { class: c.page === here ? "sr" : "", text: c.name }));         // 就在那一頁：步驟上看得到是哪一步，不用再寫一次擋住字
         add($counts, c.done ? h("div", { class: "timer done", role: "alert" }, h("div", { class: "timer-say" }, h("b", { text: "時間到" }, h("i", { class: "late-by", "aria-hidden": "true" })), h("span", { text: c.name })),
             h("div", { class: "timer-acts" }, h("button", { class: "btn small", type: "button", text: "再 1 分鐘", onclick: function () { moreCount(c); } }), h("button", { class: "btn small" + (c.can ? "" : " primary"), type: "button", text: "知道了", onclick: function () { stopCount(c); } }),
-              c.can ? h("button", { class: "btn small primary", type: "button", "data-next": "1", text: c.can.more ? "做完，下一步" : "做完了", onclick: function () { stepDone(c); } }) : null))
-          : h("button", { class: "timer", type: "button", onclick: function () { openCount(c); } }, h("i", { class: "timer-ring", "aria-hidden": "true" }), h("span", { class: "sr", text: "正在倒數 " }), h("b"),
-            h("span", { class: c.page === here ? "sr" : "", text: c.name })));         // 就在那一頁：步驟上看得到是哪一步，不用再寫一次擋住字
+              c.can ? h("button", { class: "btn small primary", type: "button", "data-next": "1", text: c.can.more ? "做完，下一步" : "做完了", onclick: function () { stepDone(c); } }) : null)) : bell ? h("div", { class: "timer-row" }, pill, bellOf(c)) : pill);
       });
       doc.documentElement.style.setProperty("--counts", l.length ? $counts.offsetHeight + 8 + "px" : "0px");      // 提示往上讓
     }
@@ -2938,12 +2973,14 @@
     if (big) { var c0 = l[+big.getAttribute("data-i")]; big.textContent = !c0 || c0.done ? "時間到" : left(c0); }
   }
   function openCount(c) {
+    var bell = S.mode !== "pc" && onApple();
     openDialog("倒數", function (dlg) {
       add(dlg, [h("p", { class: "timer-big", role: "timer", "data-i": String(countsOf().indexOf(c)) }), h("p", { class: "say", text: c.name }),
-        h("p", { class: "say small", text: S.mode === "pc" ? (S.info.stay ? "視窗縮小或關掉，時間到了也會從右下角跳通知。" : "視窗要開著才會響。設定裡選「留在右下角」，關掉視窗也會跳通知。") : (awake ? "數的時候螢幕會一直亮著。" : "這支手機不讓網頁控制螢幕，會自己暗掉的話先點一下。") + "手機鎖住、切到別的 App，或調成靜音時不會響，回來會馬上說。" }),
-        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "加 1 分鐘", onclick: function () { moreCount(c); } }), h("button", { class: "btn", type: "button", text: "關起來", onclick: closeDialog }),
+        h("p", { class: "say small", text: bell && c.sys ? "已經交給 iPhone 的計時器，鎖住也會響。這裡停掉、加時間，那邊不會跟著變，要到「時鐘」改。" : S.mode === "pc" ? (S.info.stay ? "視窗縮小或關掉，時間到了也會從右下角跳通知。" : "視窗要開著才會響。設定裡選「留在右下角」，關掉視窗也會跳通知。") : (awake ? "數的時候螢幕會一直亮著。" : "這支手機不讓網頁控制螢幕，會自己暗掉的話先點一下。") + "手機鎖住、切到別的 App，或調成靜音時不會響，回來會馬上說。" }),
+        bell && !c.done ? h("div", { class: "row-line bell-line" }, bellOf(c, true), S.getPref("bell", "") === "1" ? h("button", { class: "btn small", type: "button", text: "設定步驟", onclick: openBell }) : null) : null,
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "加 1 分鐘", onclick: function () { var was = c.sys; moreCount(c); if (was) openCount(c); } }), h("button", { class: "btn", type: "button", text: "關起來", onclick: closeDialog }),
           state.pageId === c.page ? null : h("button", { class: "btn", type: "button", text: "到那一頁", onclick: function () { go("#/book/" + c.page); } }), h("span", { class: "grow" }),
-          h("button", { class: "btn danger", type: "button", text: "停掉", onclick: function () { closeDialog(); stopCount(c); } }))]);
+          h("button", { class: "btn danger", type: "button", text: "停掉", onclick: function () { closeDialog(); stopCount(c); if (c.sys && !c.done) toast("iPhone 的計時器還在數，到「時鐘」停掉", "", null, 6000); } }))]);
     });
     paintCounts(Date.now());
   }
@@ -5622,8 +5659,7 @@
   /** 打密碼的格子：iPhone、iPad 用系統的密碼格（不會被鍵盤學起來、不能用第三方鍵盤）；別的裝置用遮起來的文字格——
    *  不用 type=password，瀏覽器才不會問「要不要記住密碼」而把它存進瀏覽器（還可能同步到雲端）。 */
   function secretBox(attrs, shown) {
-    var apple = /iP(hone|ad|od)/.test(root.navigator.userAgent || "") || (root.navigator.platform === "MacIntel" && root.navigator.maxTouchPoints > 1);
-    var masks = root.CSS && root.CSS.supports && root.CSS.supports("-webkit-text-security", "disc");
+    var apple = onApple(), masks = root.CSS && root.CSS.supports && root.CSS.supports("-webkit-text-security", "disc");
     var el = h("input", attrs);
     el.setAttribute("autocomplete", "off"); el.setAttribute("autocorrect", "off"); el.setAttribute("autocapitalize", "off"); el.setAttribute("spellcheck", "false");
     if (shown) el.type = "text";

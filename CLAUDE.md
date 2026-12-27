@@ -340,6 +340,12 @@
     - 修飾用的 class 名稱先搜尋 `style.css` 有沒有人用：`.row.fixed.plan` 撞到「排一週」的 `.plan`，每月固定歪了四版沒有人發現；倒數那一塊一開始叫 `.count`，撞到標題旁邊的「3 項」。做完跟 `main` 比一次：新加的名字以前有沒有用過。
     - 電腦右邊「接下來的行程」只在「今天」「待辦」出現：拿文獻、日誌給別人看時旁邊不要露出行程名稱。
 
+54. 倒數交給 iPhone 的計時器（v0.47.0；`core.ringUrl`、`app.js` 的 `bellOf`／`openBell`；使用者 2026-12-27 選的）：
+    - 網頁在手機鎖住時是停住的，也開不了「時鐘」：只能用網址請內建的「捷徑」跑使用者自己做的那一個（名稱 `RING_NAME`）。只有 iPhone、iPad 有這顆鈴（`onApple`）。
+    - **出去的只有幾秒**：請「捷徑」跑東西一律走 `C.ringUrl`，不給步驟的字、哪一頁。要多給一種（例如計時器的名稱）是新的隱私改動，要問兩次。能打開別的 App 的網址都要登記在 `tests/fixtures/exits.json`（`tests/test_exits.py`）。
+    - 一定是使用者按了那一顆才打開（真的 `<a href>`，網址在按下去的那一刻才算剩幾秒），不要自己跳去別的 App。
+    - 網頁看不到有沒有成功：設定的最後請人自己聽過一次才記起來（偏好 `bell`）；交過去以後（`c.sys`，存在 `count0`～`count2` 的第六格）停掉、加時間都要說「那邊不會跟著變」。這裡照舊響一聲，不能完全不響。
+
 ### 測試（交付前全部要過）
 
 ```
@@ -350,7 +356,8 @@ node --test tests/core.test.js tests/scene.test.js tests/paper.test.js tests/vau
 node tests/e2e.js shots                       # 真的用瀏覽器走一遍（要 Playwright）：手機 390 寬＋電腦 1280 寬＋電腦版；截圖放 shots/
 ```
 
-- 雲端（`.github/workflows/test.yml`）：Windows Python 3.9、Windows、Mac、Linux（Linux 跑畫面：Chromium 和 WebKit ≈ iPhone 的 Safari）。
+- 雲端（`.github/workflows/test.yml`）：Windows Python 3.9、Windows、Mac、Linux（Linux 跑畫面：Chromium 和 WebKit ≈ iPhone 的 Safari，v0.47.0 起各一台、同時跑，約 14 分鐘；
+  擠在同一台要 24 分鐘，超過 `timeout-minutes` 就算沒過、那個版本號就不能用了。畫面測試變長時要看一下離上限多遠）。
   改得多的版本先在佔號碼的分支上跑過再推 `pending`：`gh workflow run test.yml -R Yeep112/Daybook --ref claim/<版本>`（v0.46.0；沒過就在那裡修，`pending` 上不會留下一個沒過的號碼）。
   Linux 固定 `ubuntu-24.04`＋Playwright 1.66.1（v0.11.0 換的；1.49.1 的 Linux WebKit 會自己當掉）；要換其中一個就兩個一起換、看雲端真的裝得起來。
   Windows 另外「真的開一次視窗」（`tools/window_check.py`，不擋發佈，但每版要去看它的結果和截圖）。

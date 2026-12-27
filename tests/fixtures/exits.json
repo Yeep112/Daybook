@@ -73,6 +73,11 @@
   "sw.js": 1,
   "sync.js": 2
  },
+ "iPhone、iPad 內建的「捷徑」（v0.47.0；人按了鈴才會打開，帶出去的只有幾秒，由 core.js 的 ringUrl 算）": [
+  "shortcuts://create-shortcut",
+  "shortcuts://open-shortcut?name=",
+  "shortcuts://run-shortcut?name="
+ ],
  "Yeep Hub 卡片（別的軟體讀得到）": [
   "line",
   "running",

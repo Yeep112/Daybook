@@ -1229,6 +1229,7 @@ async function countFlow(kind, browser, base) {
     const label = kind + " 步驟倒數（" + size.name + "）", problems = [];
     console.log("手機版（網站）：" + label);
     const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.touch, isMobile: size.touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    await ctx.addInitScript(() => Object.defineProperty(navigator, "platform", { get: () => "Linux" }));      // 這裡測的是 iPhone 以外的（iPhone 旁邊多一顆鈴，見 bellFlow）
     let page = await ctx.newPage();
     watch(page, label, base, problems);
     await page.clock.install({ time: NOW });
@@ -1244,6 +1245,7 @@ async function countFlow(kind, browser, base) {
     await page.click(".timer-chip >> nth=1");
     await pass(30.3);
     eq(label + "：點了就開始數，步驟上也看得到", [await pills(), await chips()], [["0:30"], ["5:00", "0:30", "1:30"]]);
+    eq(label + "：不是 iPhone 就沒有鈴", await page.locator(".timer-bell").count(), 0);
     eq(label + "：點時間不會把那一步打勾", await page.locator('.step-no[aria-checked="true"]').count(), 0);
     eq(label + "：數的時候沒有超出畫面", await overflow(page), []);
     await goto(page, base, "#/day");
@@ -1315,6 +1317,86 @@ async function countFlow(kind, browser, base) {
     eq(label + "：可以同時數三個", (await pills()).length, 3);
     ok(label + "：下面讓出三個的高度", (await page.evaluate(() => parseInt(getComputedStyle(document.getElementById("main")).paddingBottom, 10))) > 120);
     eq(label + "：最後一步捲得到、沒被蓋住", await page.evaluate(() => { window.scrollTo(0, 99999); const a = [...document.querySelectorAll(".steps-list li")].pop().getBoundingClientRect(), b = document.querySelector(".timers").getBoundingClientRect(); return a.bottom <= b.top || a.right <= b.left || b.right <= a.left; }), true);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
+/** iPhone：倒數交給系統的計時器（v0.47.0）。真的「捷徑」只有手機上有：這裡看網址對不對、出去的只有幾秒、畫面說得清楚。 */
+const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+async function bellFlow(kind, browser, base) {
+  for (const w of [390, 320]) {
+    const label = kind + " 交給 iPhone 計時器（" + w + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: 700 }, hasTouch: true, isMobile: true, userAgent: IPHONE, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    await ctx.addInitScript(() => {                               // 不真的離開：記下本來要打開的網址；震幾下就是響幾次
+      window.gone = []; window.buzz = 0;
+      Object.defineProperty(navigator, "vibrate", { value: () => { window.buzz += 1; return true; }, configurable: true });
+      window.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a[href]"); if (a && !/^#/.test(a.getAttribute("href")) && !e.defaultPrevented) { window.gone.push(a.href); e.preventDefault(); } });
+    });
+    let page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    const id = await page.evaluate(() => { const S = DaybookStore, C = DaybookCore, it = C.makePage({ title: "編的樣品", text: "1. 旋塗 60 s\n2. 烤 90 s\n3. 吹乾" }, S.ctx()); return S.save([it]).then(() => it.id); });
+    const gone = () => page.evaluate(() => window.gone), pass = (secs) => page.clock.runFor(secs * 1000), says = (t) => until(page, (x) => document.getElementById("toast").textContent.includes(x), t);
+    const RUN = /^shortcuts:\/\/run-shortcut\?name=Daybook&input=text&text=(\d{1,5})$/;
+    await goto(page, base, "#/book/" + id);
+    await page.click(".timer-chip >> nth=0");
+    await says("按倒數旁邊的鈴");
+    await page.click(".timer-bell");
+    await page.waitForSelector(".bell-steps");
+    await settled(page);
+    eq(label + "：第一次先說怎麼設定，還不會離開", [await gone(), await overflow(page)], [[], []]);
+    await page.click(".bell-help summary");
+    eq(label + "：設定裡的三個網址", await page.$$eval(".dialog a", (e) => e.map((x) => x.getAttribute("href"))), ["shortcuts://create-shortcut", "shortcuts://run-shortcut?name=Daybook&input=text&text=5", "shortcuts://open-shortcut?name=Daybook"]);
+    if (w === 390) await shot(page, kind + "-鎖住也會響-設定");
+    await page.click('.bell-steps a:has-text("試 5 秒")');
+    await page.click('.dialog .btn:has-text("有響")');
+    await says("以後按鈴就會交給 iPhone");
+    await pass(20);
+    await page.click(".timer-bell");
+    let l = await gone(), left = RUN.exec(l[1] || "");
+    ok(label + "：按鈴把剩幾秒交過去，沒有別的字", l.length === 2 && left && +left[1] > 25 && +left[1] <= 40, l);
+    await until(page, () => !!document.querySelector(".timer-bell.on"));
+    eq(label + "：交過去以後看得出來，也沒有超出畫面", [/\|b$/.test(await page.evaluate(() => DaybookStore.getPref("count0", ""))), await overflow(page)], [true, []]);
+    await goto(page, base, "#/day");
+    if (w === 390) await shot(page, kind + "-鎖住也會響");
+    ok(label + "：不會蓋住「＋」", await page.evaluate(() => { const a = document.querySelector(".timers").getBoundingClientRect(), f = document.getElementById("fab"), b = f.getBoundingClientRect(); return f.hidden || a.right <= b.left || a.bottom <= b.top; }));
+    await page.click(".timer-bell");
+    await page.waitForSelector(".timer-big");
+    eq(label + "：再按不會多開一個，說清楚那邊不會跟著變", [(await gone()).length, /已經交給 iPhone 的計時器/.test(await page.textContent(".dialog")), await overflow(page)], [2, true, []]);
+    await page.click('.dialog .btn:has-text("關起來")');
+
+    // App 被收掉再打開：還記得交過去了；那邊會一直響，這裡響一聲就好
+    await page.close();
+    page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: new Date(NOW.getTime() + 50000) });
+    await page.goto(base);
+    await ready(page);
+    await page.waitForSelector(".timer-bell.on");
+    await pass(25);
+    eq(label + "：重開以後還記得，時間到只響一聲", [await page.locator(".timer.done").count(), await page.evaluate(() => window.buzz)], [1, 1]);
+    await page.click('.timer.done .btn:has-text("再 1 分鐘")');
+    eq(label + "：再 1 分鐘是新的，要再按一次鈴", [await page.locator(".timer-bell").count(), await page.locator(".timer-bell.on").count()], [1, 0]);
+    await pass(75);
+    ok(label + "：沒有交過去的照舊一直響", (await page.evaluate(() => window.buzz)) >= 4, await page.evaluate(() => window.buzz));
+    await page.click('.timer.done .btn:has-text("再 1 分鐘")');
+    await page.click("button.timer");
+    await page.click('.dialog a:has-text("交給 iPhone 的計時器")');
+    await page.waitForSelector(".dialog", { state: "detached" });
+    ok(label + "：從倒數的視窗也可以交", RUN.test((await gone())[0] || ""), await gone());
+    await page.click("button.timer");
+    await page.click('.dialog .btn:has-text("加 1 分鐘")');
+    await says("不會跟著加");
+    await page.click('.dialog a:has-text("交給 iPhone 的計時器")');
+    await page.waitForSelector(".dialog", { state: "detached" });
+    await page.click("button.timer");
+    await page.click('.dialog .btn:has-text("停掉")');
+    await says("到「時鐘」停掉");
+    ok(label + "：從頭到尾出去的都只有數字", (await gone()).every((x) => RUN.test(x)), await gone());
     eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -4778,6 +4860,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "keys") { await keysFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "half") { await halfFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "weekly") { await weeklyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "art") { await artFlow(kind, browser, base); continue; }
@@ -4802,6 +4885,7 @@ async function talFlow(kind, browser) {
         await weeklyFlow(kind, browser, base);
         await halfFlow(kind, browser, base);
         await backFlow(kind, browser, base);
+        await bellFlow(kind, browser, base);
         await countFlow(kind, browser, base);
         await artFlow(kind, browser, base);
         await growFlow(kind, browser, base);
