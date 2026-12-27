@@ -1160,6 +1160,19 @@ test("在「今天」倒數的行程：最近的三個，今天也算，過了�
   assert.equal(one[1].cd, 1, "只改一次，倒數照舊");
 });
 
+test("待辦也能倒數：和行程一起算最近的三個，做完、沒排日期、過了的不算；重複的下一次接著倒數（v0.50.0）", () => {
+  const at = (d) => new Date(2036, 2, d, 12).getTime(), ctx = { now: at(12), by: "x", today: "2036-03-12" };
+  const td = (i, date, more) => C.clean(Object.assign({ id: "bbbbbbbb00" + i, t: "todo", u: at(1), c: at(2), by: "x", text: "事 " + i, date, cd: 1 }, more)), see = (l) => C.countdowns(l, "2036-03-12").map((r) => [r.it.text, r.left, +r.part.toFixed(2)]);
+  const ev = C.clean({ id: "aaaaaaaa001", t: "event", u: at(1), c: at(2), by: "x", text: "行程", date: "2036-03-17", cd: 1 });
+  assert.deepEqual(see([td(1, "2036-03-22"), ev, td(2, "2036-03-12"), td(3, "2036-03-11"), td(4, "2036-03-13", { done: true }), td(5, ""), td(6, "2036-03-14", { cd: 0 })]), [["事 2", 0, 1], ["行程", 5, .67], ["事 1", 10, .5]]);
+  // 每週重複的只搬這一次：下一次也已經排好了，只倒數搬走的這一次；做完了換下一次
+  const it = td(7, "2036-03-13", { rep: "week" }), moved = C.moveTodo({ [it.id]: it }, it.id, "2036-03-15", ctx);
+  assert.deepEqual(moved.map((x) => [x.date, x.cd]), [["2036-03-15", 1], ["2036-03-20", 1]]);
+  assert.deepEqual(see(moved), [["事 7", 3, .77]]);
+  assert.deepEqual(see([C.edit(moved[0], { done: true }, ctx), moved[1]]).map((x) => x.slice(0, 2)), [["事 7", 8]]);
+  assert.equal(C.edit(td(8, "2036-03-22"), { date: "" }, ctx).cd, undefined, "日期拿掉就沒得倒數");
+});
+
 test("放進手機行事曆的網址：出去的只有日期和幾點開始，不像的就沒有網址（v0.48.0）", () => {
   const url = C.calUrl("2036-03-12", "09:30");
   assert.equal(url, "shortcuts://run-shortcut?name=Daybook%20%E8%A1%8C%E7%A8%8B&input=text&text=2036-03-12%2009%3A30%3A00");

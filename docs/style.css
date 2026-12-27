@@ -570,8 +570,11 @@ button.timer:active { transform: var(--press); }
 .steps-list.checks .step-no { width: 28px; height: 28px; margin: 3px 3px 0; border-radius: 8px; }
 .steps-list.checks li.on > div { text-decoration: line-through; text-decoration-color: var(--ink-3); }
 .steps-list.checks li.pop .step-no { animation: pop .34s cubic-bezier(.2, 1.6, .4, 1); }
-.steps-list.checks + .row-line { margin: 8px 0 14px; flex-wrap: nowrap; }
-.steps-list.checks + .row-line .line-input { flex: 1 1 auto; min-width: 0; }
+.check-add { margin: 8px 0 14px; flex-wrap: nowrap; }
+.check-add .line-input { flex: 1 1 auto; min-width: 0; }
+.tuck { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: -4px 0 10px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: 500 14px/1.4 var(--font); text-align: left; cursor: pointer; }      /* 勾好的收在這一列下面 */
+.tuck svg { flex: none; width: 18px; height: 18px; }
+.steps-list.checks.under { margin-top: -4px; }
 .checks-bar .run-line { min-height: 0; }
 /* 「今天」最上面的倒數日 */
 .togo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 620px; }

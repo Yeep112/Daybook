@@ -1,9 +1,9 @@
 {
   "package": "yeep-core",
-  "version": "1.15.0",
+  "version": "1.17.0",
   "source": "https://github.com/Yeep112/yeep-core",
   "files": {
-    "__init__.py": "86b1c38d19ef",
+    "__init__.py": "b3b18f3b38ec",
     "ghauth.py": "00d3fdc28c2b",
     "hubstatus.py": "711471654183",
     "netlock.py": "efbf96f71af6",
@@ -11,7 +11,7 @@
     "prepush.py": "e66a3d515537",
     "receivemark.py": "830825604b78",
     "testguard.py": "875715cb47fd",
-    "updategate.py": "6a82118053f4",
+    "updategate.py": "9a91e0055a61",
     "vendor.py": "b1e5d778e834",
     "yeepmsg.py": "cefc3a1e5e9a"
   },

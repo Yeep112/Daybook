@@ -325,7 +325,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 14]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 15]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -1109,7 +1109,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [14, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [15, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1415,6 +1415,29 @@ async function listFlow(kind, browser, base) {
     await page.reload();
     await ready(page);
     ok(label + "：重開還在（不會隔天從頭）", /勾了 1／4/.test(await bar()), await bar());
+    // 勾好的收成一列（v0.50.0）
+    const rows = (under) => page.evaluate((u) => [...document.querySelectorAll(".checks" + (u ? ".under" : ":not(.under)") + " li")].map((x) => (x.className.indexOf("on") >= 0 ? "✓" : "") + x.textContent), under), fold = () => page.evaluate(() => { const b = document.querySelector(".tuck"); return b ? [b.textContent, b.getAttribute("aria-expanded")] : null; });
+    eq(label + "：再打開時，勾好的收成一列、剩下的照原本的順序", [await rows(false), await rows(true), await fold()], [["護照", "外套", "牙刷"], [], ["勾好的 1 項", "false"]]);
+    await page.click('.checks:not(.under) [role="checkbox"] >> nth=1');
+    await until(page, () => /勾了 2／4/.test(document.querySelector(".checks-bar").textContent));
+    eq(label + "：正在勾的留在原本的位置，清單不會跳", [await rows(false), await fold()], [["護照", "✓外套", "牙刷"], ["勾好的 1 項", "false"]]);
+    await page.click(".tuck");
+    await page.waitForSelector(".checks.under");
+    eq(label + "：點一下看得到勾好的", [await rows(true), await fold(), await page.evaluate(() => document.activeElement.className)], [["✓充電線"], ["勾好的 1 項", "true"], "tuck"]);
+    eq(label + "：展開時沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-清單收起-" + name);
+    await page.click('.checks.under [role="checkbox"]');
+    await until(page, () => /勾了 1／4/.test(document.querySelector(".checks-bar").textContent));
+    eq(label + "：在裡面拿掉勾，就回到原本的位置", [await rows(false), await fold()], [["護照", "充電線", "✓外套", "牙刷"], ["把勾好的 1 項收起來", null]]);
+    await page.click(".tuck");
+    await until(page, () => /^勾好的 1 項/.test(document.querySelector(".tuck").textContent));
+    eq(label + "：也可以自己收起來", [await rows(false), await rows(true), await fold()], [["護照", "充電線", "牙刷"], [], ["勾好的 1 項", "false"]]);
+    eq(label + "：收起來不動到字", await text(), "[ ] 護照\n[ ] 充電線\n[x] 外套\n[ ] 牙刷");
+    await page.click(".tuck"); await page.click('.checks.under [role="checkbox"]');
+    await until(page, () => /勾了 0／4/.test(document.querySelector(".checks-bar").textContent));
+    eq(label + "：都沒勾就沒有那一列", await fold(), null);
+    await page.click('.checks [role="checkbox"] >> nth=1');
+    await until(page, () => /勾了 1／4/.test(document.querySelector(".checks-bar").textContent));
     await page.click('.btn:has-text("全部不勾")');
     await until(page, () => /勾了 0／4/.test(document.querySelector(".checks-bar").textContent));
     await page.click('#toast button:has-text("復原")');
@@ -1459,6 +1482,30 @@ async function listFlow(kind, browser, base) {
     await page.click('.dialog .btn:has-text("儲存")');
     await until(page, () => /300/.test(document.querySelectorAll(".togo button")[2].textContent));
     ok(label + "：拿掉以後換下一個上來", true);
+    // 待辦也能倒數（v0.50.0）
+    const picked = () => page.evaluate(() => { const b = document.querySelector(".dialog [data-togo]"); return b && b.offsetParent ? b.getAttribute("aria-pressed") : null; });
+    if (touch) await page.click("#fab, .gem >> nth=0"); else await page.keyboard.press("n");
+    await page.waitForSelector(".dialog .seg");
+    await page.click('.dialog .seg button:text-is("待辦")');
+    await page.click('.dialog .chip:text-is("沒排日期")');
+    eq(label + "：沒排日期就沒有倒數可以選", await picked(), null);
+    await page.fill(".dialog textarea", "3/15 編的截止日");
+    await page.click(".dialog [data-togo]");
+    eq(label + "：記待辦時也可以選倒數", await picked(), "true");
+    eq(label + "：記一筆的視窗沒有超出畫面", await overflow(page), []);
+    await page.click('.dialog button:has-text("記下來")');
+    await until(page, () => /編的截止日/.test(document.querySelector(".togo").textContent));
+    eq(label + "：待辦和行程一起排，最近的三個", (await texts(page, ".togo button")).map((x) => x.replace(/\s/g, "")), ["今天編的出國", "3天編的截止日", "100天編的研討會"]);
+    await shot(page, kind + "-待辦倒數-" + name);
+    await page.click(".togo button >> nth=1");
+    await page.waitForSelector(".dialog [data-togo]");
+    eq(label + "：點了就是改那項待辦", [await page.inputValue(".dialog textarea"), await picked()], ["編的截止日", "true"]);
+    await page.click('.dialog .btn:has-text("儲存")');
+    const due = () => page.evaluate(() => DaybookStore.items().find((x) => x.text === "編的截止日"));
+    eq(label + "：沒改到的存了還是照舊", [(await due()).cd, (await due()).date], [1, "2036-03-15"]);
+    await page.evaluate(() => { const S = DaybookStore, it = S.items().find((x) => x.text === "編的截止日"); return S.save([DaybookCore.edit(it, { done: true }, S.ctx())]).then(() => 0); });
+    await until(page, () => !/編的截止日/.test(document.querySelector(".togo").textContent) && document.querySelectorAll(".togo button").length === 3);
+    ok(label + "：做完就不倒數了", true);
     await goto(page, base, "#/day/2036-03-13");
     eq(label + "：別的日子不出現", await page.locator(".togo").count(), 0);
     eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);

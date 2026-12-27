@@ -73,7 +73,7 @@
       function day(n) { return C.addDays(today, n); }
       function todo(text, date, f) { var t = C.makeTodo({ text: text, date: date, rep: (f || {}).rep }, ctx()); if (f && f.top) t = C.edit(t, { top: today }, ctx()); list.push(f && f.done ? C.edit(t, { done: true, doneOn: f.done }, ctx()) : t); }
       function event(text, d, at, end, rep) { list.push(C.makeEvent({ text: text, date: d, at: at, end: end, rep: rep || "" }, ctx())); }
-      function togo(text, d) { list.push(C.makeEvent({ text: text, date: d, cd: 1 }, { now: Date.now() - 12 * 86400000, dev: "demo", today: today })); }      // 倒數日：十二天前加的
+      function togo(text, d, due) { list.push(C[due ? "makeTodo" : "makeEvent"]({ text: text, date: d, cd: 1 }, { now: Date.now() - 12 * 86400000, dev: "demo", today: today })); }      // 倒數日：十二天前加的；due：截止日，記成待辦
       function note(text, d, time, kind, f) { f = f || {}; list.push(C.makeNote({ text: text, date: d, time: time, kind: kind, pics: f.pics, caps: f.caps, files: f.files }, ctx())); }
       function file(name, text) { var F = root.DaybookFiles, id = C.newId(), b = new root.Blob([text]); F.held[id] = { id: id, kind: "file", bytes: b.size, name: name, blob: b }; return { files: [{ id: id, n: name, s: b.size }] }; }
       if (what === "life") life(); else if (what === "work") work(); else lab();
@@ -163,7 +163,7 @@
           fields: {} }, ctx()));
         list.push(C.makeCv({ title: "課程助教（示範，內容是編的）", span: "124-1", cat: "教學", org: "編的系", text: "帶實驗課\n改作業" }, ctx()));
         list.push(C.makeCv({ title: "專題研究（示範，內容是編的）", span: "124/2～", cat: "研究", org: "編的實驗室" }, ctx()));
-        togo("研討會海報截止", day(33));
+        togo("研討會海報截止", day(33), true);
         list.push(C.makePage({ title: "研討會打包", text: "[x] 海報筒\n[ ] 名牌\n[ ] 轉接頭\n[ ] 薄外套" }, ctx()));
         list.push(C.makePage({ title: "降溫前檢查", text: "1. 接地線接好\n2. 確認液氦液位\n3. 先用小電流測每一組接點", pin: true }, ctx()));
         list.push(C.makePage({ title: "鍍膜機 X-1", text: "# 配方\n\n| 條件 | 電流 | 速率 | 備註 |\n| 薄（5 nm） | 20 A | 0.1 nm/s | 黏著層 |\n| 厚（50 nm） | 40 A | 0.3 nm/s | 中途停 5 分鐘 |\n\n# 步驟\n1. 開冷卻水\n2. 放樣品、關門\n3. 抽真空，等綠燈亮\n4. 慢慢加電流，看速率穩定\n5. 鍍完等 10 分鐘再破真空\n\n# 收尾\n1. 關冷卻水\n2. 寫使用紀錄" }, ctx()));

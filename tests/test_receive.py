@@ -252,6 +252,18 @@ class ReceiveTest(GitCase):
         self.assertEqual(code, 0, text)
         self.assertIn("沒有多出", text)
 
+    def test_a_link_to_another_app_is_asked_about(self):
+        """v0.50.0（yeep-core 1.17.0）：網址請別的 App 做事不用連網，舊版檢查也要看得到。用真的 core.js 試：多帶一格就會問，沒改到的不問。"""
+        from daybook.yeep_core import updategate as UG
+        with open(os.path.join(ROOT, "docs", "core.js"), encoding="utf-8") as f:
+            now = f.read()
+        link = '"shortcuts://run-shortcut?name="'
+        self.assertEqual(now.count(link), 1)
+        look = lambda text: [(x.kind, x.text) for x in UG.compare({"docs/core.js": now.encode()}, {"docs/core.js": text.encode()})[0]]          # noqa: E731
+        self.assertEqual(look(now + "\n// 一般的改動\n"), [])
+        self.assertEqual(look(now.replace(link, '"shortcuts://run-shortcut?input=text&name="')), [("app", "shortcuts://run-shortcut?input=text&name=")])
+        self.assertEqual(look(now + '\nvar x = "mailto:" + to;\n'), [("app", "mailto:")])
+
     def test_what_is_guarded_really_exists(self):
         """tools/gate.json 列的保護：檔案在、那幾行字在（改名字時要跟著改，不然等於沒有保護）。"""
         with open(os.path.join(ROOT, "tools", "gate.json"), encoding="utf-8") as f:

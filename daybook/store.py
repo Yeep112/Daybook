@@ -38,7 +38,7 @@ import time
 
 from . import files
 
-FORMAT = 14                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）；14：在「今天」倒數的行程（cd）
+FORMAT = 15                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）；14：在「今天」倒數的行程（cd）；15：待辦也能倒數
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
@@ -289,6 +289,8 @@ def clean(raw):
             out["at"] = raw["at"]
         if date and _ymd(raw.get("top")):
             out["top"] = _ymd(raw["top"])                  # 釘在哪一天的最上面
+        if date and type(raw.get("cd")) is int and raw["cd"] == 1:
+            out["cd"] = 1                                  # 在「今天」倒數還有幾天（v0.50.0）：沒排日期就沒得倒數
         fix = _fix(raw.get("fix")) if out["rep"] == "month" else None
         if fix:
             out["fix"] = fix

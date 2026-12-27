@@ -2301,6 +2301,85 @@
    }
   },
   {
+   "name": "待辦在今天倒數（v0.50.0）",
+   "raw": {
+    "id": "aaaaaaaa9101",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "交報告",
+    "date": "2036-06-20",
+    "done": false,
+    "cd": 1
+   },
+   "expect": {
+    "id": "aaaaaaaa9101",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "交報告",
+    "date": "2036-06-20",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": [],
+    "cd": 1
+   }
+  },
+  {
+   "name": "沒排日期的待辦沒得倒數",
+   "raw": {
+    "id": "aaaaaaaa9102",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "交報告",
+    "date": "",
+    "done": false,
+    "cd": 1
+   },
+   "expect": {
+    "id": "aaaaaaaa9102",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "交報告",
+    "date": "",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
+  },
+  {
+   "name": "待辦的倒數也只認 1",
+   "raw": {
+    "id": "aaaaaaaa9103",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "text": "交報告",
+    "date": "2036-06-20",
+    "done": false,
+    "cd": true
+   },
+   "expect": {
+    "id": "aaaaaaaa9103",
+    "t": "todo",
+    "u": 2000,
+    "by": "m-1",
+    "c": 2000,
+    "text": "交報告",
+    "date": "2036-06-20",
+    "done": false,
+    "doneOn": "",
+    "rep": "",
+    "tags": []
+   }
+  },
+  {
    "name": "行程早一小時提醒",
    "raw": {
     "id": "aaaaaaaa9003",

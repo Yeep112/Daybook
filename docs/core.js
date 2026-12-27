@@ -22,7 +22,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 14;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）
+  var FORMAT = 15;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）；14：在「今天」倒數的行程（cd）；15：待辦也能倒數
   var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -305,6 +305,7 @@
       if (okId(raw.src)) o.src = raw.src;
       if (o.date && isHm(raw.at)) o.at = raw.at;
       if (o.date && isYmd(raw.top)) o.top = raw.top;                                               // 釘在哪一天的最上面（「最重要的」）：過了那天自然就不算，不用清
+      if (o.date && raw.cd === 1) o.cd = 1;                                                        // 在「今天」倒數還有幾天（v0.50.0）：沒排日期就沒得倒數
       var fix = o.rep === "month" ? cleanFix(raw.fix) : undefined;
       if (fix) o.fix = fix;
       o.tags = tagsOf(o.text);
@@ -399,7 +400,7 @@
   function makeTodo(f, ctx) {
     var date = isYmd(f.date) ? f.date : "";
     return clean(stamp({ id: f.id || newId(), t: "todo", c: ctx.now, text: f.text, date: date, done: false,
-                         rep: f.rep || "", wd: f.wd, ev: f.ev, src: f.src, at: f.at, fix: f.fix || (f.rep === "month" && date ? fixOf(date) : undefined) }, null, ctx));
+                         rep: f.rep || "", wd: f.wd, ev: f.ev, src: f.src, at: f.at, cd: f.cd, fix: f.fix || (f.rep === "month" && date ? fixOf(date) : undefined) }, null, ctx));
   }
 
   function makeNote(f, ctx) {
@@ -453,7 +454,7 @@
   function makeNext(map, it, ctx, out) {
     var n = nextOf(it, ctx.today), nid = derivedId(it.id + ":" + n.date), prev = map[nid], nt;
     if (prev && !prev.x) return;
-    nt = makeTodo({ id: nid, text: it.text, date: n.date, rep: it.rep, wd: it.wd, ev: it.ev, src: it.id, at: it.at, fix: n.fix }, ctx);
+    nt = makeTodo({ id: nid, text: it.text, date: n.date, rep: it.rep, wd: it.wd, ev: it.ev, src: it.id, at: it.at, cd: it.cd, fix: n.fix }, ctx);
     if (prev && nt.u <= prev.u) nt.u = prev.u + 1;
     nt.c = nt.u;
     out.push(nt);
@@ -505,10 +506,12 @@
     for (d = it.till && it.till < day ? it.till : day, k = 0; d > it.date && k < 800; k++, d = addDays(d, -1)) if (eventOn(it, d)) return d;
     return it.date;
   }
-  /** 在「今天」倒數的行程（v0.49.0）：還沒到的（今天也算），最近的三個。→ [{ it, date, left 還有幾天, part 從加進來那天走了多少（0–1） }]。會重複的倒數最近的那一次。 */
+  /** 在「今天」倒數的行程、待辦（v0.49.0；待辦 v0.50.0，還沒做完的才算）：還沒到的（今天也算），最近的三個。→ [{ it, date, left 還有幾天, part 從加進來那天走了多少（0–1） }]。會重複的倒數最近的那一次。 */
   function countdowns(items, today) {
-    return items.filter(function (x) { return x.t === "event" && x.cd; }).map(function (x) {
-      var d = eventNext(x, today), made = ymd(new Date(x.c)), last = x.rep ? addDays(d, -({ day: 1, week: 7 }[x.rep] || 31)) : made, from = last > made ? last : made, all = diffDays(from, d), left = diffDays(today, d);
+    var ids = {}, list = items.filter(function (x) { return x.cd && (x.t === "event" || (x.t === "todo" && !x.done)); });
+    list.forEach(function (x) { ids[x.id] = 1; });
+    return list.filter(function (x) { return !(x.t === "todo" && ids[x.src]); }).map(function (x) {      // 每週重複的只搬了這一次：下一次也已經排好了，只倒數這一次
+      var d = x.t === "todo" ? x.date : eventNext(x, today), made = ymd(new Date(x.c)), last = x.rep ? addDays(d, -({ day: 1, week: 7 }[x.rep] || 31)) : made, from = last > made ? last : made, all = diffDays(from, d), left = diffDays(today, d);
       return { it: x, date: d, left: left, part: all > 0 ? Math.max(0, Math.min(1, (all - left) / all)) : 1 };
     }).filter(function (r) { return r.left >= 0; }).sort(function (a, b) { return a.left - b.left || ((a.it.at || "") < (b.it.at || "") ? -1 : 1); }).slice(0, 3);
   }
