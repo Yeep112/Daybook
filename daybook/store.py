@@ -206,18 +206,14 @@ def event_on(it, day) -> bool:
     return it.get("ev") != 2 or weeks % 2 == 0
 
 
-def event_next(it, day) -> str:
-    """day 那天起（含）最近的一次；之後沒有了 → ""。"""
-    if not it.get("rep"):
-        return it["date"] if it["date"] >= day else ""
-    d = datetime.date.fromisoformat(max(day, it["date"]))
-    for k in range(800):
-        s = (d + datetime.timedelta(days=k)).isoformat()
-        if s > it.get("till", "9999"):
-            break
-        if event_on(it, s):
-            return s
-    return ""
+def event_dates(it, lo, hi) -> list:
+    """會重複的行程，lo 到 hi（都含）之間有哪幾天。"""
+    d, last, out = datetime.date.fromisoformat(max(lo, it["date"])), min(hi, it.get("till", "9999")), []
+    while d.isoformat() <= last:
+        if event_on(it, d.isoformat()):
+            out.append(d.isoformat())
+        d += datetime.timedelta(days=1)
+    return out
 
 
 def event_due(it, now):

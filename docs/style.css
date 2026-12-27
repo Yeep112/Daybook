@@ -565,6 +565,9 @@ button.timer:active { transform: var(--press); }
 .bell-help { margin: 0 0 12px; }
 .bell-help summary { padding: 9px 0; cursor: pointer; color: var(--ink-2); }
 .bell-line { margin: 12px 0 4px; }
+.phone-cal { margin: 12px 0 4px; }
+.phone-cal .btn { display: inline-flex; align-items: center; gap: 6px; }
+.phone-cal .say { margin: 8px 0 0; }
 .timer-ring { flex: none; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle, var(--sheet) 56%, transparent 58%), conic-gradient(var(--margin) calc(var(--p, 0) * 1deg), var(--rule) 0); }
 .timer.done { width: 100%; flex-wrap: wrap; gap: 6px 9px; padding: 9px 12px 10px 16px; border-color: var(--margin); border-width: 2px; animation: timer-in .5s cubic-bezier(.3, 1.7, .5, 1); }
 .timer-acts { flex: 1 0 auto; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; max-width: 100%; }
@@ -1472,7 +1475,7 @@ html.plan-dragging :is(.toast, .nav, .fab, .timer, .timer-bell) { pointer-events
 .strip-box { margin: 10px 0 2px; }
 .strip-box .cry { width: 100%; overflow: visible; }
 .strip-ax { display: flex; justify-content: space-between; padding: 0 1%; font: 500 11px/1.3 var(--num); color: var(--ink-3); }
-.dialog .strip-box p.near { color: var(--late); font-weight: 600; }
+.dialog :is(.strip-box, .phone-cal) p.near { color: var(--late); font-weight: 600; }
 .dialog :is(.field, .cv-field) > .say { display: block; margin: 0 0 6px; font-size: 14px; color: var(--ink-2); }
 .dialog :is(.field, .cv-field) + :is(.field, .cv-field), .dialog .strip-box + .field { margin-top: 14px; }
 .dialog .cv-field > p.say { margin: 6px 0 0; }

@@ -1324,6 +1324,97 @@ async function countFlow(kind, browser, base) {
 
 /** iPhone：倒數交給系統的計時器（v0.47.0）。真的「捷徑」只有手機上有：這裡看網址對不對、出去的只有幾秒、畫面說得清楚。 */
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+/** 行程放進手機的行事曆（v0.48.0）：假裝是 iPhone，記下本來要打開的網址；出去的只能有日期和幾點開始。 */
+async function calFlow(kind, browser, base) {
+  for (const w of [390, 320]) {
+    const label = kind + " 放進行事曆（" + w + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: 700 }, hasTouch: true, isMobile: true, userAgent: IPHONE, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    await ctx.addInitScript(() => {
+      window.gone = [];
+      window.addEventListener("click", (e) => { const a = e.target.closest && e.target.closest("a[href]"); if (a && !/^#/.test(a.getAttribute("href")) && !e.defaultPrevented) { window.gone.push(a.href); e.preventDefault(); } });
+    });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    const make = (f) => page.evaluate((f) => { const S = DaybookStore, C = DaybookCore, it = C.makeEvent(Object.assign({ date: C.addDays(S.today(), 1) }, f), S.ctx()); return S.save([it]).then(() => it.id); }, f);
+    const open = async (text, d) => { await goto(page, base, "#/day/" + d); await page.click('.row.event:has-text("' + text + '") .body'); await page.waitForSelector(".dialog"); await settled(page); };
+    const gone = () => page.evaluate(() => window.gone), says = (t) => until(page, (x) => document.getElementById("toast").textContent.includes(x), t), note = () => page.textContent(".phone-cal .say");
+    const RUN = /^shortcuts:\/\/run-shortcut\?name=Daybook%20%E8%A1%8C%E7%A8%8B&input=text&text=2036-\d\d-\d\d%20\d\d%3A\d\d%3A00$/, sent = (d, t) => "shortcuts://run-shortcut?name=Daybook%20%E8%A1%8C%E7%A8%8B&input=text&text=" + d + "%20" + t.replace(":", "%3A") + "%3A00";
+    await make({ text: "編的看診", at: "10:00", end: "11:00" });
+    await make({ text: "編的整天事" });
+    await make({ text: "編的課", at: "14:00", rep: "week" });
+
+    await open("編的整天事", "2036-03-13");
+    eq(label + "：沒有寫時間的不給放", await page.isVisible(".phone-cal"), false);
+    await page.keyboard.press("Escape");
+    await open("編的看診", "2036-03-13");
+    ok(label + "：說清楚過去的是什麼", /過去的只有日期和幾點開始，那邊的名稱是「Daybook 行程」/.test(await note()), await note());
+    eq(label + "：沒有超出畫面", await overflow(page), []);
+    if (w === 390) await shot(page, kind + "-放進行事曆");
+    await page.click(".phone-cal a");
+    await page.waitForSelector(".bell-steps");
+    await settled(page);
+    eq(label + "：第一次先說怎麼設定，還不會離開", [await gone(), await overflow(page)], [[], []]);
+    await page.click(".bell-help summary");
+    eq(label + "：設定裡的三個網址", await page.$$eval(".dialog a", (e) => e.map((x) => x.getAttribute("href"))), ["shortcuts://create-shortcut", sent("2036-03-13", "09:00"), "shortcuts://open-shortcut?name=Daybook%20%E8%A1%8C%E7%A8%8B"]);
+    if (w === 390) await shot(page, kind + "-放進行事曆-設定");
+    await page.click('.dialog .btn:has-text("有看到")');
+    await says("以後按一下就會放進去");
+    await page.waitForSelector(".phone-cal a");
+    await page.click(".phone-cal a");
+    eq(label + "：設定好回到那個行程，按一下就過去", await gone(), [sent("2036-03-13", "10:00")]);
+    await until(page, () => /按過了/.test(document.querySelector(".phone-cal").textContent));
+    await page.fill('.dialog input[aria-label="時間"]', "10:30");
+    await page.click(".phone-cal a");
+    await says("先按「儲存」");
+    eq(label + "：改到一半不會放錯的時間", (await gone()).length, 1);
+    await page.click('.dialog .btn:has-text("儲存")');
+    await says("明天 10:00 的那一個要自己刪");
+    await open("編的看診", "2036-03-13");
+    ok(label + "：看得出行事曆裡的是改之前的", /改之前的 明天 10:00/.test(await note()), await note());
+    eq(label + "：這一句沒有超出畫面", await overflow(page), []);
+    await page.click(".phone-cal a");
+    eq(label + "：再放一次是新的時間", (await gone())[1], sent("2036-03-13", "10:30"));
+    await page.click('.dialog .btn:has-text("刪除")');
+    await says("明天 10:30 的那一個要自己刪");
+
+    // 會重複的：只放按的那一次；只改那一次以後還認得
+    await open("編的課", "2036-03-20");
+    ok(label + "：會重複的說只有這一次", /只有這一次的日期/.test(await note()), await note());
+    await page.click(".phone-cal a");
+    eq(label + "：放的是按的那一次", (await gone())[2], sent("2036-03-20", "14:00"));
+    await page.fill('.dialog input[aria-label="時間"]', "15:00");
+    await page.click('.dialog .btn:has-text("儲存")');
+    await page.click('.dialog [data-which="one"]');
+    await says("14:00 的那一個要自己刪");
+    await open("編的課", "2036-03-20");
+    ok(label + "：只改那一次，還記得放過舊的時間", /改之前的 .*14:00/.test(await note()), await note());
+    await page.keyboard.press("Escape");
+    await open("編的課", "2036-03-27");
+    ok(label + "：別的那幾次沒有按過", /手機鎖住也會提醒/.test(await note()), await note());
+    await page.click('.dialog .btn:has-text("取消")');
+    ok(label + "：從頭到尾出去的只有日期和幾點開始", (await gone()).every((x) => RUN.test(x)), await gone());
+    ok(label + "：記在這支手機的也沒有名稱", !/編的/.test(await page.evaluate(() => localStorage.getItem("daybook.incal"))));
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+  const other = await browser.newContext({ viewport: { width: 390, height: 700 }, hasTouch: true, isMobile: true, userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Mobile Safari/537.36", locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  await other.addInitScript(() => Object.defineProperty(navigator, "platform", { value: "Linux armv8l", configurable: true }));
+  const p = await other.newPage();
+  await p.clock.install({ time: NOW });
+  await p.goto(base);
+  await ready(p);
+  await p.evaluate(() => { const S = DaybookStore, C = DaybookCore; return S.save([C.makeEvent({ text: "編的看診", date: C.addDays(S.today(), 1), at: "10:00" }, S.ctx())]).then(() => 0); });
+  await goto(p, base, "#/day/2036-03-13");
+  await p.click(".row.event .body");
+  await p.waitForSelector(".dialog");
+  eq(kind + " 放進行事曆：不是 iPhone 就沒有這一顆", await p.isVisible(".phone-cal"), false);
+  await other.close();
+}
+
 async function bellFlow(kind, browser, base) {
   for (const w of [390, 320]) {
     const label = kind + " 交給 iPhone 計時器（" + w + "）", problems = [];
@@ -4734,7 +4825,7 @@ async function talFlow(kind, browser) {
     await a.fill(".dialog textarea", "18:10 看電影");
     ok(label + "：靠太近也會說", /和「聚餐」只差 20 分鐘/.test(await a.textContent('.strip-box[data-strip="day"]')));
     await a.fill(".dialog textarea", "明天 10:00-11:30 看牙醫");
-    ok(label + "：說清楚到幾點不會過去", /那邊只有幾點開始，沒有到幾點/.test(await a.textContent(".dialog")));
+    ok(label + "：到幾點會過去了（v0.48.0），不再說沒有", !/那邊只有幾點開始|只看得到最近的一次/.test(await a.textContent(".dialog")));
     eq(label + "：有時間就有提醒，預設早 10 分鐘", [await a.isVisible(".dialog .lead-row"), await texts(a, '.lead-row .chip[aria-pressed="true"]')], [true, ["早 10 分鐘"]]);
     eq(label + "：日期、時間的格子跟著字變", [await a.inputValue('.dialog input[aria-label="日期"]'), await a.inputValue('.dialog input[aria-label="時間"]')], [day(1), "10:00"]);
     ok(label + "：換一天，線上就是那一天的", /^\s*.*明天 10:00–11:30，那天沒有別的事/.test(await a.textContent('.strip-box[data-strip="day"]')), await a.textContent('.strip-box[data-strip="day"]'));
@@ -4746,7 +4837,7 @@ async function talFlow(kind, browser) {
     eq(label + "：Daybook 打的馬上放到給 Tallomi 的檔", await soon(() => { const m = mine(); return m && m.length ? m : null; }), [["看牙醫", day(1), "10:00"]]);
     eq(label + "：提早多久只留在 Daybook，給 Tallomi 的還是那幾格", [Object.keys(JSON.parse(fs.readFileSync(oursAt, "utf8")).items[0]).sort().join(), await a.evaluate(() => DaybookStore.items().find((x) => x.t === "event").rem)], ["date,end,id,name,time,to", 60]);
     ok(label + "：給 Tallomi 的檔沒有待辦", !fs.readFileSync(oursAt, "utf8").includes("換液氮"));
-    eq(label + "：到幾點只留在 Daybook", [await a.evaluate(() => DaybookStore.items().find((x) => x.t === "event").end), JSON.parse(fs.readFileSync(oursAt, "utf8")).items[0].end], ["11:30", ""]);
+    eq(label + "：到幾點也過去（v0.48.0，問過兩次）", JSON.parse(fs.readFileSync(oursAt, "utf8")).items[0].end, "11:30");
     await goto(a, "", "#/day/" + day(1));
     await until(a, () => document.querySelectorAll(".row.event").length === 2);
     eq(label + "：明天有兩個：整天的在前", await evs(a), ["出差", "看牙醫"]);
@@ -4759,6 +4850,13 @@ async function talFlow(kind, browser) {
     await a.fill('.dialog input[aria-label="時間"]', "11:15");
     await a.click('.dialog button:has-text("儲存")');
     eq(label + "：改了也跟著改", await soon(() => { const m = mine(); return m && m[0] && m[0][2] === "11:15" ? m : null; }), [["看牙醫（改）", day(1), "11:15"]]);
+
+    // 會重複的：之後的每一次都過去（v0.48.0），怎麼重複不過去；拿掉就都不見
+    const weekly = await a.evaluate((d) => { const S = DaybookStore, C = DaybookCore, it = C.makeEvent({ text: "編的課", date: d, at: "13:00", end: "15:00", rep: "week" }, S.ctx()); return S.save([it]).then(() => it.id); }, day(2));
+    const course = () => (mine() || []).filter((x) => x[0] === "編的課").map((x) => x[1]);
+    eq(label + "：每週的行程，之後每一次都在給 Tallomi 的檔裡", [(await soon(() => course().length && course())).slice(0, 3), course().length, /"(rep|wd|ev|till|skip|rem)"/.test(fs.readFileSync(oursAt, "utf8"))], [[day(2), day(9), day(16)], 57, false]);
+    await a.evaluate((id) => { const S = DaybookStore; return S.save([DaybookCore.remove(S.map[id], S.ctx())]).then(() => 0); }, weekly);
+    ok(label + "：刪掉就一次都不剩", await soon(() => !course().length));
 
     // Tallomi 那邊新加的：視窗開著、不用動，幾秒內就出現；也可以請 Daybook 打開某一天
     tell([{ id: "9@x", name: "新加的", date: day(1), to: "", time: "09:00", end: "" }]);
@@ -4861,6 +4959,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "half") { await halfFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "weekly") { await weeklyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "art") { await artFlow(kind, browser, base); continue; }
@@ -4886,6 +4985,7 @@ async function talFlow(kind, browser) {
         await halfFlow(kind, browser, base);
         await backFlow(kind, browser, base);
         await bellFlow(kind, browser, base);
+        await calFlow(kind, browser, base);
         await countFlow(kind, browser, base);
         await artFlow(kind, browser, base);
         await growFlow(kind, browser, base);

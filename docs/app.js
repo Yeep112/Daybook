@@ -279,7 +279,7 @@
   /** 刪掉以後可以「復原」：把刪掉前的那一版放回來（時間要比刪除那一筆新）。 */
   function removeWithUndo(item, what) {
     save([C.remove(item, S.ctx())]);
-    toast("已刪除" + what + (item.t === "todo" && item.rep && !item.done ? "，以後也不會再出現" : ""), "復原", function () { putBack(item); });
+    toast("已刪除" + what + (item.t === "todo" && item.rep && !item.done ? "，以後也不會再出現" : item.t === "event" && calLeft(item, item.date) ? "。" + calLeft(item, item.date) : ""), "復原", function () { putBack(item); });
   }
 
   function putBack(item) {
@@ -1063,8 +1063,8 @@
 
   /** 會重複的行程拿掉幾次（可以復原）。how "one"：只有那一次；"on"：那一次和以後。 */
   function dropEvent(id, day, how) {
-    var made = C.dropEvent(S.map, id, day, how, S.ctx()), name = C.fmtRel(day, S.today());
-    if (made.length) saveMany(made, made[0].x ? "這個行程拿掉了" : how === "one" ? name + "不去了，其他次照舊" : name + "起都不會有了，之前的還在");
+    var made = C.dropEvent(S.map, id, day, how, S.ctx()), name = C.fmtRel(day, S.today()), left = calLeft(S.map[id], day);
+    if (made.length) saveMany(made, (made[0].x ? "這個行程拿掉了" : how === "one" ? name + "不去了，其他次照舊" : name + "起都不會有了，之前的還在") + (left ? "。" + left : ""));
   }
 
   /** 修改行程。day：按的是哪一次。會重複的：存、拿掉之前問一次是「只有這一次」還是「這次和以後」；改了怎麼重複的就一定是以後的。 */
@@ -1077,9 +1077,10 @@
     function all() { return JSON.stringify(f); }
     var was = how(), before = all();
     openDialog("修改行程", function (dlg, api) {
-      function paint() { rep.paint(); till.paint(); tal.paint(); lead.paint(); line.paint(); }
-      var tal = talSay("Tallomi 的月曆也會跟著改。", function () { return f; }), lead = leadRow(function () { return f; }, function (n) { f.rem = n; api.dirty(); line.paint(); }), line = dayStrip(function () { return { id: it.id, date: f.date, at: f.at, end: f.end, lead: C.leadOf({ t: "event", at: f.at, rem: f.rem }) }; });
-      var rep = repBox(f, function () { api.dirty(); till.paint(); tal.paint(); }), till = tillRow(f, function () { api.dirty(); rep.paint(); }), acts = h("div", { class: "acts" });
+      function paint() { rep.paint(); till.paint(); lead.paint(); line.paint(); }
+      var lead = leadRow(function () { return f; }, function (n) { f.rem = n; api.dirty(); line.paint(); }), line = dayStrip(function () { return { id: it.id, date: f.date, at: f.at, end: f.end, lead: C.leadOf({ t: "event", at: f.at, rem: f.rem }) }; });
+      var rep = repBox(f, function () { api.dirty(); till.paint(); }), till = tillRow(f, function () { api.dirty(); rep.paint(); }), acts = h("div", { class: "acts" });
+      var cal = calRow(it, day, function () { return all() !== before; });
       var input = h("input", { class: "box-input", type: "text", maxlength: String(C.MAX.title), "data-first": true, "aria-label": "行程", value: f.text }), err = h("p", { class: "say", hidden: true, role: "alert" });
       input.addEventListener("input", function () { f.text = input.value; api.dirty(); });
       function wrong(say, el) { err.textContent = say; err.hidden = false; el.focus(); }
@@ -1087,7 +1088,8 @@
         var made = C.changeEvent(S.map, id, day, which, { text: f.text, date: f.date, at: f.at, end: f.end, rem: f.rem, rep: f.rep, wd: f.wd, ev: f.ev ? 2 : undefined, till: f.rep ? f.till : "", skip: f.rep ? it.skip : undefined }, S.ctx());
         if (!made) return;
         closeDialog();
-        if (!it.rep) save(made); else saveMany(made, which === "one" ? "只改了" + name + "那一次" : name + "起照新的" + (made.length > 1 ? "，之前的沒有動" : ""));
+        var left = calMoved(it, day, made, f.date);
+        if (!it.rep) { save(made); if (left) toast(left); } else saveMany(made, (which === "one" ? "只改了" + name + "那一次" : name + "起照新的" + (made.length > 1 ? "，之前的沒有動" : "")) + (left ? "。" + left : ""));
       }
       function submit() {
         if (!f.text.trim()) { wrong("要有名稱。要拿掉請按「刪除」。", input); return; }
@@ -1113,7 +1115,7 @@
       var full = h("div", null, rep.el, till.el), brief = !it.rep ? null : h("button", { class: "btn small rep-brief", type: "button", "aria-expanded": "false", "aria-label": "重複：" + repSay(it) + "，按一下改", onclick: function () { brief.remove(); full.hidden = false; full.querySelector('[aria-pressed="true"]').focus(); } },
         icon("repeat"), repSay(it) + (it.till ? "，到 " + C.fmtRel(it.till, S.today()) : ""), icon("down"));
       full.hidden = !!brief;                                   // 已經會重複的：先收成一句話，多半只是要改這一次的時間
-      add(dlg, [input, err, h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), dayTime(f, api, paint), line.el, h("label", { class: "lab", text: "重複" }), brief, full, lead.el, tal.el, acts]);
+      add(dlg, [input, err, h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), dayTime(f, api, paint), line.el, h("label", { class: "lab", text: "重複" }), brief, full, lead.el, cal.el, talSay("Tallomi 的月曆也會跟著改。"), acts]);
       normal();
     });
   }
@@ -1127,13 +1129,68 @@
     paint();
     return { el: el, paint: paint };
   }
-  /** 連著 Tallomi 時說一句；會重複的那邊只看得到最近一次（給過去的還是一個行程一列）。 */
-  function talSay(text, get) {
-    var el = h("p", { class: "say small", hidden: !talOn() });
-    function paint() { var x = get(); el.textContent = text + (x.rep ? "會重複的，那邊只看得到最近的一次。" : "") + (x.at && x.end ? "那邊只有幾點開始，沒有到幾點。" : ""); }
+  // 放進手機的行事曆（v0.48.0，只有 iPhone、iPad）：手機鎖住也會提醒。經過使用者自己做的捷徑，給它的只有那一次的日期和幾點開始（C.calUrl）。
+  // 網頁看不到那邊放成了沒有，只記得「按過」：偏好 incal（{ 哪一個@哪一天: 按的時候的日期和時間 }，只在這支手機；過了的就丟掉）。calok：捷徑做好了。
+  function calKey(it, day) { return it.rep ? it.id + "@" + day : it.id; }
+  function calMarks() { try { return JSON.parse(S.getPref("incal", "") || "{}") || {}; } catch (e) { return {}; } }
+  function calMark(key, when) {
+    var m = calMarks(), out = {}, today = S.today();
+    Object.keys(m).forEach(function (k) { if (k !== key && String(m[k]) >= today) out[k] = m[k]; });
+    if (when) out[key] = when;
+    S.setPref("incal", JSON.stringify(out));
+  }
+  function calWhen(w) { return C.fmtRel(w.slice(0, 10), S.today()) + w.slice(10); }
+  /** 刪掉、改了時間：那邊的不會跟著變，說一聲。 */
+  function calLeft(it, day) { var w = calMarks()[calKey(it, day)]; return w && w >= S.today() ? "手機行事曆裡 " + calWhen(w) + " 的那一個要自己刪" : ""; }
+  /** 換了日期或時間：會重複的只動這一次時變成另一項，記號跟著過去才看得出行事曆裡的是舊的。→ 要說的那一句；沒按過、時間沒變 → ""。 */
+  function calMoved(it, day, made, date) {
+    var had = calMarks()[calKey(it, day)], next = had && made.filter(function (x) { return !x.x && x.date === date; })[0];
+    if (!next) return "";
+    calMark(calKey(it, day), ""); calMark(calKey(next, date), had);
+    return had === date + " " + next.at ? "" : calLeft(next, date);
+  }
+  function calRow(it, day, touched) {
+    var el = h("div", { class: "phone-cal" });
+    function paint() {
+      var when = day + " " + it.at, had = calMarks()[calKey(it, day)];
+      el.textContent = "";
+      el.hidden = S.mode === "pc" || !onApple() || !it.at || when <= S.today() + " " + C.hm(new Date());
+      if (el.hidden) return;
+      var a = h("a", { class: "btn small", href: C.calUrl(day, it.at) }, icon("cal"), had === when ? "再放一次" : "放進手機的行事曆");
+      a.addEventListener("click", function (e) {
+        if (touched()) { e.preventDefault(); toast("先按「儲存」，再放進行事曆"); return; }
+        if (S.getPref("calok", "") !== "1") { e.preventDefault(); openCalSetup(function () { openEvent(it.id, day); }); return; }
+        calMark(calKey(it, day), when);
+        root.setTimeout(paint, 0);
+      });
+      add(el, [a, h("p", { class: "say small" + (had && had !== when ? " near" : ""), text: !had ? "手機鎖住也會提醒。過去的只有" + (it.rep ? "這一次的" : "") + "日期和幾點開始，那邊的名稱是「" + C.CAL_NAME + "」。"
+        : had === when ? "按過了。在這裡改時間、刪掉，行事曆裡的不會跟著變。" : "行事曆裡的是改之前的 " + calWhen(had) + "：去把它刪掉，再放一次。" })]);
+    }
     paint();
     return { el: el, paint: paint };
   }
+  function openCalSetup(back) {
+    var soon = C.addDays(S.today(), 1);
+    hideToast();
+    openDialog("放進手機的行事曆", function (dlg) {
+      function li(text, more) { return h("li", null, text, more || null); }
+      add(dlg, [h("p", { class: "say", text: "網頁不能直接放進行事曆。在內建的「捷徑」做一個來放，做一次就好：" }),
+        h("ol", { class: "bell-steps" }, li("先複製名稱，等一下要貼兩次。", h("button", { class: "btn small", type: "button", text: "複製「" + C.CAL_NAME + "」", onclick: function () { copy(C.CAL_NAME, "複製了，到「捷徑」裡貼上"); } })),
+          li("打開「捷徑」，會是一個新的。", h("a", { class: "btn small", href: "shortcuts://create-shortcut", text: "打開捷徑" })),
+          li("在最下面搜尋「行程」，選行事曆圖示、「加入新行程」那一個。"),
+          li("標題那一格貼上名稱。開始和結束的時間都選「捷徑輸入」（在鍵盤上面那排；沒有的話，按住那一格）。"),
+          li("點那一行的箭頭展開，在「提示」選要提早幾分鐘。"),
+          li("點最上面的名稱，重新命名，一樣貼上；再按右上角完成。"),
+          li("回到這裡試一次：會放一個明天 9:00 的。看到以後到「行事曆」把它刪掉。", h("a", { class: "btn small", href: C.calUrl(soon, "09:00"), text: "試一次" }))),
+        h("details", { class: "bell-help" }, h("summary", { text: "行事曆裡沒有？" }), h("p", { class: "say small", text: "打開那個捷徑看三件事：名稱是「" + C.CAL_NAME + "」，中間一個空格；開始和結束都是藍色的「捷徑輸入」；手機的 設定 → 隱私權與安全性 → 行事曆 裡，「捷徑」可以用。" }),
+          h("a", { class: "btn small", href: "shortcuts://open-shortcut?name=" + encodeURIComponent(C.CAL_NAME), text: "打開那個捷徑" })),
+        h("p", { class: "say small", text: "過去的只有日期和幾點開始。行程叫什麼、到幾點、怎麼重複都不會過去。行事曆有和 iCloud、Google 同步的話，那邊也看得到這個時間有「" + C.CAL_NAME + "」。第一次會問能不能用行事曆，按允許。" }),
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "有看到，以後都這樣", onclick: function () { S.setPref("calok", "1"); closeDialog(); back(); toast("好了。以後按一下就會放進去"); } }), h("button", { class: "btn", type: "button", text: "關起來", onclick: closeDialog }))]);
+    });
+  }
+
+  /** 連著 Tallomi 時說一句。 */
+  function talSay(text) { return h("p", { class: "say small", hidden: !talOn(), text: text }); }
   /** 行程的日期、幾點到幾點（到幾點可以不填，有開始才問）。開始往後移，結束跟著移。 */
   function dayTime(f, api, then) {
     var d = h("input", { class: "pick", type: "date", "aria-label": "日期", value: f.date }), t = h("input", { class: "pick", type: "time", "aria-label": "時間", value: f.at });
@@ -2194,7 +2251,7 @@
       if (ev.type !== "pointerup" || !over) return;
       var date = over.getAttribute("data-day"), cur = S.map[it.id];
       if (cur && !cur.x && (from || cur.date) !== date && (!date || date >= today)) {
-        if (cur.t === "event") saveMany(C.changeEvent(S.map, cur.id, from, "one", { date: date }, S.ctx()), "行程搬到" + C.fmtRel(date, today) + (cur.rep ? "，只搬這一次" : ""));
+        if (cur.t === "event") { var evs = C.changeEvent(S.map, cur.id, from, "one", { date: date }, S.ctx()), left = calMoved(cur, from, evs, date); saveMany(evs, "行程搬到" + C.fmtRel(date, today) + (cur.rep ? "，只搬這一次" : "") + (left ? "。" + left : "")); }
         else moveTo(cur, date);
       }
     }
@@ -3544,7 +3601,7 @@
   // ------------------------------------------------------------ 「＋」快速記一筆：在哪一頁都能記
   function openQuick(kind, on) {
     if (kind) draft.quick = kind;
-    var day = on || (state.view === "day" && state.day) || S.today(), picks = { date: day, at: "", end: "", rep: "" }, said = { date: "", at: "", end: "", rep: "" }, over = { date: false, at: false, end: false, rep: false }, fixed = false, ev = { rem: undefined }, rp = {}, rep = null, tal = null, lead = null, line = null, when = null, dayText = C.fmtRel(day, S.today());
+    var day = on || (state.view === "day" && state.day) || S.today(), picks = { date: day, at: "", end: "", rep: "" }, said = { date: "", at: "", end: "", rep: "" }, over = { date: false, at: false, end: false, rep: false }, fixed = false, ev = { rem: undefined }, rp = {}, rep = null, lead = null, line = null, when = null, dayText = C.fmtRel(day, S.today());
     openDialog("記一筆", function (dlg, api) {
       var ta = h("textarea", { class: "box-input", rows: "2", "data-first": true, "aria-label": "內容", value: draft.quickText });
       var pics = picBox(function () { return draft.quickPics; }, function (v) { draft.quickPics = v; }, ta), files = fileBox(function () { return draft.quickFiles; }, function (v) { draft.quickFiles = v; }, ta, pics), extra = h("span", { class: "extra" }, pics.button, files.button, iconBtn("form", "日誌範本", function () {
@@ -3572,8 +3629,8 @@
         ta.setAttribute("enterkeyhint", one ? "done" : "enter");
         lead = null; heard();
         if (event) { add(more, [h("label", { class: "lab", text: "什麼時候（時間可以不填）" }), (when = dayTime(picks, null, function (k) { over[k] = true; evPaint(); })), (line = dayStrip(function () { var x = goes(); return { date: x.date, at: x.at, end: x.end, lead: C.leadOf({ t: "event", at: x.at, rem: ev.rem }) }; })).el,
-          h("label", { class: "lab", text: "重複" }), (rep = repBox(repNow(), function () { over.rep = true; picks.rep = repKey(rp); tal.paint(); })).el,
-          (lead = leadRow(function () { return { at: goes().at, rem: ev.rem }; }, function (n) { ev.rem = n; line.paint(); })).el, (tal = talSay("Tallomi 的月曆也會有這個行程。金額請在 Tallomi 打。", goes)).el]); return; }
+          h("label", { class: "lab", text: "重複" }), (rep = repBox(repNow(), function () { over.rep = true; picks.rep = repKey(rp); })).el,
+          (lead = leadRow(function () { return { at: goes().at, rem: ev.rem }; }, function (n) { ev.rem = n; line.paint(); })).el, talSay("Tallomi 的月曆也會有這個行程。金額請在 Tallomi 打。")]); return; }
         if (todo) add(more, [h("label", { class: "lab", text: "哪一天" }), (when = whenChips(function () { return goes().date; }, function (v) { picks.date = v; over.date = true; line.paint(); }, null)),
           (line = dayStrip(function () { var x = goes(); return x.at ? x : {}; })).el]);
         else add(more, [h("label", { class: "lab", text: "種類（記在" + dayText + "）" }), kindChips(function () { return draft.noteKind; }, function (v) { draft.noteKind = v; })]);
@@ -3597,7 +3654,7 @@
         if (draft.quick === "note") return;
         heard();
         if (when) when.show(goes());
-        if (draft.quick === "event") { repNow(); rep.paint(); tal.paint(); }
+        if (draft.quick === "event") { repNow(); rep.paint(); }
         if (lead) lead.paint();
         if (line) line.paint();
       }
@@ -4105,7 +4162,7 @@
       say(pc ? "拿得到這台電腦的人" : "拿得到這支手機的人", pc ? "用你的 Windows 帳號就打得開，內容沒有加密。離開座位按 Windows 鍵＋L 鎖起來。" : "手機解鎖就看得到。手機密碼不要好猜，自動鎖定設短一點。"),
       LOCK[info.lock] ? h("li", { id: "lock-say" }, h("b", { text: "Daybook 自己往外連" }), "　" + LOCK[info.lock]) : null,
       say("AI 程式", pc ? "你讓它讀這台電腦的檔案、看你的螢幕，它就可能看得到。不要把上面那個資料夾連給它，用 AI 操作電腦時先關掉 Daybook。" : "你把畫面截圖、匯出的檔案傳給它，它才看得到。"),
-      talOn() ? say("你自己的 Tallomi", "兩邊只互相看得到行程的名稱、日期和時間；日誌、待辦、記事本不會過去，Tallomi 的金額也不會過來。要關掉：Tallomi 的設定 → 同步 → Daybook。") : null,
+      talOn() ? say("你自己的 Tallomi", "兩邊只互相看得到行程的名稱、日期和時間（幾點到幾點；會重複的，今天起 400 天內的每一次）；日誌、待辦、記事本不會過去，Tallomi 的金額也不會過來。要關掉：Tallomi 的設定 → 同步 → Daybook。") : null,
       say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。")));
     var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body" }, "看是哪些人、怎麼預防", icon("down"))), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
     add(box, [fold, body]);

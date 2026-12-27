@@ -54,7 +54,7 @@ class ExitsTest(unittest.TestCase):
         self.assertEqual(found, self.pick("畫面"), self.ask)
 
     def test_every_other_app_the_page_can_open_is_listed(self):
-        """網址也能把東西交給別的 App（shortcuts://、mailto: 這類，v0.47.0 開始有）：每一個都要登記，而且帶出去的只能由 ringUrl 算。"""
+        """網址也能把東西交給別的 App（shortcuts://、mailto: 這類，v0.47.0 開始有）：每一個都要登記；請「捷徑」跑東西只有 runShortcut 一個地方，叫得到它的只有 ringUrl（秒數）和 calUrl（日期和幾點開始）。"""
         found, scheme = set(), re.compile(r"""["'`]((?!https?://)[a-z][a-z0-9+.-]*://[^"'`]*|(?:mailto|tel|sms|intent|webcal|facetime|geo|maps|line|tg|whatsapp):[^"'`]*)""")
         for ext in ("*.js", "*.mjs", "*.html"):
             for path in glob.glob(os.path.join(ROOT, "docs", ext)):
@@ -62,7 +62,10 @@ class ExitsTest(unittest.TestCase):
         self.assertEqual(sorted(found), sorted(self.pick("iPhone")), self.ask)
         core, app = read("docs", "core.js"), read("docs", "app.js")
         self.assertEqual((core.count("shortcuts://"), core.count("shortcuts://run-shortcut")), (1, 1))
-        self.assertNotIn("run-shortcut", app, "請「捷徑」跑東西只能經過 C.ringUrl（出去的只有數字）")
+        self.assertEqual(re.findall(r"function (\w+)\([^)]*\) \{[^\n]*runShortcut\(", core), ["ringUrl", "calUrl"], self.ask)
+        self.assertEqual(core.count("runShortcut("), 3, "一個是它自己，兩個是上面那兩種")
+        self.assertNotIn("runShortcut:", core, "不給別的檔用")
+        self.assertNotIn("run-shortcut", app, "請「捷徑」跑東西只能經過 C.ringUrl、C.calUrl")
 
     def test_the_card_other_programs_read_has_nothing_new(self):
         class Fake:

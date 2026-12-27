@@ -54,9 +54,8 @@ class ParityTest(unittest.TestCase):
                     days.append(d)
                 d = (datetime.date.fromisoformat(d) + datetime.timedelta(days=1)).isoformat()
             self.assertEqual(days, case["days"], case["name"])
-            self.assertEqual(S.event_next(case["item"], case["from"]), case["days"][0], case["name"])
-        self.assertEqual(S.event_next(self.data["occurs"][4]["item"], "2036-03-17"), "", "結束了就沒有下一次")
-        self.assertEqual(S.event_next(self.data["occurs"][0]["item"], "2036-03-14"), "")
+            self.assertEqual(S.event_dates(case["item"], case["from"], case["to"]), case["days"], case["name"])
+        self.assertEqual(S.event_dates(self.data["occurs"][4]["item"], "2036-03-17", "2037-03-17"), [], "結束了就沒有下一次")
 
     def test_event_lead_is_cleaned_the_same_way(self):
         got = [c for c in self.data["clean"] if isinstance(c["raw"], dict) and c["raw"].get("t") == "event" and "rem" in c["raw"]]

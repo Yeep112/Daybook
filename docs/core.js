@@ -2204,10 +2204,14 @@
   }
 
   // ------------------------------------------------------------ 其他
-  /** 請 iPhone 內建的「捷徑」跑使用者自己做的那一個（名字就是 RING_NAME），由它開「時鐘」的計時器（v0.47.0）。
-   *  只給幾秒：不管傳進來什麼，出去的一定只有數字（步驟的字、哪一頁都不給；tests/fixtures/exits.json）。計時器最長 23:59:59。 */
+  /** 請 iPhone 內建的「捷徑」跑使用者自己做的那一個（v0.47.0）。只有下面兩種叫得到它，給的東西各自先檢查過：不管傳什麼進來，出去的只有秒數，或日期和幾點開始（tests/fixtures/exits.json）。 */
+  function runShortcut(name, text) { return "shortcuts://run-shortcut?name=" + encodeURIComponent(name) + "&input=text&text=" + encodeURIComponent(text); }
+  /** 開「時鐘」的計時器：只給幾秒（步驟的字、哪一頁都不給）。計時器最長 23:59:59。 */
   var RING_NAME = "Daybook";
-  function ringUrl(secs) { return "shortcuts://run-shortcut?name=" + RING_NAME + "&input=text&text=" + Math.min(86399, Math.max(1, Math.round(+secs) || 1)); }
+  function ringUrl(secs) { return runShortcut(RING_NAME, String(Math.min(86399, Math.max(1, Math.round(+secs) || 1)))); }
+  /** 放進「行事曆」（v0.48.0；使用者 2026-12-27 兩次確認過）：只給那一次的日期和幾點開始。行程叫什麼、到幾點、怎麼重複都不給；那邊的名稱固定是 CAL_NAME，由使用者打在自己的捷徑裡。沒有時間 → ""。 */
+  var CAL_NAME = "Daybook 行程";
+  function calUrl(day, at) { return typeof day === "string" && typeof at === "string" && isYmd(day) && isHm(at) ? runShortcut(CAL_NAME, day + " " + at + ":00") : ""; }
 
   /** 手機版是在哪裡打開的：app 主畫面上的、inapp App 裡面的瀏覽器（沒有「加入主畫面」）、ios／android 一般瀏覽器、other 電腦。 */
   function openedIn(ua, standalone, touches) {
@@ -2462,7 +2466,7 @@
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, quantities: quantities, stepTimes: stepTimes, clock: clock, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
-    openedIn: openedIn, ringUrl: ringUrl, RING_NAME: RING_NAME, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
+    openedIn: openedIn, ringUrl: ringUrl, RING_NAME: RING_NAME, calUrl: calUrl, CAL_NAME: CAL_NAME, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
     litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, VAULT_TITLE: VAULT_TITLE, isVault: isVault, isVaultKey: isVaultKey, vaultNewId: vaultNewId, makeVaultKey: makeVaultKey, makeVaultItem: makeVaultItem, vaultParts: vaultParts, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, leadOf: leadOf, eventDue: eventDue, addMonths: addMonths,

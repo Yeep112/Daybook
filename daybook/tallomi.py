@@ -1,6 +1,7 @@
 """和使用者自己的記帳軟體 Tallomi 互相顯示「行程」（v0.36.0；使用者 2026-12-26 13:12、13:14 兩次同意，範圍就是下面這些，多一樣都要再問）。
+v0.48.0 多給兩樣（使用者 2026-12-27 11:52、12:23 兩次同意）：會重複的行程，今天起 400 天內的每一次；行程到幾點。
 
-  過去、過來的只有   行程的名稱、日期、時間。金額只在 Tallomi 打、只在 Tallomi 看；Daybook 的日誌、待辦、記事本、照片都不會過去
+  過去、過來的只有   行程的名稱、日期、時間（幾點到幾點）。金額只在 Tallomi 打、只在 Tallomi 看；Daybook 的日誌、待辦、記事本、照片都不會過去
   只有誰有           Tallomi 是擁有者自己的那一份、而且他在 Tallomi 的「設定 → 同步 → Daybook」打開了（預設關）。別人的電腦沒有那個檔，這裡就什麼都不做、不顯示
   怎麼過去           兩邊各自在這台電腦寫一個小檔、讀對方的那個；不連網路。哪一邊打的就在哪一邊改，另一邊只能看
   不會進到           Daybook 的資料檔、備份、匯出、Yeep Hub 卡片、簡報（Tallomi 來的行程只給畫面看，和使用者配對過的手機）
@@ -22,7 +23,7 @@ import sys
 import threading
 import time
 
-from .store import event_next
+from .store import event_dates
 
 FORMAT = 1
 THEIRS, OURS, ASKED, ASK = "tallomi-events.json", "daybook-events.json", "to-daybook.json", "to-tallomi.json"
@@ -131,14 +132,16 @@ def linked() -> bool:
 
 def ours(store, now=None) -> list:
     """給 Tallomi 的：只有「行程」那一種，一格一格寫出來（以後項目多了別的欄位，也不會自己跟過去）。
-    會重複的（v0.46.0）一個行程還是只有一列：最近的那一次。怎麼重複、之後的每一次、到幾點都不給（使用者同意的是名稱、日期、時間；要多給得再問）。"""
+    會重複的（v0.48.0）：今天起的每一次各一列，代號是「哪一個@哪一天」；以前的那幾次、怎麼重複（每週、每兩週、到哪天為止、不去的那幾天）不給。"""
     now = time.time() if now is None else now
     lo, today, hi = (time.strftime("%Y-%m-%d", time.localtime(now + d * 86400)) for d in (-BACK, 0, AHEAD))
     out = []
     for it in list(store.map.values()):
-        date = "" if it["t"] != "event" or it.get("x") else event_next(it, today) if it.get("rep") else it["date"]
-        if date and lo <= date <= hi:
-            out.append({"id": it["id"], "name": _name(it["text"]), "date": date, "to": "", "time": _hm(it.get("at")), "end": ""})
+        if it["t"] != "event" or it.get("x"):
+            continue
+        name, at, end = _name(it["text"]), _hm(it.get("at")), _hm(it.get("end"))
+        for date in event_dates(it, today, hi) if it.get("rep") else [it["date"]] if lo <= it["date"] <= hi else []:
+            out.append({"id": it["id"] + "@" + date if it.get("rep") else it["id"], "name": name, "date": date, "to": "", "time": at, "end": end if at else ""})
     return sorted(out, key=lambda x: (x["date"], x["time"], x["id"]))[:MAX_ITEMS]
 
 

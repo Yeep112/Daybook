@@ -73,7 +73,7 @@
   "sw.js": 1,
   "sync.js": 2
  },
- "iPhone、iPad 內建的「捷徑」（v0.47.0；人按了鈴才會打開，帶出去的只有幾秒，由 core.js 的 ringUrl 算）": [
+ "iPhone、iPad 內建的「捷徑」（人按了才會打開，由 core.js 的 runShortcut 算：v0.47.0 鈴只給幾秒；v0.48.0 放進行事曆只給那一次的日期和幾點開始，名稱固定寫 Daybook 行程）": [
   "shortcuts://create-shortcut",
   "shortcuts://open-shortcut?name=",
   "shortcuts://run-shortcut?name="
@@ -84,7 +84,7 @@
   "items",
   "updated"
  ],
- "和 Tallomi 互相看的小檔（<Yeep>/share，只有這台電腦；他在 Tallomi 打開了才有）": {
+ "和 Tallomi 互相看的小檔（<Yeep>/share，只有這台電腦；他在 Tallomi 打開了才有；v0.48.0 起會重複的行程給今天起 400 天內的每一次，end 是到幾點）": {
   "daybook-events.json": [
    "app",
    "at",

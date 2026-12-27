@@ -1119,6 +1119,16 @@ test("交給 iPhone 計時器的網址：不管傳什麼進去，出去的只有
     .forEach(([x, want]) => { const m = secs(x); assert.ok(m, String(x)); assert.equal(+m[1], want, String(x)); });
 });
 
+test("放進手機行事曆的網址：出去的只有日期和幾點開始，不像的就沒有網址（v0.48.0）", () => {
+  const url = C.calUrl("2036-03-12", "09:30");
+  assert.equal(url, "shortcuts://run-shortcut?name=Daybook%20%E8%A1%8C%E7%A8%8B&input=text&text=2036-03-12%2009%3A30%3A00");
+  const q = new URL(url).searchParams;
+  assert.deepEqual([...q.keys()], ["name", "input", "text"]);
+  assert.deepEqual([q.get("name"), q.get("text")], [C.CAL_NAME, "2036-03-12 09:30:00"]);
+  [["2036-03-12", ""], ["", "09:30"], ["2036-02-30", "09:30"], ["2036-03-12", "25:00"], ["2036-03-12 看牙醫", "09:30"], ["2036-03-12", "09:30 看牙醫"], ["2036-03-12&text=看牙醫", "09:30"], [null, undefined], [{ toString: () => "2036-03-12" }, "09:30"], [["2036-03-12"], "09:30"]]
+    .forEach(([d, t]) => assert.equal(C.calUrl(d, t), "", String(d) + "｜" + t));
+});
+
 test("打「10:00-12:00 上課」：認得幾點到幾點，不像時間的不動（v0.46.0）", () => {
   const T = "2036-03-12", see = (s) => { const g = C.readTodo(s, T); return g && [g.text, g.date.slice(5), g.at, g.end || "", g.rep]; };
   const yes = { "10:00-12:00 上課": ["上課", "03-12", "10:00", "12:00", ""], "每週四 10:00-12:00 上課": ["上課", "03-13", "10:00", "12:00", "week"], "明天 14:00~15:30 開會": ["開會", "03-13", "14:00", "15:30", ""],
