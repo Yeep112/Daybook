@@ -566,6 +566,24 @@ button.timer:active { transform: var(--press); }
 .bell-help summary { padding: 9px 0; cursor: pointer; color: var(--ink-2); }
 .bell-line { margin: 12px 0 4px; }
 .phone-cal { margin: 12px 0 4px; }
+/* 可以勾的清單（v0.49.0）：和步驟同一種列，方的、沒有號碼 */
+.steps-list.checks .step-no { width: 28px; height: 28px; margin: 3px 3px 0; border-radius: 8px; }
+.steps-list.checks li.on > div { text-decoration: line-through; text-decoration-color: var(--ink-3); }
+.steps-list.checks li.pop .step-no { animation: pop .34s cubic-bezier(.2, 1.6, .4, 1); }
+.steps-list.checks + .row-line { margin: 8px 0 14px; flex-wrap: nowrap; }
+.steps-list.checks + .row-line .line-input { flex: 1 1 auto; min-width: 0; }
+.checks-bar .run-line { min-height: 0; }
+/* 「今天」最上面的倒數日 */
+.togo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 620px; }
+.togo button { display: flex; flex-direction: column; min-width: 0; padding: 9px 11px 10px; border: 1px solid var(--rule); border-radius: 14px; background: var(--wash); color: var(--ink); text-align: left; font: inherit; cursor: pointer; }
+[data-look="gem"] .togo button { border-color: var(--line); background: linear-gradient(180deg, var(--pane), var(--margin-wash)); box-shadow: var(--gloss); }
+.togo b { white-space: nowrap; font: 600 26px/1.1 var(--num); font-variant-numeric: tabular-nums; color: var(--margin-ink); }
+.togo b small { margin-left: 3px; font-size: 13px; font-weight: 500; color: var(--ink-2); }
+.togo .nm { display: -webkit-box; margin: 3px 0 8px; overflow: hidden; font-size: 14px; line-height: 1.35; overflow-wrap: anywhere; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.togo .way { display: block; height: 4px; margin-top: auto; border-radius: 2px; background: var(--rule); overflow: hidden; }
+.togo .way i { display: block; height: 100%; border-radius: 2px; background: var(--margin); }
+@media (max-width: 759px) { .togo-row > .gut { display: none; } .togo-row > .body { position: relative; z-index: 1; padding-left: var(--pad); } }      /* 窄的時候三格要排得下：不留左邊那一欄 */
+@media (max-width: 359px) { .togo { gap: 6px; } .togo button { padding: 8px 8px 9px; } .togo b { font-size: 22px; } }
 .phone-cal .btn { display: inline-flex; align-items: center; gap: 6px; }
 .phone-cal .say { margin: 8px 0 0; }
 .timer-ring { flex: none; width: 28px; height: 28px; border-radius: 50%; background: radial-gradient(circle, var(--sheet) 56%, transparent 58%), conic-gradient(var(--margin) calc(var(--p, 0) * 1deg), var(--rule) 0); }
@@ -602,7 +620,8 @@ html.selecting .timers { bottom: calc(var(--nav-h) + env(safe-area-inset-bottom,
 .page-tools .btn { flex: none; }
 .strip { display: flex; flex: 1 1 auto; min-width: 0; gap: 8px; padding: 5px 2px 8px; margin-left: -2px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }      /* 一列放不下就左右滑，「寫好了」永遠看得到 */
 .strip::-webkit-scrollbar { display: none; }
-@media (max-width: 420px) { .strip { gap: 6px; } .strip .btn { padding-left: 10px; padding-right: 10px; } }
+@media (max-width: 420px) { .strip { gap: 6px; padding-right: 16px; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 16px), transparent); }      /* 右邊淡出：看得出來還有 */
+  .strip .btn { padding-left: 10px; padding-right: 10px; } }
 .page-tools .ico { display: none; }
 .table-acts .say { margin: 0; font-size: 13px; }
 [data-look="gem"] .editor { padding-left: var(--pad); }
@@ -750,12 +769,36 @@ html.has-bg[data-look="cute"] body::before { display: none; }
     display: block; position: absolute; left: 0; top: 5px; height: calc(var(--nav-h) - 10px); z-index: 0; border-radius: 20px; pointer-events: none; will-change: transform;
     background: linear-gradient(180deg, var(--lite), transparent 50%), var(--margin-wash); box-shadow: inset 0 1px 0 var(--lite-2), inset 0 -2px 0 var(--dim); transition: box-shadow .16s;
   }
+  /* 水滴：一圈淡淡的邊、左上角一點反光 */
+  :root:not([data-bar]) .nav-lens::before, :root[data-bar="drop"] .nav-lens::before { content: ""; position: absolute; inset: 0; border-radius: inherit; border: 1px solid var(--margin); opacity: .3; }
+  :root:not([data-bar]) .nav-lens::after, :root[data-bar="drop"] .nav-lens::after { content: ""; position: absolute; left: 13%; top: 4px; width: 40%; height: 8px; border-radius: 50%; background: linear-gradient(180deg, var(--lite-2), transparent); }
   .nav.live .nav-lens { box-shadow: inset 0 1.5px 0 var(--lite-2), inset 0 -3px 0 var(--dim-2), 0 6px 18px var(--dim-2); }
   .nav-ico { transition: transform .3s cubic-bezier(.3, 1.7, .5, 1); }
   .nav a.under .nav-ico { transform: scale(1.2) translateY(-1px); }
   .nav.live a[aria-current="page"]:not(.under), .nav.live a[aria-current="page"]:not(.under) .nav-ico { color: var(--ink-3); }
   .nav.live a.under, .nav.live a.under .nav-ico { color: var(--margin-ink); }
+
+  /* 選單的樣子（v0.49.0）：聚光 */
+  :root[data-bar="spot"] .nav.has-lens .nav-lens {
+    top: 0; height: var(--nav-h); border-radius: 0; transform-origin: 50% 0; box-shadow: none; -webkit-clip-path: polygon(34% 0, 66% 0, 100% 100%, 0 100%); clip-path: polygon(34% 0, 66% 0, 100% 100%, 0 100%);
+    background: linear-gradient(180deg, var(--margin) 3px, transparent 3px), var(--margin-wash);
+  }
+  /* 波浪、浮起：外框是畫出來的（touch.js 的 lens、crystal.js 的 bar），選單自己的底和邊先拿掉 */
+  .nav-edge { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; }
+  .nav-edge path { fill: var(--pane-solid, var(--sheet)); stroke: var(--rule); stroke-width: 1; }
+  :root[data-bar="wave"] .nav-edge path { stroke: var(--margin); stroke-width: 2; }
+  :root:is([data-bar="wave"], [data-bar="float"]) .nav.has-lens { background: transparent; border-color: transparent; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  :root:not([data-look="book"]):is([data-bar="wave"], [data-bar="float"]) .nav.has-lens { box-shadow: 0 8px 22px var(--dim-2); }
+  :root[data-bar="wave"] .nav.has-lens .nav-lens { visibility: hidden; }
+  :root[data-bar="wave"] .nav a { transition: transform .3s cubic-bezier(.3, 1.7, .5, 1); }
+  :root[data-bar="wave"] .nav:not(.live) a[aria-current="page"], :root[data-bar="wave"] .nav a.under { transform: translateY(-5px); }
+  :root[data-bar="float"] .nav.has-lens .nav-lens { top: -17px; height: 42px; border-radius: 50%; background: linear-gradient(180deg, var(--lite), transparent 60%), var(--margin); box-shadow: inset 0 1px 0 var(--lite-2), 0 4px 12px var(--dim-2); }
+  :root[data-bar="float"] .nav:not(.live) a[aria-current="page"] .nav-ico, :root[data-bar="float"] .nav a.under .nav-ico { transform: translateY(-19px); color: var(--sheet); }
+  :root[data-bar="float"] .nav.live a.under .nav-ico { color: var(--sheet); }
+  :root[data-bar="float"] :is(.fab, .toast, .timers) { margin-bottom: 10px; }                 /* 圓鈕比選單高出一截 */
 }
+.nav:not(.has-lens) .nav-edge, :root:not([data-bar="wave"]):not([data-bar="float"]) .nav-edge { display: none; }
+@media (min-width: 760px) { .nav-edge { display: none; } }
 
 /* ------------------------------------------------------------------ 寬一點（平板、電腦）：選單到左邊，紙放在桌面上 */
 @media (min-width: 760px) {

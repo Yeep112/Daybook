@@ -22,7 +22,7 @@
 })(typeof self !== "undefined" ? self : this, function () {
   "use strict";
 
-  var FORMAT = 13;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）
+  var FORMAT = 14;                                                      // 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、同時改的另一版是誰的（of）；6：每月固定（fix）。舊的檔照讀；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔（補充資料、截圖多），其他照舊 12 個；9：行程（event）；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）
   var TYPES = ["todo", "note", "page", "event"];
   var KINDS = [
     { id: "log", name: "一般" },
@@ -328,6 +328,7 @@
       if (isHm(raw.at)) o.at = raw.at;
       if (o.at && isHm(raw.end) && raw.end > o.at) o.end = raw.end;                                 // 到幾點（v0.46.0）：同一天、比開始晚才算
       if (o.at && LEADS.indexOf(raw.rem) >= 0 && raw.rem !== LEAD) o.rem = raw.rem;                 // 提早幾分鐘提醒：10 是預設，不用記；-1＝不提醒
+      if (raw.cd === 1) o.cd = 1;                                                                  // 在「今天」倒數還有幾天（v0.49.0）
       if (okRep(raw.rep)) {                                                                        // 會重複的（v0.46.0）：date 是第一次，哪幾天有由 eventOn 算
         o.rep = raw.rep;
         if (o.rep === "week") weekly(o, raw);
@@ -412,7 +413,7 @@
   }
 
   function makeEvent(f, ctx) {
-    return clean(stamp({ id: f.id || newId(), t: "event", c: ctx.now, text: f.text, date: f.date, at: f.at, end: f.end, rem: f.rem, rep: f.rep, wd: f.wd, ev: f.ev, till: f.till, skip: f.skip }, null, ctx));
+    return clean(stamp({ id: f.id || newId(), t: "event", c: ctx.now, text: f.text, date: f.date, at: f.at, end: f.end, rem: f.rem, cd: f.cd, rep: f.rep, wd: f.wd, ev: f.ev, till: f.till, skip: f.skip }, null, ctx));
   }
 
   /** 改幾個欄位 → 新的一版（內容變成空的 → null，呼叫的人決定要不要刪）。 */
@@ -504,6 +505,13 @@
     for (d = it.till && it.till < day ? it.till : day, k = 0; d > it.date && k < 800; k++, d = addDays(d, -1)) if (eventOn(it, d)) return d;
     return it.date;
   }
+  /** 在「今天」倒數的行程（v0.49.0）：還沒到的（今天也算），最近的三個。→ [{ it, date, left 還有幾天, part 從加進來那天走了多少（0–1） }]。會重複的倒數最近的那一次。 */
+  function countdowns(items, today) {
+    return items.filter(function (x) { return x.t === "event" && x.cd; }).map(function (x) {
+      var d = eventNext(x, today), made = ymd(new Date(x.c)), last = x.rep ? addDays(d, -({ day: 1, week: 7 }[x.rep] || 31)) : made, from = last > made ? last : made, all = diffDays(from, d), left = diffDays(today, d);
+      return { it: x, date: d, left: left, part: all > 0 ? Math.max(0, Math.min(1, (all - left) / all)) : 1 };
+    }).filter(function (r) { return r.left >= 0; }).sort(function (a, b) { return a.left - b.left || ((a.it.at || "") < (b.it.at || "") ? -1 : 1); }).slice(0, 3);
+  }
   function firstTime(it, day) {                                        // day 之前還有沒有：沒有 → 改這一次以後就是改整串
     for (var d = addDays(day, -1), k = 0; d >= it.date && k < 1200; k++, d = addDays(d, -1)) if (eventOn(it, d)) return false;
     return true;
@@ -518,7 +526,7 @@
     var it = map[id], one = how === "one", f = {}, prev, nt;
     if (!it || it.x || it.t !== "event") return [];
     if (!it.rep || (!one && firstTime(it, day))) { nt = edit(it, patch, ctx); return nt ? [nt] : null; }
-    ["text", "at", "end", "rem"].concat(one ? [] : SERIES).forEach(function (k) { f[k] = it[k]; });
+    ["text", "at", "end", "rem", "cd"].concat(one ? [] : SERIES).forEach(function (k) { f[k] = it[k]; });
     f.date = day;
     for (var k in patch) if (!one || SERIES.indexOf(k) < 0) f[k] = patch[k];
     f.id = derivedId(it.id + ":" + day);
@@ -674,14 +682,45 @@
   var STEP = /^\s*(\d{1,3})[.)、]\s+(\S.*)$/, CELLS = /^\s*\|(.*)\|\s*$/, HEAD = /^#{1,3}\s+(\S.*)$/;
   function cells(line) { return CELLS.exec(line)[1].split("|").map(function (c) { return c.trim(); }); }
 
-  /** 一頁的字 → 一段一段：{ k: "h"|"p"|"steps"|"table", from, to（第幾行，含）, text／items／head＋rows }。 */
+  // 可以勾的清單（v0.49.0）：「[ ] 護照」「[x] 護照」（Markdown 的「- [ ] 」、「☐」也認）。勾了就是改那一行的字，所以留著、會同步、舊版也看得到。
+  var CHECK = /^\s{0,3}(?:[-*•]\s+)?(?:\[([ xX✓]?)\]|([☐☑]))\s+(\S.*)$/;
+  function ticked(m) { return m[2] ? m[2] === "☑" : /[xX✓]/.test(m[1] || ""); }
+  /** 第 line 行勾起來（on）或拿掉。那一行已經不是清單、字和 was 不一樣（別台改過）→ null。 */
+  function setCheck(text, line, on, was) {
+    var L = String(text || "").split("\n"), m = CHECK.exec(L[line] || "");
+    if (!m || (was !== undefined && m[3].trim() !== was)) return null;
+    L[line] = L[line].replace(m[2] ? /[☐☑]/ : /\[[ xX✓]?\]/, m[2] ? (on ? "☑" : "☐") : on ? "[x]" : "[ ]");
+    return L.join("\n");
+  }
+  /** 清單最後加一項：block 是 blocks() 給的那一段；沒有 block → 加在整頁最後。 */
+  function addCheck(text, block, t) {
+    t = "[ ] " + String(t || "").replace(/\s+/g, " ").trim();
+    if (!block) return putLines(text, 1e9, 1e9, t);
+    var L = String(text || "").split("\n");
+    L.splice(block.to + 1, 0, t);
+    return L.join("\n");
+  }
+  /** 整串都拿掉勾（同一份清單下次再用）。 */
+  function clearChecks(text, block) {
+    return String(text || "").split("\n").map(function (x, i) { return i >= block.from && i <= block.to && CHECK.test(x) ? x.replace(/\[[ xX✓]?\]/, "[ ]").replace(/^(\s{0,3}(?:[-*•]\s+)?)☑/, "$1☐") : x; }).join("\n");
+  }
+
+  /** 一頁的字 → 一段一段：{ k: "h"|"p"|"steps"|"checks"|"table", from, to（第幾行，含）, text／items／head＋rows }。checks 的 items：[{ t, on, line }]。 */
   function blocks(text) {
     var L = String(text || "").split("\n"), out = [], i = 0, m, b;
     while (i < L.length) {
       if (!L[i].trim()) { i++; continue; }
       b = { from: i, to: i };
       if ((m = HEAD.exec(L[i]))) { b.k = "h"; b.text = m[1].trim(); }
-      else if (STEP.test(L[i])) {
+      else if (CHECK.test(L[i])) {
+        b.k = "checks"; b.items = [];
+        for (; i < L.length && L[i].trim(); i++) {
+          if ((m = CHECK.exec(L[i]))) b.items.push({ t: m[3].trim(), on: ticked(m), line: i });
+          else if (/^\s{2,}\S/.test(L[i])) b.items[b.items.length - 1].t += "\n" + L[i].trim();
+          else break;
+        }
+        b.to = --i;
+      } else if (STEP.test(L[i])) {
         b.k = "steps"; b.items = [];
         for (; i < L.length && L[i].trim(); i++) {
           if ((m = STEP.exec(L[i]))) b.items.push(m[2].trim());
@@ -697,7 +736,7 @@
         b.rows = b.rows.map(function (r) { r = r.slice(0, b.head.length); while (r.length < b.head.length) r.push(""); return r; });
       } else {
         b.k = "p";
-        for (; i < L.length && L[i].trim() && !STEP.test(L[i]) && !CELLS.test(L[i]) && !HEAD.test(L[i]); i++);
+        for (; i < L.length && L[i].trim() && !STEP.test(L[i]) && !CHECK.test(L[i]) && !CELLS.test(L[i]) && !HEAD.test(L[i]); i++);
         b.to = --i;
         b.text = L.slice(b.from, b.to + 1).join("\n");
       }
@@ -771,23 +810,25 @@
     return L.join("\n");
   }
 
-  /** 游標在的那一段（或選起來的幾行）每行變成一個步驟；已經是步驟就變回一般的字。回傳 { text, from, to }（字的位置）。 */
-  function toSteps(text, a, b) {
+  /** 游標在的那一段（或選起來的幾行）每行變成一個步驟（as = "check" → 可以勾的一項，v0.49.0）；已經是了就變回一般的字。回傳 { text, from, to }（字的位置）。 */
+  function toSteps(text, a, b, as) {
     var s = String(text || ""), L = s.split("\n"), pos = 0, first = -1, last = -1, i;
     for (i = 0; i < L.length; i++) {
       if (pos <= b && pos + L[i].length >= a) { if (first < 0) first = i; last = i; }
       pos += L[i].length + 1;
     }
     if (a === b) {
-      if (!L[first].trim()) { L[first] = "1. "; pos = L.slice(0, first + 1).join("\n").length; return { text: L.join("\n"), from: pos, to: pos }; }
+      if (!L[first].trim()) { L[first] = as ? "[ ] " : "1. "; pos = L.slice(0, first + 1).join("\n").length; return { text: L.join("\n"), from: pos, to: pos }; }
       while (first > 0 && L[first - 1].trim() && !HEAD.test(L[first - 1])) first--;
       while (last < L.length - 1 && L[last + 1].trim()) last++;
     }
-    var part = L.slice(first, last + 1), on = part.filter(function (x) { return x.trim(); }).every(function (x) { return STEP.test(x) || /^\s{2,}\S/.test(x); }), n = 0;
+    var part = L.slice(first, last + 1), on = part.filter(function (x) { return x.trim(); }).every(function (x) { return (as ? CHECK : STEP).test(x) || /^\s{2,}\S/.test(x); }), n = 0;
     part = part.filter(function (x) { return x.trim(); }).map(function (x) {
-      if (on) return x.replace(/^\s*\d{1,3}[.)、]\s+/, "").trim();
+      var m = CHECK.exec(x);
+      x = m ? m[3].trim() : x.replace(on ? /^\s*\d{1,3}[.)、]\s+/ : /^\s*(?:\d{1,3}[.)、]\s+|[-•*・☐□]\s*)/, "").trim();
+      if (on) return x;
       n++;
-      return n + ". " + x.replace(/^\s*(?:\d{1,3}[.)、]\s+|[-•*・☐□]\s*)/, "").trim();
+      return (as ? m && ticked(m) ? "[x] " : "[ ] " : n + ". ") + x;
     });
     L.splice.apply(L, [first, last - first + 1].concat(part));
     var from = L.slice(0, first).join("\n").length + (first ? 1 : 0);
@@ -804,15 +845,16 @@
 
   /** 這一頁算哪一類：有步驟 sop、有表格 par、都有就兩類都算；都沒有是一般的記事。 */
   function pageKinds(p) {
-    var l = blocks(p.text), o = { sop: 0, par: 0 };
-    l.forEach(function (b) { if (b.k === "steps") o.sop += b.items.length; if (b.k === "table") o.par += b.rows.length; });
+    var l = blocks(p.text), o = { sop: 0, par: 0, list: 0, did: 0 };
+    l.forEach(function (b) { if (b.k === "steps") o.sop += b.items.length; if (b.k === "table") o.par += b.rows.length; if (b.k === "checks") { o.list += b.items.length; o.did += b.items.filter(function (x) { return x.on; }).length; } });
     return o;
   }
 
   /** 給清單看的一小段：不要露出「|」和「#」。 */
   function plain(text) {
     return String(text || "").split("\n").filter(function (x) { return !/^[\s|:-]+$/.test(x); }).map(function (x) {
-      return CELLS.test(x) ? cells(x).filter(Boolean).join("　") : x.replace(/^#{1,3}\s+/, "");
+      var m = CHECK.exec(x);
+      return CELLS.test(x) ? cells(x).filter(Boolean).join("　") : m ? (ticked(m) ? "✓ " : "") + m[3] : x.replace(/^#{1,3}\s+/, "");
     }).join("\n");
   }
 
@@ -2461,7 +2503,7 @@
 
   return {
     nextFix: nextFix, monthDay: monthDay, shiftMonth: shiftMonth, monthly: monthly, settleAuto: settleAuto, guessGrp: guessGrp, fmtAmt: fmtAmt, readAmt: readAmt,
-    links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
+    links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, setCheck: setCheck, addCheck: addCheck, clearChecks: clearChecks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, endText: endText, addMin: addMin, heard: heard, readTodoOn: readTodoOn, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, quantities: quantities, stepTimes: stepTimes, clock: clock, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
@@ -2473,7 +2515,7 @@
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
     newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
-    makeEvent: makeEvent, eventOn: eventOn, eventDays: eventDays, eventNext: eventNext, changeEvent: changeEvent, dropEvent: dropEvent, eventsDue: eventsDue, weekEvents: weekEvents, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, upcoming: upcoming, dayTimes: dayTimes, clash: clash, glance: glance, minsSay: minsSay, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
+    makeEvent: makeEvent, eventOn: eventOn, eventDays: eventDays, eventNext: eventNext, countdowns: countdowns, changeEvent: changeEvent, dropEvent: dropEvent, eventsDue: eventsDue, weekEvents: weekEvents, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, upcoming: upcoming, dayTimes: dayTimes, clash: clash, glance: glance, minsSay: minsSay, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,
     journalDays: journalDays, photoWall: photoWall, pages: pages, search: search, marks: marks, foundIn: foundIn, allTags: allTags, stats: stats, monthMarks: monthMarks, monthGrid: monthGrid,
     exportData: exportData, parseImport: parseImport, toMarkdown: toMarkdown

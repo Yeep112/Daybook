@@ -79,7 +79,7 @@ class FilesTest(Shared, ServerCase):
     def test_a_repeating_event_is_there_every_time_from_today_on(self):
         self.there()
         day = lambda n: time.strftime("%Y-%m-%d", time.localtime(NOW + n * 86400))
-        self.state.store.put([event(1, "小組討論", date=day(-21), at="10:00", end="12:00", rep="week", skip=[day(7)], rem=60), event(2, "結束了的課", date=day(-21), rep="week", till=day(-1)),
+        self.state.store.put([event(1, "小組討論", date=day(-21), at="10:00", end="12:00", rep="week", skip=[day(7)], rem=60, cd=1), event(2, "結束了的課", date=day(-21), rep="week", till=day(-1)),
                               event(3, "以後才開始", date=day(9), rep="week", ev=2, till=day(30)), event(4, "只有一次", date=day(-3), at="08:00")])
         tallomi.write(self.state.store, False, NOW)
         items = self.get("daybook-events.json")["items"]
@@ -94,7 +94,7 @@ class FilesTest(Shared, ServerCase):
         self.assertTrue(all(tallomi._ID.match(i) for i in ids), "Tallomi 收得下的代號")
         self.assertTrue(all(sorted(x) == ["date", "end", "id", "name", "time", "to"] for x in items), "怎麼重複、不去的那幾天、提早多久提醒都不過去")
         with open(os.path.join(self.box, "daybook-events.json"), encoding="utf-8") as f:
-            self.assertNotRegex(f.read(), r'"(rep|wd|ev|till|skip|rem)"')
+            self.assertNotRegex(f.read(), r'"(rep|wd|ev|till|skip|rem|cd)"')
         tallomi.write(self.state.store, False, NOW + 86400)
         self.assertEqual([x["date"] for x in self.get("daybook-events.json")["items"] if x["name"] == "小組討論"][0], day(14), "過了的那一次就不在了")
 

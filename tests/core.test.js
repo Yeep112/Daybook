@@ -844,7 +844,7 @@ test("記事：步驟、表格、小標看得懂；存的就是一般的字", ()
   assert.equal(C.toSteps("", 0, 0).text, "1. ");
   assert.equal(C.fromTabs("a\tb\n1\t2\n"), "| a | b |\n| 1 | 2 |");
   assert.equal(C.fromTabs("一般的\n字\t"), "");
-  assert.deepEqual(C.pageKinds({ text }), { sop: 2, par: 2 });
+  assert.deepEqual(C.pageKinds({ text }), { sop: 2, par: 2, list: 0, did: 0 });
   assert.equal(C.plain("# 開機\n| a | b |\n|--|--|"), "開機\na　b");
   assert.equal(C.rowText(["條件", "電流", "備註"], ["薄", "20 A", ""]), "薄：電流 20 A");
 });
@@ -1117,6 +1117,47 @@ test("交給 iPhone 計時器的網址：不管傳什麼進去，出去的只有
   const secs = (x) => /^shortcuts:\/\/run-shortcut\?name=Daybook&input=text&text=(\d{1,5})$/.exec(C.ringUrl(x));
   [[89.6, 90], [0.2, 1], [0, 1], [-5, 1], ["45", 45], [1e9, 86399], [NaN, 1], [undefined, 1], [null, 1], ["烤 90 s", 1], ["90&text=樣品", 1], [{ text: "樣品" }, 1], [[7, 8], 1], [Infinity, 86399]]
     .forEach(([x, want]) => { const m = secs(x); assert.ok(m, String(x)); assert.equal(+m[1], want, String(x)); });
+});
+
+test("可以勾的清單：認得、勾一項只動那一行、別台改過就不動（v0.49.0）", () => {
+  const T = "# 打包\n[ ] 護照\n- [x] 充電線\n  兩條\n☐ 眼罩\n\n一般的字 [ ] 不是\n1. 步驟\n\n[ ] 另一串", b = C.blocks(T);
+  assert.deepEqual(b.map((x) => x.k), ["h", "checks", "p", "steps", "checks"]);
+  assert.deepEqual(b[1].items, [{ t: "護照", on: false, line: 1 }, { t: "充電線\n兩條", on: true, line: 2 }, { t: "眼罩", on: false, line: 4 }]);
+  assert.equal(C.setCheck(T, 1, true, "護照"), T.replace("[ ] 護照", "[x] 護照"));
+  assert.equal(C.setCheck(T, 2, false, "充電線"), T.replace("- [x] 充電線", "- [ ] 充電線"));
+  assert.equal(C.setCheck(T, 4, true), T.replace("☐ 眼罩", "☑ 眼罩"));
+  assert.equal(C.setCheck(T, 1, true, "錢包"), null);
+  [0, 3, 6, 7, 99].forEach((i) => assert.equal(C.setCheck(T, i, true), null, String(i)));
+  assert.equal(C.setCheck("[ ] 看 [ ] 這個", 0, true), "[x] 看 [ ] 這個");
+  assert.equal(C.addCheck(T, b[1], " 牙刷\n牙膏 "), T.replace("☐ 眼罩", "☐ 眼罩\n[ ] 牙刷 牙膏"));
+  assert.equal(C.addCheck("", null, "牛奶"), "[ ] 牛奶");
+  assert.equal(C.addCheck("寫一點字", null, "牛奶"), "寫一點字\n\n[ ] 牛奶");
+  assert.equal(C.clearChecks("[x] a\n- [X] b [x]\n☑ c\n\n[x] d", { from: 0, to: 2 }), "[ ] a\n- [ ] b [x]\n☐ c\n\n[x] d");
+  assert.deepEqual(C.pageKinds({ text: T }), { sop: 1, par: 0, list: 4, did: 1 });
+  assert.equal(C.plain("[x] 充電線\n- [ ] 護照"), "✓ 充電線\n護照");
+  // 不該當成清單的
+  ["[1] 參考文獻", "[abc] 說明", "[ ]沒有空格", "[ ] ", "[x]", "看 [ ] 這裡", "[V] 電壓", "- 一般項目", "    [ ] 縮很多"].forEach((x) => assert.ok(!C.blocks(x).some((y) => y.k === "checks"), x));
+});
+
+test("步驟、清單、一般的字互相換：字不能少（v0.49.0）", () => {
+  const go = (s, as) => C.toSteps(s, 0, s.length, as).text;
+  assert.equal(go("護照\n充電線", "check"), "[ ] 護照\n[ ] 充電線");
+  assert.equal(go("[ ] 護照\n[x] 充電線", "check"), "護照\n充電線");
+  assert.equal(go("1. 護照\n- 充電線", "check"), "[ ] 護照\n[ ] 充電線");
+  assert.equal(go("[ ] 護照\n[x] 充電線"), "1. 護照\n2. 充電線");
+  assert.equal(go("[x] 護照\n充電線", "check"), "[x] 護照\n[ ] 充電線");
+  assert.deepEqual(C.toSteps("", 0, 0, "check"), { text: "[ ] ", from: 4, to: 4 });
+});
+
+test("在「今天」倒數的行程：最近的三個，今天也算，過了就不見（v0.49.0）", () => {
+  const at = (d) => new Date(2036, 2, d, 12).getTime(), ev = (i, date, more) => C.clean(Object.assign({ id: "aaaaaaaa00" + i, t: "event", u: at(1), c: at(2), by: "x", text: "事 " + i, date, cd: 1 }, more));
+  const all = [ev(1, "2036-03-22"), ev(2, "2036-06-20"), ev(3, "2036-03-12", { at: "10:00" }), ev(4, "2036-03-11"), ev(5, "2036-03-13"), ev(6, "2036-03-14", { cd: 0 })], see = (l) => C.countdowns(l, "2036-03-12").map((r) => [r.it.text, r.date, r.left, +r.part.toFixed(2)]);
+  assert.deepEqual(see(all), [["事 3", "2036-03-12", 0, 1], ["事 5", "2036-03-13", 1, .91], ["事 1", "2036-03-22", 10, .5]]);
+  assert.deepEqual(see([ev(7, "2036-03-05", { rep: "week" })]), [["事 7", "2036-03-12", 0, 1]]);
+  assert.deepEqual(see([ev(8, "2036-01-20", { rep: "month", c: at(1) })]), [["事 8", "2036-03-20", 8, .58]]);
+  assert.deepEqual(see([ev(9, "2036-03-05", { rep: "week", till: "2036-03-11" })]), []);
+  const one = C.changeEvent({ aaaaaaaa007: ev(7, "2036-03-05", { id: "aaaaaaaa007", rep: "week" }) }, "aaaaaaaa007", "2036-03-19", "one", { at: "09:00" }, { now: at(12), by: "x", today: "2036-03-12" });
+  assert.equal(one[1].cd, 1, "只改一次，倒數照舊");
 });
 
 test("放進手機行事曆的網址：出去的只有日期和幾點開始，不像的就沒有網址（v0.48.0）", () => {

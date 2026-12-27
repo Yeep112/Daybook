@@ -167,3 +167,12 @@ test("時間線：一件事剛好在另一件的時間裡，也看得到（v0.46
   const bar = l.findIndex((p) => p.c === "g" && p.w === 11), dot = l.findIndex((p) => p.c === "p");
   assert.ok(bar >= 0 && dot > bar, "長的要先畫，短的才不會被蓋住");
 });
+
+test("選單的外框：每一格都算得出來、路徑不會跑掉，最高（最低）的那一點就在那一格（v0.49.0）", () => {
+  for (const [w, h, r] of [[366, 58, 25], [292, 58, 29], [390, 58, 0], [390, 92, 0], [300, 58, 999]]) for (const kind of ["wave", "float"]) for (let i = 0; i <= 40; i++) {
+    const x = w * (i / 40), d = X.bar(w, h, r, x, kind), nums = d.match(/-?[\d.]+/g).map(Number);
+    assert.ok(/^M[-\d. ACHV]+Z$/.test(d) && nums.every(Number.isFinite), d);
+    assert.ok(nums.every((n) => n >= -45 && n <= w + 45), kind + " " + w + " " + x + " " + d);
+    assert.ok(d.includes((Math.round(x * 10) / 10) + " " + (kind === "wave" ? -11 : 23) + "C"), kind + " " + x + " " + d);
+  }
+});

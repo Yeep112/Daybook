@@ -29,7 +29,7 @@ import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from . import autostart, files, paths, server, tailnet, tallomi
-from .store import clean, made_apart, newer, spare, ver, words
+from .store import clean, made_apart, newer, spare, spare_id, tick_merge, ver, words
 
 PORT = 48788
 CODE_TTL, MAX_WRONG, MAX_DEVICES = 300, 5, 10
@@ -60,9 +60,9 @@ def spares(store, items, base, now_ms) -> list:
             continue
         lost = cur if newer(new, cur) else new
         kept = new if lost is cur else cur
-        if not words(lost) or words(lost) == words(kept):
+        if not words(lost) or words(lost) == words(kept) or store.map.get(spare_id(lost), {}).get("x"):      # 最後那個：處理過了（打勾合過、副本刪掉了），重送也不再做一次
             continue
-        out.append(spare(lost, now_ms, store.device))
+        out += tick_merge(lost, kept, now_ms, store.device) or [spare(lost, now_ms, store.device)]      # 只差清單的打勾：兩邊勾的都算，不用多一份（v0.49.0）
     return out
 
 

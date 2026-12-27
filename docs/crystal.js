@@ -271,6 +271,23 @@
   }
 
   /** 記事卡片上面的小圖（140 × 46）：步驟是一串節點（今天做到一半的：做完的填滿、還沒做的空心）、表格是格子、其他是幾行字。 */
+  /** 手機下面選單的外框（v0.49.0）：w、h 多大，r 圓角，x 現在在哪；"wave" 上緣跟著鼓起來，"float" 凹下去讓圓鈕浮著。→ 一條路徑（touch.js 每一格都叫它，只有算、不碰畫面）。 */
+  function bar(w, h, r, x, kind) {
+    var wave = kind === "wave", up = wave ? -11 : 23, half = wave ? 38 : 37, o = 0, a, b, d;
+    r = Math.max(0, Math.min(r, h / 2, w / 2));
+    if (!r) o = 4;                                                                  // 貼著螢幕邊的那一種：左右和下面的邊畫到螢幕外
+    a = x - half; b = x + half;
+    function p() { return [].map.call(arguments, function (n) { return r1(n); }).join(" "); }
+    function arc(X, Y) { return "A" + p(r, r, 0, 0, 1, X, Y); }
+    function top(X) { return X < r ? r - Math.sqrt(Math.max(0, r * r - (r - X) * (r - X))) : X > w - r ? r - Math.sqrt(Math.max(0, r * r - (X - w + r) * (X - w + r))) : 0; }      // 圓角上那一點有多高
+    d = "M" + p(-o, h - r + o) + "V" + r1(r);
+    if (wave && a < r) d += "C" + p(-o, r * .25, x - half * .8, up, x, up);          // 靠著角：圓角直接接到鼓起來的地方，不要多一個折
+    else { a = Math.max(r * .45 - o, a); d += (r ? arc(Math.min(a, r), top(a)) : "") + (a > r ? "H" + r1(a) : "") + "C" + p(a + (x - a) * .5, top(a), x - (x - a) * .55, up, x, up); }
+    if (wave && b > w - r) d += "C" + p(x + half * .8, up, w + o, r * .25, w + o, r);
+    else { b = Math.min(w - r * .45 + o, b); d += "C" + p(x + (b - x) * .55, up, b - (b - x) * .5, top(b), b, top(b)) + (b < w - r ? "H" + r1(w - r + o) : "") + (r ? arc(w, r) : ""); }
+    return d + "V" + r1(h - r + o) + (r ? arc(w - r, h) : "") + "H" + r1(r - o) + (r ? arc(0, h - r) : "") + "Z";
+  }
+
   function mini(kind, n, done) {
     var p = pack(), i, j;
     if (kind === "sop") {
@@ -287,5 +304,5 @@
     return p.done();
   }
 
-  return { todos: todos, year: year, spots: spots, stack: stack, cluster: cluster, wave: wave, dial: dial, spans: spans, flake: flake, lock: lock, twist: twist, cube: cube, mini: mini, chain: chain, strip: strip, seed: seed };
+  return { todos: todos, year: year, spots: spots, stack: stack, cluster: cluster, wave: wave, dial: dial, spans: spans, flake: flake, lock: lock, twist: twist, cube: cube, mini: mini, bar: bar, chain: chain, strip: strip, seed: seed };
 });

@@ -57,6 +57,19 @@ class ParityTest(unittest.TestCase):
             self.assertEqual(S.event_dates(case["item"], case["from"], case["to"]), case["days"], case["name"])
         self.assertEqual(S.event_dates(self.data["occurs"][4]["item"], "2036-03-17", "2037-03-17"), [], "結束了就沒有下一次")
 
+    def test_ticks_from_both_sides_are_put_together(self):
+        page = {"id": "aaaaaaaa9101", "t": "page", "u": 2000, "c": 1000, "by": "pc", "title": "打包", "text": "# 帶\n[ ] 護照\n- [ ] 充電線\n[x] 眼罩"}
+        lost = S.clean(dict(page, u=1900, by="m-1", text=page["text"].replace("[ ] 護照", "[x] 護照")))
+        kept = S.clean(dict(page, text=page["text"].replace("- [ ] 充電線", "- [x] 充電線")))
+        got = S.tick_merge(lost, kept, 5000, "pc")
+        self.assertEqual(got[0]["text"], "# 帶\n[x] 護照\n- [x] 充電線\n[x] 眼罩")
+        self.assertEqual((got[0]["id"], got[0]["b"], got[0]["u"]), (page["id"], S.ver(kept), 2001))
+        self.assertEqual((got[1]["id"], got[1]["x"]), (S.spare_id(lost), 1), "記號：處理過了")
+        self.assertEqual(len(S.tick_merge(S.clean(dict(page, u=1900, by="m-1")), kept, 5000, "pc")), 1, "沒有多勾的就不用新的一版")
+        for text in (page["text"] + "\n[ ] 牙刷", page["text"].replace("護照", "錢包"), page["text"].replace("# 帶", "# 要帶")):
+            self.assertEqual(S.tick_merge(S.clean(dict(lost, text=text)), kept, 5000, "pc"), [], "字也不一樣：照舊留兩份")
+        self.assertEqual(S.tick_merge(S.clean(dict(lost, title="別的")), kept, 5000, "pc"), [])
+
     def test_event_lead_is_cleaned_the_same_way(self):
         got = [c for c in self.data["clean"] if isinstance(c["raw"], dict) and c["raw"].get("t") == "event" and "rem" in c["raw"]]
         self.assertGreaterEqual(len(got), 6)
@@ -153,6 +166,34 @@ class TwoComputersTest(unittest.TestCase):
         for store in (self.a, self.b, self.open("a")):
             pages = [i for i in store.all() if not i.get("x")]
             self.assertEqual([(i["id"], i["text"]) for i in pages], [(vid, "dbv1:vlk0123456789abcdef:EEEE:FFFF")])
+
+    def test_a_list_ticked_on_both_is_put_together_without_a_copy(self):
+        """可以勾的清單（v0.49.0）：兩台各勾一項 → 兩項都勾，不會多一頁；之後拿掉勾，也不會自己勾回來。"""
+        lid = "aaaaaaaa9101"
+        def put(store, text, u):
+            old = store.map.get(lid)
+            store.put([dict({"id": lid, "t": "page", "u": u, "c": 1, "by": store.device, "title": "打包", "text": text}, **({"b": f"{old['u']}|{old['by']}"} if old else {}))])
+        def pages(store):
+            return [i["text"] for i in store.all() if not i.get("x")]
+        put(self.a, "[ ] 護照\n[ ] 充電線\n[ ] 眼罩", 1000)
+        self.carry()
+        self.b.refresh()
+        put(self.a, "[x] 護照\n[ ] 充電線\n[ ] 眼罩", 2000)
+        put(self.b, "[ ] 護照\n[x] 充電線\n[ ] 眼罩", 3000)
+        for _ in range(3):
+            self.carry()
+            self.a.refresh()
+            self.b.refresh()
+        want = ["[x] 護照\n[x] 充電線\n[ ] 眼罩"]
+        self.assertEqual((pages(self.a), pages(self.b), pages(self.open("a"))), (want, want, want))
+        self.now += 10
+        put(self.b, "[ ] 護照\n[x] 充電線\n[ ] 眼罩", int(self.now * 1000))
+        for _ in range(2):
+            self.carry()
+            self.a.refresh()
+            self.b.refresh()
+        want = ["[ ] 護照\n[x] 充電線\n[ ] 眼罩"]
+        self.assertEqual((pages(self.a), pages(self.b), pages(self.open("a")), pages(self.open("b"))), (want, want, want, want))
 
     def test_found_when_the_program_opens(self):
         self.start()
@@ -262,7 +303,7 @@ class StoreTest(unittest.TestCase):
         applied = st.put([todo(1, "量 RT", u=10), note(1, "Tc = 7.2 K", u=11)])
         self.assertEqual(len(applied), 2)
         rows = lines(st.own_path)
-        self.assertEqual(rows[0], {"daybook": 13, "device": "pc-a"})
+        self.assertEqual(rows[0], {"daybook": 14, "device": "pc-a"})
         self.assertEqual([r["id"] for r in rows[1:]], [todo(1)["id"], note(1)["id"]])
         again = self.make(st.folder)
         self.assertEqual({i["id"]: i["text"] for i in again.all()}, {todo(1)["id"]: "量 RT", note(1)["id"]: "Tc = 7.2 K"})

@@ -38,7 +38,7 @@ import time
 
 from . import files
 
-FORMAT = 13                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）
+FORMAT = 14                                 # 2：照片（pics）、日誌範本（tpl）；3：待辦的提醒時間（at）；4：記事的照片、從哪一版改來的（b）；5：照片說明（caps）、另一版是誰的（of）；6：每月固定（fix）；7：附的檔案（files）；8：文獻的那一頁可以放 30 個檔，其他照舊 12 個；9：行程（event）。舊的檔照讀；10：待辦釘在哪一天的最上面（top）；11：每週重複可以選好幾天（wd）、每兩週（ev）；12：行程提早幾分鐘提醒（rem）；13：行程可以重複（rep、wd、ev、till、skip）、到幾點（end）；14：在「今天」倒數的行程（cd）
 PHOTOS = "photos"
 MAX_PICS, MAX_PIC_BYTES = 12, 4 * 1024 * 1024
 MAX_FILES, MAX_LIT_FILES, MAX_NAME = 12, 30, 120
@@ -151,6 +151,37 @@ def spare(lost, now_ms, device) -> dict:
     else:
         one["text"] = lost["text"][:{"note": 19000, "event": 100}.get(lost["t"], 480)] + "（同時改的另一版）"
     return one
+
+
+_TICK = re.compile(r"^(\s{0,3}(?:[-*•]\s+)?)(?:\[([ xX✓]?)\]|([☐☑]))(\s+\S.*)$")      # 可以勾的一項：和 core.js 的 CHECK 一樣
+
+
+def ticks_both(lost, kept) -> str:
+    """兩邊同時改的同一頁，只差清單的打勾（v0.49.0）→ 合起來的字：任何一邊勾過的都算勾。差別的不只這個 → ""。"""
+    if lost["t"] != "page" or kept["t"] != "page" or words(dict(lost, text="")) != words(dict(kept, text="")):
+        return ""
+    a, b = lost["text"].split("\n"), kept["text"].split("\n")
+    if len(a) != len(b):
+        return ""
+    for i, (x, y) in enumerate(zip(a, b)):
+        if x == y:
+            continue
+        m, n = _TICK.match(x), _TICK.match(y)
+        if not m or not n or (m[1], m[4]) != (n[1], n[4]):
+            return ""
+        if (m[2] or "").strip() or m[3] == "☑":
+            b[i] = x
+    return "\n".join(b)
+
+
+def tick_merge(lost, kept, now_ms, device) -> list:
+    """→ 要存的：合起來的那一頁（沒有多勾就不用）＋一個「這一版處理過了」的記號（刪掉的副本，不會出現在畫面上；之後再拿掉勾才不會又被勾回來）。不是這種 → []。
+    新的那一版的時間、是誰改的都用算的：兩台電腦各自合一次也是同一版，不然又會變成「從同一版分開改的」。"""
+    text = ticks_both(lost, kept)
+    if not text:
+        return []
+    done = {"id": spare_id(lost), "t": "page", "c": now_ms, "u": now_ms, "by": device, "x": 1}
+    return ([dict(kept, text=text, u=kept["u"] + 1, by="ticks", b=ver(kept))] if text != kept["text"] else []) + [done]
 
 
 def _fix(f):
@@ -289,6 +320,8 @@ def clean(raw):
                 out["end"] = raw["end"]                    # 到幾點（v0.46.0）：同一天、比開始晚才算
             if type(raw.get("rem")) is int and raw["rem"] in LEADS and raw["rem"] != LEAD:
                 out["rem"] = raw["rem"]                    # 提早幾分鐘提醒：10 是預設，不用記；-1＝不提醒
+        if type(raw.get("cd")) is int and raw["cd"] == 1:
+            out["cd"] = 1                                  # 在「今天」倒數還有幾天（v0.49.0）
         if isinstance(raw.get("rep"), str) and raw["rep"] in REPS:      # 會重複的：date 是第一次，哪幾天有由 event_on 算
             out["rep"] = raw["rep"]
             if out["rep"] == "week":
@@ -485,7 +518,7 @@ class Store:
                 before, after = self._before(lost), self._before(kept)
                 if ver(lost) in after or ver(kept) in before or not (set(before) & set(after) or made_apart(lost, kept)):
                     continue
-                made += self.put([spare(lost, self._now_ms(), self.device)])
+                made += self.put(tick_merge(lost, kept, self._now_ms(), self.device) or [spare(lost, self._now_ms(), self.device)])
         return made
 
     def _fix_pulled(self, pulled):

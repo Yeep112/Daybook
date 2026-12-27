@@ -96,7 +96,8 @@ async function over(page) {
     if (document.documentElement.scrollWidth > w) out.push("頁面寬 " + document.documentElement.scrollWidth + " > " + w);
     document.querySelectorAll("#shell *, #layer *, #toast").forEach((el) => {
       if (el.closest("svg.cry") && el.tagName !== "svg") return;      // 頁首晶體的格子畫到外面，由外框切掉；外框自己還是會量
-      const roll = el.closest(".table-wrap"); if (roll && roll !== el && getComputedStyle(roll).overflowX === "auto") return;      // 放不下的表格自己左右捲；外面那一框還是會量
+      const roll = el.closest(".table-wrap, .strip"); if (roll && roll !== el && getComputedStyle(roll).overflowX === "auto") return;      // 放不下的表格、記事本的工具列自己左右捲；外面那一框還是會量
+      if (el.closest(".nav-edge")) return;                       // 選單的外框：貼著螢幕邊的那一種，左右的線故意畫到螢幕外
       if (el.classList.contains("moire")) return;              // 「今天」最上面的花紋故意比外框大，由外框切掉（整頁的寬度上面量過了）
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || getComputedStyle(el).visibility === "hidden") return;
@@ -324,7 +325,7 @@ async function pwaFlow(kind, browser, base, size) {
     const [dl] = await Promise.all([page.waitForEvent("download"), page.click('button:has-text("匯出備份檔")')]);
     backup = fs.readFileSync(await dl.path(), "utf8");
     const data = JSON.parse(backup);
-    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 13]);
+    eq(label + "：備份檔是 Daybook 的格式", [data.app, data.format], ["daybook", 14]);
     ok(label + "：備份檔有全部的東西", data.items.length >= 7, data.items.length);
     ok(label + "：檔名有日期", dl.suggestedFilename() === "daybook-backup-" + TODAY + ".json", dl.suggestedFilename());
   }
@@ -1108,7 +1109,7 @@ async function photoFlow(kind, browser, base) {
   const text = await backupText(true);
   const data = JSON.parse(text);
   eq(label + "：勾了才有附檔", Object.values(data.files).map((b) => Buffer.from(b, "base64").toString("utf8")), ["自己編的手冊"]);
-  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [13, 3]);
+  eq(label + "：備份檔裡有照片", [data.format, Object.keys(data.pics).length], [14, 3]);
   await ctx.close();
   const ctx2 = await browser.newContext({ viewport: { width: 1280, height: 800 }, locale: "zh-TW", timezoneId: "Asia/Taipei", acceptDownloads: true });
   const p2 = await ctx2.newPage();
@@ -1324,6 +1325,147 @@ async function countFlow(kind, browser, base) {
 
 /** iPhone：倒數交給系統的計時器（v0.47.0）。真的「捷徑」只有手機上有：這裡看網址對不對、出去的只有幾秒、畫面說得清楚。 */
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+/** 手機下面選單的四種樣子（v0.49.0）：換得了、停在對的那一格、滑過去放開照樣換頁、不擋「＋」、不超出畫面。 */
+async function barFlow(kind, browser, base) {
+  for (const [w, look, theme] of [[390, "gem", "light"], [320, "cute", "dark"], [390, "book", "light"]]) {
+    const label = kind + " 選單的樣子（" + w + "、" + look + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: 700 }, hasTouch: true, isMobile: true, colorScheme: theme, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate((l) => { DaybookStore.setPref("look", l); DaybookStore.setPref("started", "1"); }, look);
+    await goto(page, base, "#/settings");
+    eq(label + "：預設是水滴", [await page.getAttribute("html", "data-bar"), await texts(page, '.pick-row .chip[data-v="drop"][aria-pressed="true"]')], ["drop", ["水滴"]]);
+    const finger = (type, n) => page.evaluate(([type, n]) => {
+      const r = document.querySelector(`#nav a[data-nav="${n}"]`).getBoundingClientRect(), e = new Event(type, { bubbles: true, cancelable: true }), t = { identifier: 5, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, target: document.getElementById("nav") };
+      Object.defineProperty(e, "changedTouches", { value: [t] }); Object.defineProperty(e, "touches", { value: type === "touchend" ? [] : [t] });
+      document.querySelector('#nav a[data-nav="day"] .nav-ico').dispatchEvent(e);
+    }, [type, n]);
+    // 現在指著哪裡：水滴、聚光、圓鈕看那一塊的中間；波浪看外框最高的那一點
+    const at = (n) => page.evaluate((n) => {
+      const b = document.documentElement.getAttribute("data-bar"), nav = document.getElementById("nav"), a = nav.querySelector(`a[data-nav="${n}"]`), mid = a.offsetLeft + a.offsetWidth / 2, d = nav.querySelector(".nav-edge path").getAttribute("d") || "";
+      const top = b === "wave" || b === "float" ? +(new RegExp("(-?[\\d.]+) " + (b === "wave" ? "-11" : "23") + "C").exec(d) || [0, -99])[1] : mid, l = nav.querySelector(".nav-lens").getBoundingClientRect(), c = l.left + l.width / 2 - nav.getBoundingClientRect().left - nav.clientLeft;
+      return Math.abs(top - mid) < 1.5 && (b === "wave" || Math.abs(c - mid) < 2);
+    }, n);
+    const rest = async (n) => { const end = Date.now() + 15000; while (!(await at(n))) { if (Date.now() > end) return false; await page.waitForTimeout(40); } return true; };
+    for (const b of ["spot", "wave", "float", "drop"]) {
+      await goto(page, base, "#/settings");
+      await page.click('.pick-row .chip[data-v="' + b + '"]');
+      eq(label + "：換成 " + b, await page.getAttribute("html", "data-bar"), b);
+      await goto(page, base, "#/day");
+      ok(label + "：" + b + " 停在「今天」", await rest("day"));
+      await finger("touchstart", "day"); await finger("touchmove", "lit");
+      await until(page, () => document.querySelector("#nav a.under") && document.querySelector("#nav a.under").dataset.nav === "lit");
+      eq(label + "：" + b + " 滑的時候沒有超出畫面", await overflow(page), []);
+      if (look === "gem") await shot(page, kind + "-選單-" + b);
+      await finger("touchend", "lit");
+      await until(page, () => location.hash === "#/lit");
+      ok(label + "：" + b + " 放開換頁，停在「文獻」那一格", await rest("lit"));
+      await goto(page, base, "#/book");
+      ok(label + "：" + b + " 停在最右邊那一格", await rest("book"));
+      const hit = await page.evaluate(() => { const f = document.getElementById("fab"), a = f.getBoundingClientRect(), b = document.querySelector(".nav-lens").getBoundingClientRect(); return f.hidden || document.documentElement.getAttribute("data-bar") === "wave" ? 0 : Math.max(0, a.bottom - b.top); });
+      ok(label + "：" + b + " 沒有碰到「＋」", hit <= 0, hit);
+      eq(label + "：" + b + " 沒有超出畫面", await overflow(page), []);
+    }
+    await page.setViewportSize({ width: 900, height: 700 });
+    ok(label + "：寬的時候選單在左邊，沒有這些", await page.evaluate(() => getComputedStyle(document.querySelector(".nav-lens")).display === "none" && getComputedStyle(document.querySelector(".nav-edge")).display === "none"));
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
+/** 可以勾的清單、倒數日（v0.49.0）。 */
+async function listFlow(kind, browser, base) {
+  for (const [w, h, touch, name] of [[390, 844, true, "手機"], [320, 640, true, "窄手機"], [1280, 860, false, "電腦"]]) {
+    const label = kind + " 清單和倒數日（" + name + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    const text = () => page.evaluate(() => { const l = DaybookStore.items().filter((x) => x.t === "page"); return l.length ? l[l.length - 1].text : null; }), bar = () => page.textContent(".checks-bar .run-line span");
+
+    // 打字：清單按鈕、Enter 自動接下一項
+    await goto(page, base, "#/book/new");
+    await page.fill(".page-title", "編的打包");
+    await page.click('.starts .chip:text-is("清單")');
+    await page.keyboard.type("護照");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("充電線");
+    await page.keyboard.press("Enter");
+    await page.keyboard.type("外套");
+    eq(label + "：工具列滑到底看得到最後一個，「寫好了」一直都在", await page.evaluate(() => { const s = document.querySelector(".page-tools .strip"), l = s.lastElementChild, done = document.querySelector(".page-tools .primary"); s.scrollLeft = 9999; const a = l.getBoundingClientRect(), b = done.getBoundingClientRect(), ok = [a.right <= s.getBoundingClientRect().right + 1, a.right <= b.left + 1, b.right <= innerWidth]; s.scrollLeft = 0; return ok; }), [true, true, true]);
+    eq(label + "：Enter 自動接下一項", await page.inputValue(".page-text"), "[ ] 護照\n[ ] 充電線\n[ ] 外套");
+    await page.click('.page-tools .btn:has-text("寫好了")');
+    await page.waitForSelector(".steps-list.checks");
+    eq(label + "：看得到幾項、都還沒勾", [await bar(), await page.locator('.checks [role="checkbox"]').count()], ["勾了 0／3", 3]);
+    await page.click('.checks [role="checkbox"] >> nth=1');
+    await until(page, () => /勾了 1／3/.test(document.querySelector(".checks-bar").textContent));
+    eq(label + "：勾了就是改那一行的字", await text(), "[ ] 護照\n[x] 充電線\n[ ] 外套");
+    await page.fill('.line-input[aria-label="清單加一項"]', "牙刷");
+    await page.keyboard.press("Enter");
+    await until(page, () => /勾了 1／4/.test(document.querySelector(".checks-bar").textContent));
+    eq(label + "：加一項，游標留著可以接著打", await page.evaluate(() => [document.activeElement.getAttribute("aria-label"), document.activeElement.value]), ["清單加一項", ""]);
+    eq(label + "：沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-清單-" + name);
+    await page.reload();
+    await ready(page);
+    ok(label + "：重開還在（不會隔天從頭）", /勾了 1／4/.test(await bar()), await bar());
+    await page.click('.btn:has-text("全部不勾")');
+    await until(page, () => /勾了 0／4/.test(document.querySelector(".checks-bar").textContent));
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => /勾了 1／4/.test(document.querySelector(".checks-bar").textContent));
+    ok(label + "：全部不勾可以復原", true);
+    // 別台剛改過：不能勾錯行
+    const wrong = await page.evaluate(() => { const S = DaybookStore, p = S.items().find((x) => x.t === "page"); S.map[p.id] = Object.assign({}, p, { text: "[ ] 新的一項\n" + p.text, u: p.u + 1 }); document.querySelector('.checks [role="checkbox"]').click(); return S.map[p.id].text; });
+    eq(label + "：別台剛改過就不動，免得勾錯", [wrong, await page.textContent("#toast")], ["[ ] 新的一項\n[ ] 護照\n[x] 充電線\n[ ] 外套\n[ ] 牙刷", "這一頁剛剛在別的地方改過，再按一次"]);
+    await goto(page, base, "#/book");
+    ok(label + "：記事本的清單上看得到勾了幾項", /勾了 1／[45]/.test(await page.textContent(".row.page")), await page.textContent(".row.page"));
+    await page.click('.chips .chip[data-tab="list"]');
+    eq(label + "：可以只看清單", await page.locator(".row.page").count(), 1);
+    await goto(page, base, "#/book/new");
+    await page.click('.starts .chip:text-is("' + (await page.evaluate(() => DaybookWords ? document.querySelectorAll(".starts .chip")[2].textContent : "")) + '")');
+    await page.waitForSelector(".dialog");
+    ok(label + "：「從這裡開始」的表格真的開一張表格", await page.locator(".dialog input").count() > 0);
+    await page.keyboard.press("Escape");
+
+    // 倒數日
+    const add = (text, d, at) => page.evaluate(([text, d, at]) => { const S = DaybookStore, C = DaybookCore; return S.save([C.makeEvent({ text, date: C.addDays(S.today(), d), at, cd: 1 }, S.ctx())]).then(() => 0); }, [text, d, at]);
+    await goto(page, base, "#/day");
+    eq(label + "：沒有選倒數的就什麼都沒有", await page.locator(".togo").count(), 0);
+    await page.evaluate(() => { document.activeElement && document.activeElement.blur(); });
+    if (touch) await page.click("#fab, .gem >> nth=0"); else await page.keyboard.press("e");
+    await page.waitForSelector(".dialog .seg");
+    await page.click('.dialog .seg button:text-is("行程")');
+    await page.fill(".dialog textarea", "6/20 編的研討會");
+    await page.click('.dialog [data-togo]');
+    eq(label + "：選了看得出來", await page.getAttribute(".dialog [data-togo]", "aria-pressed"), "true");
+    await page.click('.dialog button:has-text("記下來")');
+    await page.waitForSelector(".togo button");
+    eq(label + "：今天最上面寫還有幾天", (await page.textContent(".togo button")).replace(/\s/g, ""), "100天編的研討會");
+    await add("編的口試", 12, "14:00"); await add("編的出國", 0); await add("編的很遠的事", 300);
+    await until(page, () => document.querySelectorAll(".togo button").length === 3 && /今天/.test(document.querySelector(".togo button").textContent));
+    eq(label + "：最近的三個，今天那個寫今天", (await texts(page, ".togo button")).map((x) => x.replace(/\s/g, "")), ["今天編的出國", "12天編的口試", "100天編的研討會"]);
+    eq(label + "：倒數沒有超出畫面", await overflow(page), []);
+    ok(label + "：字沒有斷成直的", await page.evaluate(() => [...document.querySelectorAll(".togo b")].every((b) => b.getBoundingClientRect().height < 40)));
+    await shot(page, kind + "-倒數日-" + name);
+    await page.click(".togo button >> nth=1");
+    await page.waitForSelector(".dialog [data-togo]");
+    await page.click(".dialog [data-togo]");
+    await page.click('.dialog .btn:has-text("儲存")');
+    await until(page, () => /300/.test(document.querySelectorAll(".togo button")[2].textContent));
+    ok(label + "：拿掉以後換下一個上來", true);
+    await goto(page, base, "#/day/2036-03-13");
+    eq(label + "：別的日子不出現", await page.locator(".togo").count(), 0);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 /** 行程放進手機的行事曆（v0.48.0）：假裝是 iPhone，記下本來要打開的網址；出去的只能有日期和幾點開始。 */
 async function calFlow(kind, browser, base) {
   for (const w of [390, 320]) {
@@ -4959,6 +5101,8 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "half") { await halfFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "weekly") { await weeklyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
@@ -4986,6 +5130,8 @@ async function talFlow(kind, browser) {
         await backFlow(kind, browser, base);
         await bellFlow(kind, browser, base);
         await calFlow(kind, browser, base);
+        await barFlow(kind, browser, base);
+        await listFlow(kind, browser, base);
         await countFlow(kind, browser, base);
         await artFlow(kind, browser, base);
         await growFlow(kind, browser, base);

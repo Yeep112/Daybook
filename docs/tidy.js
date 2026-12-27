@@ -26,6 +26,7 @@
   var DEEP = /^(\d{1,2})(?:[.\-]\d{1,2})+[.)、]?\s+(\S.*)$/;
   var LETTER = /^[（(]?[a-zA-Z][.)）]\s+(\S.*)$/;
   var BULLET = /^(?:[-–—*•‧・●○◦▪■□☐☑✓✔➤►▶→⇒]|\[[ xX]?\])\s*(?:\[[ xX]?\]\s*)?(\S.*)$/;
+  var TICK = /^(?:[-*•]\s*)?(?:\[([ xX✓]?)\]|([☐☑✅]))\s+(\S.*)$/;
   var PIPE = /^\s*\|(.*)\|\s*$/, RULE = /^[\s|:\-=_*＿─]+$/;
   var MARK = /^#{1,6}\s+(\S.*?)\s*#*$/, BOX = /^[【〔\[<＜《]\s*([^】〕\]>＞》]{1,40})\s*[】〕\]>＞》]\s*[:：]?$/, BOLD = /^\*\*(.{1,60}?)\*\*\s*[:：]?$/;
   var PAIR = /^([^\s:：=＝|][^:：=＝|]{0,23}?)\s*[:：=＝]\s*(\S.{0,59})$/;
@@ -55,6 +56,7 @@
     if ((m = NUM.exec(h)) && (m[2] || !/^\d/.test(m[3]))) return { m: "n", t: m[3], n: +m[1] };      // 3.5 nm、12:30 不是編號
     if ((m = CNLIST.exec(h))) return { m: "z", t: m[2] };
     if ((m = LETTER.exec(h))) return { m: "a", t: m[1] };
+    if ((m = TICK.exec(s))) return { m: "v", t: (m[2] === "☑" || m[2] === "✅" || /[xX✓]/.test(m[1] || "") ? "[x] " : "[ ] ") + m[3] };      // 可以勾的（v0.49.0）：勾過沒有留著，不變成步驟
     if ((m = BULLET.exec(s)) && s.slice(0, 2) !== "**" && !/^[-–—]\d/.test(s)) return { m: "b", t: m[1] };
     return null;
   }
@@ -136,6 +138,7 @@
       for (q = a; q < b; q++) {
         y = out[q];
         if (y.k !== "p") { base = -1; continue; }
+        if (y.m === "v") { base = -1; continue; }
         if (y.m === "n") {
           if (base >= 0 && y.pad >= base + 2) y.k = "c"; else { y.k = "s"; if (base < 0 || y.pad < base) base = y.pad; }
         } else if (y.m) {

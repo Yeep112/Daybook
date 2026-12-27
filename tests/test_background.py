@@ -320,6 +320,17 @@ class ConflictTest(PhoneCase):
         self.state.store.put([note(1, "電腦改的", u=9000)])
         self.assertEqual(self.sync([note(1, "手機改的", u=3000, by="m-1")], {self.id: "1000|pc-test"}), ["手機改的（同時改的另一版）", "電腦改的"])
 
+    def test_a_list_ticked_on_both_sides(self):
+        page = lambda text, u, by: {"id": "aaaaaaaa9101", "t": "page", "u": u, "c": 1000, "by": by, "title": "打包", "text": text}
+        self.state.store.put([page("[ ] 護照\n[ ] 充電線", 1000, "pc-test")])
+        self.state.store.put([page("[x] 護照\n[ ] 充電線", 2000, "pc-test")])
+        items, base, want = [page("[ ] 護照\n[x] 充電線", 3000, "m-1")], {"aaaaaaaa9101": "1000|pc-test"}, ["[x] 護照\n[x] 充電線", "原本的"]
+        self.assertEqual(self.sync(items, base), want, "兩邊勾的都算，沒有多一頁")
+        self.assertEqual(self.sync(items, base), want, "斷線重送也一樣")
+        now = self.state.store.map["aaaaaaaa9101"]
+        self.state.store.put([dict(now, text="[ ] 護照\n[x] 充電線", u=now["u"] + 5, b=f"{now['u']}|{now['by']}")])
+        self.assertEqual(self.sync([], {}), ["[ ] 護照\n[x] 充電線", "原本的"])
+
     def test_no_copy_when_only_one_side_changed(self):
         self.assertEqual(self.sync([note(1, "手機改的", u=3000, by="m-1")], {self.id: "1000|pc-test"}), ["手機改的"])
 

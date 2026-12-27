@@ -202,12 +202,19 @@
   /** nav：那一排選單（手機才有作用）。回傳 { sync }：換頁以後叫一次，泡泡彈到現在這一頁。
    *  整排的觸控自己接（touchstart 就 preventDefault）：不然 iPhone 會把圖示當連結拖出來、按久一點跳出網頁預覽。
    *  用 touch 事件不用 pointer：手指滑出選單、滑到螢幕最下面，還是收得到放開。旁白、鍵盤、滑鼠照舊走連結。 */
-  T.lens = function (nav) {
-    var el = doc.createElement("span"), raf = 0, last = 0, id = null, off = false, under = null, seen = false;
+  T.lens = function (nav, edge) {
+    var el = doc.createElement("span"), raf = 0, last = 0, id = null, off = false, under = null, seen = false, wide = 0;
     var x = { at: 0, to: 0, v: 0 }, s = { at: 1, to: 1, v: 0 };     // 位置、大小：各一條彈簧
     el.className = "nav-lens";
     el.setAttribute("aria-hidden", "true");
     nav.insertBefore(el, nav.firstChild);
+    // 選單的樣子（v0.49.0，<html data-bar>）：drop 水滴、spot 聚光、wave 波浪、float 浮起。後兩種外框跟著動，由 edge（crystal.js 的 bar）算
+    var NS = "http://www.w3.org/2000/svg", art = doc.createElementNS(NS, "svg"), line = doc.createElementNS(NS, "path"), size = { w: 0, h: 0, r: 0 };
+    art.setAttribute("class", "nav-edge");
+    art.setAttribute("aria-hidden", "true");
+    art.appendChild(line);
+    nav.insertBefore(art, el);
+    function kind() { return doc.documentElement.getAttribute("data-bar") || "drop"; }
 
     function links() { return [].filter.call(nav.querySelectorAll("a[data-nav]"), function (a) { return a.offsetWidth > 0; }); }
     function mid(a) { return a.offsetLeft + a.offsetWidth / 2; }
@@ -215,7 +222,11 @@
 
     function paint() {
       var pull = Math.min(.34, Math.abs(x.v) / 2600);               // 動得快就拉長、變扁：體積差不多，像果凍
-      el.style.transform = "translateX(" + (x.at - el.offsetWidth / 2).toFixed(2) + "px) scale(" + (s.at * (1 + pull)).toFixed(4) + "," + (s.at * (1 - pull * .55)).toFixed(4) + ")";
+      var k = kind(), at = "translateX(" + (x.at - wide / 2).toFixed(2) + "px) ";
+      if (k === "wave" || k === "float") line.setAttribute("d", edge(size.w, size.h, size.r, x.at, k));
+      if (k === "wave") return;
+      if (k === "spot") { el.style.transform = at + "skewX(" + Math.max(-16, Math.min(16, -x.v / 90)).toFixed(2) + "deg)"; return; }      // 光從上面打下來：走得快，下面跟不上
+      el.style.transform = at + "scale(" + (s.at * (1 + pull)).toFixed(4) + "," + (s.at * (1 - pull * .55)).toFixed(4) + ")";
     }
     function spring(o, k, c, dt) { o.v += ((o.to - o.at) * k - o.v * c) * dt; o.at += o.v * dt; }
     function step(t) {
@@ -246,7 +257,9 @@
       var a = T.phone() ? here() : null;
       nav.classList.toggle("has-lens", !!a);
       if (!a) { seen = false; return; }
-      el.style.width = Math.min(a.offsetWidth - 2, 84) + "px";
+      wide = kind() === "float" ? 42 : Math.min(a.offsetWidth - 2, kind() === "spot" ? 72 : 84);
+      el.style.width = wide + "px";
+      size = { w: nav.clientWidth, h: nav.clientHeight, r: Math.min(nav.clientHeight / 2, parseFloat(root.getComputedStyle(nav).borderTopLeftRadius) || 0) };
       x.to = mid(a);
       s.to = 1;
       move(jump);
@@ -257,8 +270,8 @@
       all.forEach(function (l) { if (!best || Math.abs(mid(l) - px) < Math.abs(mid(best) - px)) best = l; });
       off = t.clientY < r.top - 80;                                 // 手指往上離開選單：不換頁
       if (off) { mark(null); x.to = mid(here() || best); s.to = 1; move(); return; }
-      var edge = el.offsetWidth * .58 + 2, pull = Math.max(0, a - px, px - b);
-      x.to = Math.max(edge, Math.min(nav.clientWidth - edge, px));      // 拉到底就停在邊邊，再拉只會被擠扁
+      var rim = kind() === "drop" ? wide * .58 + 2 : a, pull = Math.max(0, a - px, px - b);
+      x.to = Math.max(rim, Math.min(size.w - rim, px));      // 拉到底就停在邊邊，再拉只會被擠扁
       s.to = T.still() ? 1 : 1.16 - Math.min(.12, pull / 400);
       if (under && best !== under) T.tick();
       mark(best);
