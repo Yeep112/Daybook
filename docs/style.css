@@ -723,12 +723,73 @@ html.kb-open .draw { bottom: var(--kb, 0px); }
 .row.todo .dot-box svg, .row.todo.done .dot-box svg { width: 14px; height: 14px; stroke-width: 3; }
 .row.swipeable { -webkit-touch-callout: none; }
 
-/* 自己選的背景圖片：圖片自己一層、調淡，字永遠在上面 */
-.bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; }
-.bg img { display: block; width: 100%; height: 100%; object-fit: cover; }
+/* 背景的照片：照片自己一層，字放在半透明的卡片上。--see 是卡片的底，多實由 albumview.js 照每張照片算（字對比都有 4.5） */
+.bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; transform: translateZ(0); }
+.bg img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+.bg img.come { animation: come .3s ease-out; }
+@keyframes come { from { opacity: 0; } }
 html.has-bg body, html.has-bg[data-look] body { background: var(--sheet); }
-html.has-bg .sheet { background: transparent; }
+html.has-bg :is(.sheet, .panel, .tip, .banner) { background: var(--see); }
 html.has-bg[data-look="cute"] body::before { display: none; }
+html.has-bg[data-theme="light"] { --ink-2: #36444d; --ink-3: #46555f; }      /* 底下透得到照片：小字深一級，卡片才能再透一點 */
+html.has-bg[data-theme="dark"] { --ink-2: #c6d1d8; --ink-3: #adbbc4; }
+
+/* 標題那一塊放照片（白字；--shade 要蓋多黑也是照照片算的） */
+.sheet-head.pic { position: relative; overflow: hidden; min-height: 132px; align-items: flex-end; color: #fff; }
+.sheet-head.pic > .hero-art { position: absolute; inset: 0; overflow: hidden; }
+.pic > .hero-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(10, 14, 24, var(--shade, .58)) 0, rgba(10, 14, 24, var(--shade, .58)) 62%, rgba(10, 14, 24, .12)); }
+.pic > :not(.hero-art):not(.head-art):not(.gear-btn) { position: relative; }
+.pic > .head-art { display: none; }
+.pic :is(.title, .subtitle, .date-num, .date-sub, .head-main, .pair a, .pair h1) { color: #fff; }
+.pic :is(.title, .date-num, .pair *) { background: none !important; }      /* 可愛風的螢光筆：在照片上會變成一條白的 */
+.pic .date-sub .rel { display: inline-block; color: #1c2a33; background: #fff; border-radius: 999px; padding: 0 9px; font-size: 13px; }
+.pic :is(.icon-btn, .btn:not(.primary)), [data-look="gem"] .pic :is(.icon-btn, .btn:not(.primary)) { color: #fff; background: rgba(20, 24, 40, .38); border: 1px solid rgba(255, 255, 255, .4); box-shadow: none; }
+
+/* 標題旁的頭像 */
+.av { flex: none; display: block; width: var(--av, 52px); height: var(--av, 52px); padding: 0; border: 0; border-radius: 50%; overflow: hidden; background: var(--wash); box-shadow: 0 0 0 2px var(--sheet), 0 0 0 3px var(--rule), 0 3px 10px rgba(20, 28, 44, .22); cursor: pointer; -webkit-tap-highlight-color: transparent; transition: transform .16s ease-out; }
+.av img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.av:active { transform: scale(.94); }
+.head-main > .av { position: absolute; left: 3px; top: 3px; }
+.has-av > .head-main { position: relative; padding-left: calc(var(--av) + 16px); min-height: calc(var(--av) + 6px); }
+.pic .av { box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 3px 12px rgba(0, 0, 0, .4); }
+.has-av.has-art > .head-main { max-width: 72%; }
+@media (max-width: 759px) { .has-av > .head-art { opacity: .8; -webkit-mask-image: linear-gradient(90deg, transparent 56%, #000 84%); mask-image: linear-gradient(90deg, transparent 56%, #000 84%); } }      /* 標題往右移了：晶體讓開一點 */
+
+/* 欣賞照片 */
+html.peeking body { overflow: hidden; }
+html.peeking :is(.shell, .fab, .toast, .timers) { visibility: hidden; }
+.art-peek { position: fixed; inset: 0; z-index: 70; overflow: hidden; background: #10161a; outline: none; touch-action: none; cursor: pointer; animation: come .2s ease-out; }
+.art-peek .whole { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.art-peek .whole.all { object-fit: contain; }
+.art-peek .whole:not([src]) { visibility: hidden; }
+.art-peek .av.big { position: absolute; left: 20px; top: calc(20px + env(safe-area-inset-top, 0px)); width: 84px; height: 84px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 4px 16px rgba(0, 0, 0, .45); }
+.art-peek .foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 16px calc(18px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(0deg, rgba(10, 14, 24, .82) 55%, rgba(10, 14, 24, 0)); }
+.art-peek .say { color: #fff; font-size: 14px; text-align: center; }
+.art-peek .bar { display: flex; flex-flow: row wrap; justify-content: center; gap: 8px; margin-top: 10px; font: inherit; }
+html .art-peek .foot .bar .btn { color: #fff; background: rgba(20, 24, 40, .55); border: 1px solid rgba(255, 255, 255, .45); box-shadow: none; }
+html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; border-color: #fff; }
+
+/* 圖片庫 */
+.album { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 12px 0; }
+.album .cell { position: relative; padding: 0; border: 0; border-radius: 12px; overflow: hidden; aspect-ratio: 1; background: var(--wash); cursor: pointer; }
+.album .cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 32%; }
+.album .cell img:not([src]) { visibility: hidden; }
+.album .cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 4px var(--margin); }
+.album .as { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 7px 4px; background: linear-gradient(0deg, rgba(10, 14, 24, .74) 40%, rgba(10, 14, 24, 0)); color: #fff; font-size: 12px; line-height: 1.4; text-align: left; }
+.album-busy { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.per .body { display: flex; align-items: center; gap: 12px; }
+.per .grow { flex: 1 1 auto; }
+.per .mini-pic { flex: none; width: 40px; height: 40px; border-radius: 9px; overflow: hidden; background: var(--wash); }
+.per .mini-pic img { display: block; width: 100%; height: 100%; object-fit: cover; object-position: 50% 32%; }
+.per .how { font-size: 14px; color: var(--ink-2); }
+.frames { display: flex; align-items: flex-end; justify-content: center; gap: 16px; margin: 8px 0 4px; }
+.frames figure { margin: 0; min-width: 0; text-align: center; }
+.frames figcaption { margin-top: 6px; font-size: 13px; color: var(--ink-3); }
+.frame { position: relative; height: 200px; max-width: 100%; overflow: hidden; border-radius: 14px; background: var(--wash); box-shadow: 0 0 0 1px var(--rule); cursor: grab; touch-action: none; -webkit-user-select: none; user-select: none; }
+.frame:active { cursor: grabbing; }
+.frame img { display: block; width: 100%; height: 100%; object-fit: cover; pointer-events: none; }
+.frame.round { height: 150px; border-radius: 50%; }
+@media (max-width: 420px) { .frame { height: 168px; } .frames { gap: 12px; } }
 .fade { display: flex; align-items: center; gap: 10px; margin-top: 10px; font-size: 14px; color: var(--ink-2); }
 .fade input { flex: 1 1 auto; max-width: 280px; min-width: 0; accent-color: var(--margin); }
 
@@ -838,7 +899,7 @@ html.has-bg[data-look="cute"] body::before { display: none; }
   }
   .selbar { left: 50%; right: auto; bottom: 24px; transform: translateX(-50%); min-width: 460px; border: 1.5px solid var(--margin); border-radius: 12px; padding: 6px 6px 6px 18px; box-shadow: var(--shadow); }
   html.selecting .toast { bottom: 96px; }
-  html.has-bg .nav { background: transparent; }
+  html.has-bg .nav, html.has-bg[data-look="gem"] .nav { background: var(--see); }
   .find-btn kbd { margin-left: auto; font: 500 12px/1 var(--num); }
   .tip { max-width: 780px; margin: 0 auto 14px; border: 1px solid var(--rule); border-radius: 6px; padding-top: 12px; }
   .editor .page-text { min-height: 56vh; }
@@ -964,9 +1025,9 @@ html.has-bg[data-look="cute"] body::before { display: none; }
   background: radial-gradient(80% 55% at 0% 0%, var(--g1), transparent), radial-gradient(75% 60% at 100% 28%, var(--g2), transparent), radial-gradient(95% 60% at 30% 100%, var(--g3), transparent), var(--paper);
 }
 html.has-bg[data-look="gem"] body { background: var(--paper); }
-html.has-bg[data-look="gem"] .bg img { opacity: 1 !important; transform: scale(1.06); }
-html.has-bg[data-look="gem"] .bg::after { content: ""; position: absolute; inset: 0; background: var(--paper); opacity: var(--veil, .5); }
-[data-look="gem"] .sheet { background: transparent; }
+[data-look="gem"] .sheet, html.has-bg[data-look="gem"] .sheet { background: transparent; }
+html.has-bg[data-look="gem"] :is(.panel, .tip, .banner) { background: var(--pane); }
+html.has-bg[data-look="gem"] .cards :is(.row:not(.sample):not(.tap):not(.page):not(.end), .row.fold, .blank) { border-radius: var(--r); background: var(--pane); }      /* 卡片外面的字不能直接放在照片上 */
 [data-look="gem"] .stage { padding-left: 12px; padding-right: 12px; padding-top: calc(12px + env(safe-area-inset-top, 0px)); }
 [data-look="gem"] :is(.sheet-head, .rows, .tile, .set, .editor, .starter, .nudge, .tip, .panel, .banner) { background: var(--pane); border: 1px solid var(--line); border-radius: var(--r); box-shadow: var(--gloss), var(--lift); }
 [data-look="gem"] :is(.sheet-head, .starter, .nudge, .deck, .set) { margin-bottom: 12px; }
@@ -999,8 +1060,9 @@ html.has-bg[data-look="gem"] .bg::after { content: ""; position: absolute; inset
 .hero-art { position: absolute; inset: 0; }
 .hero-art .moire { position: absolute; right: 0; top: 50%; width: 800px; height: 300px; max-width: none; transform: translateY(-50%); opacity: .85; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .12) 8%, #000 60%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .12) 8%, #000 60%); }
 .hero-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; }
-html.has-bg .hero-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(10, 14, 24, .72), rgba(10, 14, 24, .1) 78%); }
-html.has-bg .hero.sheet-head { min-height: 212px; }
+[data-look="gem"] .sheet-head.pic { border-color: transparent; background: #28323c; }
+[data-look="gem"] .hero.sheet-head.pic { min-height: 212px; background: #28323c; }
+[data-look="gem"] .hero.sheet-head.thru { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3), var(--lift); }
 [data-look="gem"] .hero > :not(.hero-art) { position: relative; }
 [data-look="gem"] .hero .date-num { font-size: 56px; font-weight: 700; letter-spacing: -.02em; }
 [data-look="gem"] .hero .date-sub { color: #fff; }
@@ -1104,7 +1166,7 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   [data-look="gem"] .sheet { border: 0; border-radius: 0; box-shadow: none; overflow: visible; }
   [data-look="gem"] .sheet-head { padding: 20px 24px 18px; }
   [data-look="gem"] .sheet-head.hero { min-height: 168px; }
-  html.has-bg[data-look="gem"] .hero.sheet-head { min-height: 232px; }
+  [data-look="gem"] .hero.sheet-head.pic { min-height: 232px; }
   [data-look="gem"] .hero .date-num { font-size: 68px; }
   [data-look="gem"] .nav { background: transparent; border-right: 0; }
   [data-look="gem"] .nav a { border-radius: 14px; }

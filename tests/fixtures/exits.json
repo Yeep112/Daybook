@@ -2,6 +2,8 @@
  "說明": "資料會從哪裡出去的清單。新增任何一個，tests/test_exits.py 就會沒過：先想清楚誰拿得到、技術上擋不擋得住（docs/隱私.md），會多給人看到的要先問使用者，再加進來。",
  "自己的視窗（只聽 127.0.0.1，要通行碼）": [
   "/api/alive",
+  "/api/art",
+  "/api/art-pic",
   "/api/background",
   "/api/background-run",
   "/api/bye",

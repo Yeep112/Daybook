@@ -341,6 +341,8 @@
     });
   }
 
+  S.call = api; S.blob = blobFrom;                            // album.js 用同一條路（只連自己這台）
+
   function pcPut(items) {
     var sent = api("/api/put", { items: items }).then(function (res) { S._rev = res.rev; });
     var both = Promise.all([S._putting, sent.then(null, function () {})]);

@@ -250,7 +250,7 @@
   }
   function walkedBack() {
     if (!root.history.state || !root.history.state.seen) { rename(); return false; }
-    var peek = doc.querySelector(".peek"), draw = doc.querySelector(".draw");
+    var peek = doc.querySelector(".peek, .art-peek"), draw = doc.querySelector(".draw");
     if (!peek && !draw && !$layer.firstChild) return false;
     try { root.history.pushState({ seen: 1 }, "", shown); } catch (e) { return false; }
     if (peek) peek.click(); else if (draw) toast("照片標註到一半：按「儲存」或「取消」才會離開"); else escDialog("再往回一次");
@@ -1477,9 +1477,8 @@
     var rel = C.diffDays(today, day);
     var relText = rel === 0 ? "今天" : rel === 1 ? "明天" : rel === -1 ? "昨天" : rel > 0 ? rel + " 天後" : (-rel) + " 天前";
 
-    var gem = isGem(), hero = gem && S.getPref("bg", "") === "1" ? h("img", { class: "hero-pic", alt: "" }) : null;
-    if (hero && bgUrl) hero.src = bgUrl;
-    var head = h("header", { class: "sheet-head with-gear" + (gem ? " hero" : "") }, gem ? h("div", { class: "hero-art", title: hero ? "" : "今天的摩爾紋：兩層晶格轉 " + Z.angle(day) + "°" }, hero || scene(day, 800, 300, 2)) : null,
+    var gem = isGem(), pic = gem && album.on();
+    var head = h("header", { class: "sheet-head with-gear" + (gem ? " hero" : "") }, gem ? h("div", { class: "hero-art", title: pic ? null : "今天的摩爾紋：兩層晶格轉 " + Z.angle(day) + "°" }, pic ? null : scene(day, 800, 300, 2)) : null,
       h("div", { class: "head-main" },
         h("h1", { class: "date-num", "aria-label": C.fmtLong(day), text: (d.getMonth() + 1) + "/" + d.getDate() }),
         h("p", { class: "date-sub" }, h("span", { class: "rel", text: relText }), d.getFullYear() + " 年　星期" + C.weekday(day))),
@@ -3504,15 +3503,19 @@
     el.setAttribute("data-gloss", pick(GLOSS, S.getPref("gloss", "")));
     el.setAttribute("data-bar", pick(BARS, S.getPref("bar", "")));
     var tone = S.getPref("tone", ""), mine = null;
-    if (tone === "pic" && S.getPref("bg", "") === "1") try { mine = JSON.parse(S.getPref("pic-hue", "")); } catch (e) { /* 還沒算過 */ }
+    if (tone === "pic") {                                      // 照片還沒讀到以前先用上次的，不會先閃一下別的顏色
+      mine = album.hue();
+      if (mine && S.getPref("pic-hue", "") !== JSON.stringify(mine)) S.setPref("pic-hue", JSON.stringify(mine));
+      if (!mine && !album.ready()) try { mine = JSON.parse(S.getPref("pic-hue", "")); } catch (e) { /* 還沒算過 */ }
+    }
     el.setAttribute("data-tone", mine ? "pic" : pick(TONES, tone));
     var set = mine && isFinite(mine.h) && isFinite(mine.s) ? Z.colors(+mine.h, +mine.s, t === "dark") : {};      // 跟著圖片：整套顏色從圖裡來
     Object.keys(Z.colors(0, 0, false)).forEach(function (k) {                    // 有變才動：動 <html> 的變數，整頁都要重算
       if ((set[k] || "") === el.style.getPropertyValue(k)) return;
       if (set[k]) el.style.setProperty(k, set[k]); else el.style.removeProperty(k);
     });
-    var meta = doc.querySelector('meta[name="theme-color"]');
-    if (meta) meta.setAttribute("content", root.getComputedStyle(el).getPropertyValue("--top").trim() || "#ffffff");
+    album.tint();
+    barColour();
   }
 
   // 名字給人看、代號寫在 style.css（data-look、data-tone）；第一個是預設
@@ -3549,7 +3552,7 @@
   function looksRow() {
     var cur = pick(LOOKS, S.getPref("look", "")), box = h("div", { class: "looks" });
     LOOKS.forEach(function (p) {
-      add(box, h("button", { class: "look-opt", type: "button", "data-v": p[0], "aria-pressed": cur === p[0] ? "true" : "false", onclick: function () { S.setPref("look", p[0]); applyTheme(); applyBackground(true); render(true); } },
+      add(box, h("button", { class: "look-opt", type: "button", "data-v": p[0], "aria-pressed": cur === p[0] ? "true" : "false", onclick: function () { S.setPref("look", p[0]); applyTheme(); render(true); } },
         h("span", { class: "mini", "aria-hidden": "true" }, h("i", { class: "a" }), h("i", { class: "b" }), h("i", { class: "c" }), h("i", { class: "d" })), h("span", { class: "nm", text: p[1] })));
     });
     return box;
@@ -4085,47 +4088,13 @@
     return box;
   }
 
-  // ------------------------------------------------------------ 自己選的背景圖片
-  var bgUrl = "", bgSoft = "";
-  function paintBg() { var img = doc.getElementById("bg-img"), want = isGem() && bgSoft ? bgSoft : bgUrl; if (want && img.getAttribute("src") !== want) img.src = want; }
-  function applyBackground(reload) {
-    var $bg = doc.getElementById("bg"), img = doc.getElementById("bg-img"), on = S.getPref("bg", "") === "1";
-    $bg.hidden = !on;
-    doc.documentElement.classList.toggle("has-bg", on);
-    img.style.opacity = String(Math.max(8, Math.min(60, +S.getPref("bg-see", "24") || 24)) / 100);
-    if (on) $bg.style.setProperty("--veil", String(1 - Math.max(8, Math.min(60, +S.getPref("bg-see", "24") || 24)) / 70));
-    if (!on || (bgUrl && !reload)) { paintBg(); return; }
-    S.background().then(function (blob) {
-      if (bgUrl) root.URL.revokeObjectURL(bgUrl);
-      bgUrl = blob ? root.URL.createObjectURL(blob) : "";
-      if (bgUrl) {
-        img.src = bgUrl;
-        P.mood(blob).then(function (m) {                       // 水晶：整頁的底用糊掉的，清楚的那張放在「今天」最上面
-          bgSoft = m.soft;
-          paintBg();
-          if (S.getPref("pic-hue", "") !== JSON.stringify(m.hue)) { S.setPref("pic-hue", JSON.stringify(m.hue)); applyTheme(); }
-        }).catch(function () { /* 照舊用清楚的那張 */ });
-        [].forEach.call(doc.querySelectorAll(".hero-pic"), function (x) { x.src = bgUrl; });
-      } else { $bg.hidden = true; doc.documentElement.classList.remove("has-bg"); }
-    }).catch(function () { /* 讀不到就沒有背景 */ });
-  }
-
-  function bgRow() {
-    var on = S.getPref("bg", "") === "1", input = h("input", { type: "file", accept: "image/*", hidden: true, "aria-label": "選背景圖片" });
-    input.addEventListener("change", function () {
-      var f = input.files && input.files[0];
-      input.value = "";
-      if (!f) return;
-      P.background(f).then(S.setBackground).then(function () { S.setPref("bg", "1"); S.setPref("tone", "pic"); applyBackground(true); render(true); })
-        .catch(function (e) { toast(e && e.message ? e.message : "這張圖不能用"); });
-    });
-    var range = h("input", { type: "range", min: "8", max: "60", value: S.getPref("bg-see", "24"), "aria-label": "背景濃淡" });
-    range.addEventListener("input", function () { doc.getElementById("bg-img").style.opacity = String(range.value / 100); doc.getElementById("bg").style.setProperty("--veil", String(1 - range.value / 70)); });
-    range.addEventListener("change", function () { S.setPref("bg-see", range.value); applyBackground(); });
-    return h("div", { class: "pick-row" }, h("span", { class: "lab", text: "自己的圖片（只存在這台裝置；顏色會跟著它換）" }),
-      h("div", { class: "row-line" }, h("button", { class: "btn small", type: "button", text: on ? "換一張" : "選一張", onclick: function () { input.click(); } }),
-        on ? h("button", { class: "btn small", type: "button", text: "拿掉", onclick: function () { S.setPref("bg", ""); if (S.getPref("tone", "") === "pic") S.setPref("tone", ""); S.setBackground(null).catch(function () {}); applyBackground(); applyTheme(); bgUrl = bgSoft = ""; render(true); } }) : null, input),
-      on ? h("label", { class: "fade" }, "淡", range, "濃") : null);
+  // ------------------------------------------------------------ 背景和頭像的照片（album.js 算今天放哪一張、albumview.js 畫）
+  var album = root.DaybookAlbumView({ h: h, add: add, icon: icon, tap: tap, toast: toast, openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, pickRow: pickRow, state: state,
+                                      isGem: isGem, words: function () { return W; }, applyTheme: applyTheme, render: function (keep) { if (!composingNow) render(keep); } });
+  /** 手機狀態列的顏色：照片在最上面時跟著照片，不然是頁面的底色。 */
+  function barColour() {
+    var meta = doc.querySelector('meta[name="theme-color"]'), v = album.top() || root.getComputedStyle(doc.documentElement).getPropertyValue("--top").trim() || "#ffffff";
+    if (meta && meta.getAttribute("content") !== v) meta.setAttribute("content", v);
   }
 
   function importFile(file) {
@@ -4267,12 +4236,12 @@
     add(box, h("div", { class: "set" }, h("h2", { text: "外觀" }),
       pickRow("深淺", [["auto", "跟著系統"], ["light", "淺色"], ["dark", "深色"]], S.getPref("theme", "auto"), look("theme")),
       h("div", { class: "pick-row" }, h("span", { class: "lab", text: "風格" }), looksRow()),
-      pickRow("顏色", (S.getPref("bg", "") === "1" ? [["pic", "跟著圖片"]] : []).concat(TONES), S.getPref("bg", "") === "1" && S.getPref("tone", "") === "pic" ? "pic" : pick(TONES, S.getPref("tone", "")), look("tone"), "tone"),
+      pickRow("顏色", (album.has() ? [["pic", "跟著照片"]] : []).concat(TONES), album.has() && S.getPref("tone", "") === "pic" ? "pic" : pick(TONES, S.getPref("tone", "")), look("tone"), "tone"),
       pickRow("頁首的晶體（照你自己的紀錄長出來，只在這台裝置上算）", [["", "有"], ["0", "沒有"]], S.getPref("art", ""), function (v) { S.setPref("art", v); render(true); }),
       pickRow("按鈕質感", GLOSS, pick(GLOSS, S.getPref("gloss", "")), look("gloss")),
       T.phone() ? pickRow("下面的選單", BARS, pick(BARS, S.getPref("bar", "")), look("bar")) : null,
-      bgRow(),
       T.coarse() ? pickRow("字級", SIZES, S.getPref("text", "m"), function (v) { S.setPref("text", v); applySize(); }) : null));
+    add(box, album.row());
 
     if (S.mode === "pc") {
       var info = S.info || {};
@@ -6158,6 +6127,8 @@
     doc.documentElement.classList.toggle("wide-view", state.view === "plan");      // 排一週要七欄：右邊的月曆先讓開
     $main.textContent = "";
     $main.appendChild(view);
+    album.page(view);
+    barColour();
     fresh = "";
     renderNav();
     renderBanner();
@@ -6336,7 +6307,6 @@
     S.init().then(F.init).then(function () {
       lastToday = S.today();
       applyTheme();
-      applyBackground();
       S.onChange(onData);
       greet();
       var left = takeHalf();
@@ -6344,6 +6314,7 @@
       route();
       render(false);
       renderTip();
+      album.start();
       counts = null;                                           // 剛才可能還沒讀到這台裝置存的
       if (countsOf().length) beat();
       if (left) toast("上次" + left[0] + "還在", "打開", left[1], 9000); else if (!S.demo) newsToast();

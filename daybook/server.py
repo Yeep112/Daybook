@@ -17,7 +17,9 @@ API（都回 JSON）：
   POST /api/file-link          只記位置、不複製：跳出選檔案的視窗
   POST /api/file-open {id, how}  用這台電腦的程式打開（how = "folder" → 打開它所在的資料夾）
   GET／POST /api/files         附檔佔多少；刪掉沒有人用的
-  GET／POST /api/background    自己選的背景圖片（只在這台電腦）
+  GET／POST /api/background    以前（v0.50.0 以前）那一張背景：畫面第一次打開時搬進圖片庫就拿掉
+  GET／POST /api/art {items}   背景和頭像的清單（album.py）
+  GET／POST /api/art-pic       背景和頭像的照片
   GET  /api/items              全部項目、第幾版（rev）、這台的代號、info
   GET  /api/changes?rev=N      視窗回到前面時問一次：別的檔有沒有帶新的東西進來、Yeep Hub 有沒有要它去哪一頁
   POST /api/put {items}        存（合併後寫進自己的檔）
@@ -55,6 +57,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import webbrowser
 
 from . import ROOT, __version__, files, hub, lock, magic, paths, slides, tallomi, template
+from .album import Album
 from .store import Store, write_once
 
 DOCS = os.path.join(ROOT, "docs")
@@ -94,6 +97,7 @@ class State:
         self.lock = threading.RLock()
         self.on_change = None                # 資料變了以後叫（寫 Yeep Hub 卡片的數字）
         self.on_focus = None                 # 視窗回到前面時叫，回傳 Yeep Hub 要它去哪（dict）
+        self.album = Album()                 # 背景和頭像的照片（在程式自己的資料夾，不跟著資料夾換）
         self.phone = None                    # 手機同步（phone.Phone；app.py 接上）
         self.auto = None                     # 登入時自動啟動（autostart；app.py 接上）
         self.can_notify = False              # 右下角的小圖示放好了，跳得出通知
@@ -412,6 +416,10 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 full = background_path()
             return self._file(full)
+        if path == "/api/art":
+            return self._json({"items": st.album.items(), "rev": st.album.rev})
+        if path == "/api/art-pic":
+            return self._file(st.album.path((query.get("id") or [""])[0], bool(query.get("s"))))
         if path == "/api/photos":
             return self._json(st.store.photos())
         if path == "/api/files":
@@ -607,6 +615,17 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"info": st.info()})
         if path == "/api/prefs":
             return self._json({}) if st.set_ui(body.get("k"), body.get("v")) else self._json({"error": "prefs"}, 400)
+        if path in ("/api/art", "/api/art-pic"):
+            try:
+                if path == "/api/art":
+                    st.album.put(body.get("items"))
+                    return self._json({"rev": st.album.rev})
+                ok = st.album.put_pic(body.get("id"), base64.b64decode(body.get("full") or "", validate=True), base64.b64decode(body.get("thumb") or "", validate=True))
+            except (ValueError, TypeError):
+                ok = False
+            except OSError as e:
+                return self._json({"error": f"照片存不下來：{e.strerror or e}"}, 500)
+            return self._json({}) if ok else self._json({"error": "pic"}, 400)
         if path in ("/api/pic", "/api/background"):
             try:
                 full = base64.b64decode(body.get("full") or "", validate=True)

@@ -1,0 +1,379 @@
+/* 背景和頭像的畫面（v0.51.0）：今天這一頁放哪一張由 album.js 算，這裡只管畫、換、調位置。app.js 把會用到的小工具交進來（k）。 */
+(function (root) {
+  "use strict";
+  var A = root.DaybookAlbum, S = root.DaybookStore, P = root.DaybookPics, C = root.DaybookCore, doc = root.document;
+
+  root.DaybookAlbumView = function (k) {
+    var h = k.h, add = k.add, icon = k.icon, V = {}, bad = {}, soft = {}, faces = {}, shown = { bg: "", av: "", page: "" }, pin = null, busy = "", more = false;
+    var PLACE = [["page", "整頁"], ["soft", "整頁糊掉，標題清楚"], ["head", "只在標題"]], HOW = [["day", "每天換"], ["page", "每一頁固定一張"], ["one", "都用同一張"]];
+    var SIZE = [["s", "小", 40], ["", "中", 52], ["l", "大", 68], ["0", "不要", 0]];
+    var reduced = root.matchMedia && root.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    // ---------------------------------------------------------- 現在是哪一頁、放哪一張
+    var SAME = { tag: "samples", cv: "book", vault: "book", plan: "week", monthly: "todos" };
+    function pageOf() { var v = k.state.view; v = SAME[v] || v; return A.PAGES.indexOf(v) >= 0 ? v : "day"; }
+    function pageName(p) { return { day: "今天", todos: "待辦", journal: "日誌", lit: k.words().lit.name, samples: k.words().unit, book: "記事本", week: "每週回顧、排一週", settings: "設定" }[p]; }
+    function okBig(id) { return !bad[id] && A.can(id); }
+    function okSmall(id) { return !bad[id] && A.can(id, true); }
+    V.on = function () { return S.getPref("bg", "") === "1" && A.ready && A.pool(A.book, "bg").length > 0; };
+    V.place = function () { var v = S.getPref("pic-place", ""); return PLACE.some(function (x) { return x[0] === v; }) ? v : "page"; };
+    function bgNow() { return V.on() ? (pin && pin.bg) || A.bg(A.book, pageOf(), S.today(), okBig) : ""; }
+    function size() { var v = S.getPref("pic-av", ""), s = 52; SIZE.forEach(function (x) { if (x[0] === v) s = x[2]; }); return s; }
+    function avNow() { return A.ready && size() ? (pin && pin.av) || A.av(A.book, pageOf(), S.today(), okSmall) : ""; }
+    function fit(img, pos) { var at = pos[0] + "% " + pos[1] + "%"; img.style.objectPosition = at; img.style.transformOrigin = at; img.style.transform = pos[2] > 100 ? "scale(" + pos[2] / 100 + ")" : ""; }
+    function posOf(id, what) { return (A.book[id] && A.book[id][what]) || A.MID; }
+
+    /** 「跟著圖片」的顏色：看今天「今天」那一頁的背景（整天、每一頁都同一套，不會一換頁就換顏色）；沒有背景就看頭像。 */
+    V.hue = function () {
+      if (!A.ready) return null;
+      var id = V.on() ? A.bg(A.book, "day", S.today()) || A.pool(A.book, "bg")[0] : A.av(A.book, "day", S.today()), m = id && A.book[id] && A.book[id].m;
+      return m ? { h: m.h, s: m.s } : null;
+    };
+    V.ready = function () { return A.ready; };
+    V.has = function () { return A.ready && A.photos(A.book).length > 0; };
+    /** 狀態列的顏色：照片上緣的顏色（照片在最上面的時候）。 */
+    V.top = function () {
+      var id = shown.bg, m = id && A.book[id] && A.book[id].m;
+      if (!m || !V.on() || (V.place() === "head" && !doc.querySelector(".sheet-head.pic"))) return "";
+      if (V.place() !== "soft" && V.place() !== "head") return m.t;
+      var a = A.shade(m), c = A.rgb(m.t);
+      return doc.querySelector(".sheet-head.pic") && root.innerWidth < 760 && !k.isGem() ? "#" + c.map(function (v, i) { return ("0" + Math.round(v * (1 - a) + [10, 14, 24][i] * a).toString(16)).slice(-2); }).join("") : m.t;
+    };
+
+    // ---------------------------------------------------------- 畫
+    function broke(id) { if (!id || bad[id]) return; bad[id] = 1; root.setTimeout(function () { V.paint(); }, 0); }      // 這台拿不到：先跳過，換下一張；連上了再試
+    V.again = function () { bad = {}; V.paint(); };
+    function blurred(id) { return soft[id] || (soft[id] = A.blob(id, true).then(function (b) { return b ? P.mood(b).then(function (m) { return m.soft; }) : ""; }, function () { return ""; })); }
+
+    /** 整頁的底：新的那張讀好、解開了才換過去，不會先白一下。 */
+    function paintBg(id) {
+      var $bg = doc.getElementById("bg"), el = doc.documentElement, where = V.place(), all = !!id && where !== "head", key = all ? id + "|" + where + "|" + posOf(id, "pos").join() : "";
+      $bg.hidden = !all;
+      el.classList.toggle("has-bg", all);
+      if (all) el.setAttribute("data-pic", where); else el.removeAttribute("data-pic");
+      glass(all ? id : "");
+      if ($bg.getAttribute("data-key") === key) return;
+      $bg.setAttribute("data-key", key);
+      if (!all) { [].slice.call($bg.querySelectorAll("img")).forEach(function (x) { x.remove(); }); return; }
+      (where === "soft" ? blurred(id) : A.url(id)).then(function (url) {
+        if ($bg.getAttribute("data-key") !== key) return;
+        if (!url) { $bg.setAttribute("data-key", ""); broke(id); return; }
+        var img = h("img", { alt: "", src: url });
+        fit(img, posOf(id, "pos"));
+        function put() {
+          if ($bg.getAttribute("data-key") !== key) return;
+          var old = [].slice.call($bg.querySelectorAll("img"));
+          if (old.length && !reduced) img.classList.add("come");
+          $bg.appendChild(img);
+          root.setTimeout(function () { old.forEach(function (x) { x.remove(); }); }, old.length && !reduced ? 320 : 0);
+        }
+        img.addEventListener("error", function () { $bg.setAttribute("data-key", ""); broke(id); });
+        if (img.decode) img.decode().then(put, function () { if (img.complete && img.naturalWidth) put(); else { $bg.setAttribute("data-key", ""); broke(id); } }); else img.addEventListener("load", put);
+      });
+    }
+
+    /** 卡片要多實：量過這張照片最暗（深色模式最亮）的地方，算到字都還看得清楚；自己拉過就照拉的。 */
+    function glass(id) {
+      var el = doc.documentElement;
+      ["--pane", "--see", "--shade"].forEach(function (x) { el.style.removeProperty(x); });
+      if (!id) return;
+      var css = root.getComputedStyle(el), dark = el.getAttribute("data-theme") === "dark", card = rgbOf(css.getPropertyValue("--sheet")) || (dark ? [24, 32, 38] : [255, 255, 255]);
+      var inks = ["--ink", "--ink-2", "--ink-3", "--margin-ink", "--late"].map(function (n) { return rgbOf(css.getPropertyValue(n)); }).filter(Boolean);
+      var auto = A.cover(A.book[id] && A.book[id].m, card, inks, dark), own = +S.getPref("pic-see", ""), a = own >= 30 ? Math.min(100, own) / 100 : auto;
+      V.auto = Math.round(auto * 100);
+      el.style.setProperty("--see", "rgba(" + card.join(", ") + ", " + a + ")");
+      if (k.isGem()) el.style.setProperty("--pane", "rgba(" + card.join(", ") + ", " + a + ")");
+      el.style.setProperty("--shade", String(A.shade(A.book[id] && A.book[id].m)));
+    }
+    V.tint = function () { if (shown.bg && V.place() !== "head") glass(shown.bg); };
+    function rgbOf(v) { v = String(v || "").trim(); if (/^#[0-9a-f]{3}$/i.test(v)) v = "#" + v[1] + v[1] + v[2] + v[2] + v[3] + v[3]; return /^#[0-9a-f]{6}$/i.test(v) ? A.rgb(v.toLowerCase()) : null; }
+
+    /** 標題那一塊：放清楚的照片（「整頁」時「今天」最上面直接透出後面那張），旁邊放圓的頭像。view 是剛畫好的那一頁。 */
+    V.page = function (view) {
+      var head = view && view.querySelector(".sheet-head"), inner = !!k.state.pageId || !!k.state.litId || k.state.view === "vault", id = bgNow(), av = avNow(), where = V.place();
+      paintBg(id);
+      shown = { bg: id, av: av, page: pageOf() };
+      if (head && id && !inner && (where !== "page" || head.classList.contains("hero"))) {
+        head.classList.add("pic");
+        head.style.setProperty("--shade", String(A.shade(A.book[id] && A.book[id].m)));
+        var art = head.querySelector(".hero-art") || head.insertBefore(h("div", { class: "hero-art" }), head.firstChild);
+        art.textContent = "";
+        art.removeAttribute("title");
+        if (where !== "page") {
+          var img = h("img", { class: "hero-pic", alt: "" });
+          fit(img, posOf(id, "pos"));
+          art.appendChild(img);
+          A.url(id).then(function (url) { if (url) img.src = url; else broke(id); });
+        } else head.classList.add("thru");
+      }
+      if (head && av && !inner) avatar(head, av);
+      ahead();
+    };
+    /** 頭像：同一張就用同一個 <img>，重畫、換頁時不會先空一下。 */
+    function avatar(head, id) {
+      var s = size(), img = faces[id], main = head.querySelector(".head-main"), m = A.book[id] && A.book[id].m;
+      if (!main) return;
+      if (!img) { img = faces[id] = h("img", { alt: "" }); A.url(id, true).then(function (url) { if (url) img.src = url; else { delete faces[id]; broke(id); } }); }
+      fit(img, posOf(id, "cut"));
+      var b = h("button", { class: "av", type: "button", "data-keep": "av", "aria-label": "頭像：看大圖、換一張", title: "看大圖、換一張", onclick: function () { V.peek("av"); } }, img);
+      if (m) b.style.background = m.t;
+      head.classList.add("has-av");
+      head.style.setProperty("--av", s + "px");
+      main.insertBefore(b, main.firstChild);
+    }
+    V.paint = function () {                                    // 只換照片，頁面不重畫
+      var view = doc.querySelector("#main > .sheet, #main > section"), head = view && view.querySelector(".sheet-head");
+      if (!view) return;
+      if (!head || shown.bg !== bgNow() || shown.av !== avNow()) { k.render(true); return; }
+      V.page(null);
+    };
+
+    /** 今天其他頁要用的先讀好，換頁就不用等。畫面先、照片後。 */
+    var aheadT = 0;
+    function ahead() {
+      root.clearTimeout(aheadT);
+      if (!V.on() && !avNow()) return;
+      aheadT = root.setTimeout(function () {
+        var w = A.want(A.book, S.today());
+        A.each(w.small.filter(okSmall), function (id) { return A.url(id, true); }).then(function () { return V.on() ? A.each(w.full.filter(okBig).slice(0, 8), function (id) { return V.place() === "soft" ? Promise.all([blurred(id), A.url(id)]) : A.url(id); }) : null; }).catch(function () {});
+      }, 1200);
+    }
+
+    // ---------------------------------------------------------- 欣賞照片：把畫面藏起來，左右滑換一張
+    V.peek = function (first) {
+      if (doc.querySelector(".art-peek")) return;
+      var page = pageOf(), at = { bg: bgNow() || A.pool(A.book, "bg")[0] || "", av: avNow() }, kind = first === "av" && at.av ? "av" : at.bg ? "bg" : "av", from = null, slid = 0, seq = 0;
+      if (!at.bg && !at.av) return;
+      var big = h("img", { alt: "", class: "whole" }), face = h("button", { class: "av big", type: "button", "aria-label": "看頭像整張" }, h("img", { alt: "" })), say = h("p", { class: "say", role: "status" }), bar = h("div", { class: "bar" });
+      var lay = h("div", { class: "art-peek", role: "dialog", "aria-modal": "true", "aria-label": "欣賞照片", tabindex: "-1" }, big, face, h("div", { class: "foot" }, say, bar)), whole = false;
+      function list(w) { return A.pool(A.book, w).filter(function (id) { return !bad[id]; }); }
+      function draw() {
+        var mine = ++seq, id = at[kind], ids = list(kind);
+        big.classList.toggle("all", kind === "av" || whole);   // 頭像看整張、背景照畫面裁
+        A.url(id, true).then(function (u) { if (mine === seq && u && !big.getAttribute("src")) big.src = u; });
+        A.url(id).then(function (u) { if (mine !== seq) return; if (u) { big.src = u; fit(big, big.classList.contains("all") ? A.MID : posOf(id, "pos")); } else { bad[id] = 1; next(1); } });
+        face.hidden = !at.av || kind === "av";
+        if (at.av) { fit(face.firstChild, posOf(at.av, "cut")); A.url(at.av, true).then(function (u) { if (u) face.firstChild.src = u; }); }
+        say.textContent = (kind === "bg" ? "背景" : "頭像") + "　第 " + (ids.indexOf(id) + 1) + " 張，共 " + ids.length + " 張" + (slid ? "" : "。左右滑換一張，點一下回去");
+        bar.textContent = "";
+        function b(text, fn, cls) { add(bar, h("button", { class: "btn small" + (cls ? " " + cls : ""), type: "button", text: text, onclick: function (e) { e.stopPropagation(); fn(); } })); }
+        if (at.bg && at.av) b(kind === "bg" ? "看頭像" : "看背景", function () { kind = kind === "bg" ? "av" : "bg"; big.removeAttribute("src"); draw(); });
+        if (ids.length > 1) { b("上一張", function () { next(-1); }); b("下一張", function () { next(1); }); }
+        b("今天這一頁用它", function () { keep("today"); }, "primary");
+        if (kind === "bg") b("這一頁固定用它", function () { keep("page"); });
+        b("調位置", function () { shut(); V.photo(at[kind]); });
+        b("回去", shut);
+      }
+      function next(d) {
+        var ids = list(kind), i = ids.indexOf(at[kind]), n = ids.length, j;
+        if (n < 2) { say.textContent = "只有一張。到設定再放幾張，就會每天換"; return; }
+        slid = 1;
+        for (j = 0; j < n; j++) { i = (i + d + n) % n; if (n < 3 || ids[i] !== at[kind === "bg" ? "av" : "bg"]) break; }      // 背景和頭像不會是同一張
+        at[kind] = ids[i];
+        draw();
+      }
+      function keep(how) {
+        var id = at[kind], s = A.set(), p = {}, x;
+        var go = how === "today" ? A.pickToday(kind, page, id) : (function () { for (x in s.pages) p[x] = s.pages[x]; p[page] = id; return A.choose({ pages: p }); })();
+        shut();
+        if (kind === "bg" && S.getPref("bg", "") !== "1") S.setPref("bg", "1");
+        go.then(function () { k.applyTheme(); k.render(true); k.toast(how === "today" ? "「" + pageName(page) + "」今天用這一張，明天照常換" : "「" + pageName(page) + "」之後都用這一張。要改回來：設定 → 背景和頭像"); }, function () { k.toast("沒有存成功，再試一次"); });
+      }
+      function shut() { doc.removeEventListener("keydown", key, true); lay.remove(); doc.documentElement.classList.remove("peeking"); if (back && doc.contains(back)) back.focus(); }
+      function key(e) {
+        if (e.key === "ArrowLeft" || e.key === "ArrowRight") { e.preventDefault(); e.stopPropagation(); next(e.key === "ArrowLeft" ? -1 : 1); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); shut(); }
+        else if (e.key !== "Tab" && e.key !== "Enter" && e.key !== " ") e.stopPropagation();      // 後面那一頁的快捷鍵先不要動
+      }
+      var back = doc.activeElement;
+      face.addEventListener("click", function (e) { e.stopPropagation(); kind = "av"; big.removeAttribute("src"); draw(); });
+      lay.addEventListener("pointerdown", function (e) { from = e.target.closest("button") ? null : [e.clientX, e.clientY]; });
+      lay.addEventListener("click", function (e) {
+        if (e.target.closest("button")) return;
+        var dx = from ? e.clientX - from[0] : 0, dy = from ? e.clientY - from[1] : 0;
+        from = null;
+        if (Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { next(dx < 0 ? 1 : -1); return; }
+        if (Date.now() - slidAt > 400) shut();
+      });
+      var slidAt = 0;
+      lay.addEventListener("pointercancel", function () { from = null; });
+      lay.addEventListener("touchend", function (e) {          // 手指滑過去時不會有 click
+        var t = e.changedTouches[0], dx = from ? t.clientX - from[0] : 0, dy = from ? t.clientY - from[1] : 0;
+        if (from && Math.abs(dx) > 40 && Math.abs(dx) > Math.abs(dy)) { from = null; slidAt = Date.now(); next(dx < 0 ? 1 : -1); }
+      });
+      doc.addEventListener("keydown", key, true);
+      doc.documentElement.classList.add("peeking");
+      doc.body.appendChild(lay);
+      draw();
+      lay.focus();
+    };
+
+    // ---------------------------------------------------------- 一張照片：當什麼、放哪裡
+    /** 一格可以拖的預覽。shape：w/h；round：頭像。 */
+    function frame(id, pos, shape, round, name, done) {
+      var img = h("img", { alt: "", draggable: "false" }), box = h("div", { class: "frame" + (round ? " round" : ""), role: "img", "aria-label": name + "：拖照片調位置" }, img), from = null;
+      box.style.aspectRatio = String(shape);
+      function paint() { fit(img, pos); }
+      A.url(id).then(function (u) { if (u) { img.src = u; paint(); } else A.url(id, true).then(function (s) { img.src = s; paint(); }); });
+      box.addEventListener("pointerdown", function (e) { if (e.button) return; from = [e.clientX, e.clientY, pos[0], pos[1]]; try { box.setPointerCapture(e.pointerId); } catch (x) { /* 舊的瀏覽器 */ } e.preventDefault(); });
+      box.addEventListener("pointermove", function (e) {
+        if (!from || !img.naturalWidth) return;
+        var w = box.clientWidth, hh = box.clientHeight, s = Math.max(w / img.naturalWidth, hh / img.naturalHeight) * pos[2] / 100, ox = img.naturalWidth * s - w, oy = img.naturalHeight * s - hh;
+        pos[0] = Math.max(0, Math.min(100, from[2] - (ox > 1 ? (e.clientX - from[0]) / ox * 100 : 0)));
+        pos[1] = Math.max(0, Math.min(100, from[3] - (oy > 1 ? (e.clientY - from[1]) / oy * 100 : 0)));
+        done();
+      });
+      ["pointerup", "pointercancel"].forEach(function (x) { box.addEventListener(x, function () { from = null; }); });
+      return { el: h("figure", null, box, h("figcaption", { text: name })), paint: paint };
+    }
+    V.photo = function (id) {
+      var it = A.book[id];
+      if (!it || it.x) return;
+      k.openDialog("這張照片", function (dlg, api) {
+        var f = { bg: it.bg, av: it.av, pos: it.pos.slice(), cut: it.cut.slice() }, body = h("div");
+        function zoom(p, frames, name) {
+          var r = h("input", { type: "range", min: "100", max: "300", value: String(p[2]), "aria-label": name });
+          r.addEventListener("input", function () { p[2] = +r.value; api.dirty(); frames.forEach(function (x) { x.paint(); }); });
+          return h("label", { class: "fade" }, "原大", r, "放大");
+        }
+        function chip(key, text) {
+          var b = h("button", { class: "chip", type: "button", "data-as": key, "aria-pressed": f[key] ? "true" : "false", text: text, onclick: function () { f[key] = f[key] ? 0 : 1; api.dirty(); b.setAttribute("aria-pressed", f[key] ? "true" : "false"); paint(); } });
+          return b;
+        }
+        function paint() {
+          body.textContent = "";
+          if (f.bg) {
+            var both = [], redo = function () { api.dirty(); both.forEach(function (x) { x.paint(); }); };
+            both.push(frame(id, f.pos, 9 / 18, false, "手機", redo), frame(id, f.pos, 16 / 10, false, "電腦", redo));
+            add(body, [h("label", { class: "lab", text: "當背景時的位置（拖照片）" }), h("div", { class: "frames" }, both[0].el, both[1].el), zoom(f.pos, both, "背景放大")]);
+          }
+          if (f.av) {
+            var one = [], r2 = function () { api.dirty(); one[0].paint(); };
+            one.push(frame(id, f.cut, 1, true, "頭像", r2));
+            add(body, [h("label", { class: "lab", text: "當頭像時的位置（拖照片）" }), h("div", { class: "frames" }, one[0].el), zoom(f.cut, one, "頭像放大")]);
+          }
+          if (!f.bg && !f.av) add(body, h("p", { class: "say", text: "兩個都沒選：這張先收著，不會輪到。" }));
+        }
+        add(dlg, [h("label", { class: "lab", text: "拿來當" }), h("div", { class: "chips" }, chip("bg", "背景"), chip("av", "頭像")), body]);
+        paint();
+        var s = A.set();
+        add(dlg, h("div", { class: "acts" },
+          h("button", { class: "btn primary", type: "button", text: "儲存", onclick: function () {
+            k.closeDialog();
+            A.edit(id, "p", { bg: f.bg, av: f.av, pos: f.pos, cut: f.cut }).then(function () { k.applyTheme(); k.render(true); }, function () { k.toast("沒有存成功，再試一次"); });
+          } }),
+          h("button", { class: "btn", type: "button", text: "取消", onclick: k.closeDialog }),
+          s.how === "one" ? h("button", { class: "btn", type: "button", text: "都用這一張", onclick: function () { k.closeDialog(); A.choose(f.bg ? { one: id } : { avone: id }).then(function () { k.applyTheme(); k.render(true); }); } }) : null,
+          h("span", { class: "grow" }),
+          h("button", { class: "btn danger", type: "button", text: "刪除", onclick: function () {
+            k.confirmBox("刪掉這張照片？", V.shared() ? "電腦和手機上的都會刪掉，沒有復原。你自己相簿裡的那一張不受影響。" : "這台裝置上的會刪掉，沒有復原。你自己相簿裡的那一張不受影響。", "刪除", function () {
+              delete faces[id]; delete soft[id];
+              A.remove(id).then(function () {
+                if (!A.pool(A.book, "bg").length) S.setPref("bg", "");
+                if (!V.has() && S.getPref("tone", "") === "pic") S.setPref("tone", "");
+                k.applyTheme(); k.render(true); k.toast("已刪除"); }, function () { k.toast("沒有刪成功，再試一次"); });
+            });
+          } })));
+      });
+    };
+    V.shared = function () { return false; };                  // 和電腦共用時由 app.js 接上
+
+    // ---------------------------------------------------------- 設定
+    function pickFiles(as) {
+      var input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "aria-label": as === "bg" ? "選背景照片" : "選頭像照片", "data-pick": as });
+      input.addEventListener("change", function () { var l = [].slice.call(input.files || []); input.value = ""; if (l.length) take(l, as); });
+      return input;
+    }
+    function take(files, as) {
+      var n = 0, wrong = 0, why = "", none = !V.has();
+      busy = "放進來 0／" + files.length;
+      k.render(true);
+      A.each(files, function (f) {
+        return A.add(f, as).then(null, function (e) { wrong++; why = (e && e.message) || "這張不能用"; }).then(function () {
+          n++; busy = "放進來 " + n + "／" + files.length;
+          var el = doc.querySelector(".album-busy"); if (el) el.textContent = busy;
+        });
+      }).then(function () {
+        busy = "";
+        if (as === "bg" && wrong < files.length) S.setPref("bg", "1");
+        if (none && wrong < files.length) S.setPref("tone", "pic");
+        k.applyTheme(); k.render(true);
+        k.toast(wrong ? (files.length - wrong) + " 張放好了，" + wrong + " 張不行：" + why : files.length + " 張放好了" + (A.pool(A.book, as).length > 1 && A.set().how === "day" ? "，每天自己換" : ""), "", null, wrong ? 8000 : 4000);
+      });
+    }
+    var eye = null;
+    function thumb(id, fn, on) {
+      var it = A.book[id], img = h("img", { alt: "", "data-art": id }), b = h("button", { class: "cell", type: "button", "data-cell": id, "aria-pressed": on === undefined ? null : on ? "true" : "false", "aria-label": "照片" + (it.bg ? "，背景" : "") + (it.av ? "，頭像" : "") + (!it.bg && !it.av ? "，先收著" : ""), onclick: fn }, img,
+        h("span", { class: "as", text: (it.bg ? "背景" : "") + (it.bg && it.av ? "・" : "") + (it.av ? "頭像" : "") || "收著" }));
+      if (it.m) b.style.background = it.m.t;
+      if (!eye && root.IntersectionObserver) eye = new root.IntersectionObserver(function (l) { l.forEach(function (e) { if (e.isIntersecting) { eye.unobserve(e.target); load(e.target); } }); }, { rootMargin: "200px" });
+      if (eye) eye.observe(img); else load(img);
+      return b;
+    }
+    function load(img) { A.url(img.getAttribute("data-art"), true).then(function (u) { if (u) img.src = u; }); }
+    function grid(ids, fn, cur) { return h("div", { class: "album" }, ids.map(function (id) { return thumb(id, function () { fn(id); }, cur === undefined ? undefined : cur === id); })); }
+
+    /** 每一頁各自選。 */
+    function perPage() {
+      var s = A.set(), rows = h("div", { class: "per", hidden: !more });
+      var fold = k.tap(h("div", { class: "row fold tap plain", "aria-expanded": more ? "true" : "false", "data-keep": "per-page" }, h("div", { class: "body" }, "每一頁各自選背景", icon(more ? "up" : "down"))), function () { more = !more; k.render(true); });
+      A.PAGES.forEach(function (p) {
+        var own = s.pages[p], now = A.bg(A.book, p, S.today(), okBig), img = h("img", { alt: "" });
+        if (now) A.url(now, true).then(function (u) { if (u) img.src = u; });
+        add(rows, k.tap(h("div", { class: "row tap plain", "data-per": p }, h("div", { class: "body" }, h("span", { class: "mini-pic" }, now ? img : null), h("span", { class: "grow", text: pageName(p) }), h("span", { class: "how", text: own === "-" ? "不放" : own && A.book[own] && !A.book[own].x ? "固定這張" : "跟著換" }), icon("right"))), function () { choosePage(p); }));
+      });
+      return [fold, rows];
+    }
+    function choosePage(p) {
+      k.openDialog("「" + pageName(p) + "」的背景", function (dlg) {
+        var s = A.set(), own = s.pages[p] || "";
+        function set(v) { var o = {}, x; for (x in s.pages) o[x] = s.pages[x]; if (v) o[p] = v; else delete o[p]; k.closeDialog(); A.choose({ pages: o }).then(function () { k.applyTheme(); k.render(true); }); }
+        add(dlg, [h("div", { class: "chips" }, h("button", { class: "chip", type: "button", "data-first": true, "aria-pressed": own ? "false" : "true", text: "跟著換", onclick: function () { set(""); } }), h("button", { class: "chip", type: "button", "aria-pressed": own === "-" ? "true" : "false", text: "這一頁不放", onclick: function () { set("-"); } })),
+          h("label", { class: "lab", text: "或固定用一張" }), grid(A.pool(A.book, "bg"), set, own),
+          h("div", { class: "acts" }, h("button", { class: "btn", type: "button", text: "關閉", onclick: k.closeDialog }))]);
+      });
+    }
+    var all = false;
+    V.row = function () {
+      var ids = A.photos(A.book).map(function (o) { return o.id; }), nb = A.pool(A.book, "bg").length, na = A.pool(A.book, "av").length, fb = pickFiles("bg"), fa = pickFiles("av"), s = A.set(), on = V.on(), box = h("div", { class: "set", id: "album" }, h("h2", { text: "背景和頭像" }));
+      add(box, h("p", { text: ids.length ? "背景 " + nb + " 張、頭像 " + na + " 張。點照片可以調位置、換用途、刪掉。" : "放幾張自己的照片：背景在每一頁後面，頭像在標題旁邊。放好幾張就每天自己換，同一天每一頁都不一樣。" }));
+      add(box, h("div", { class: "row-line" }, h("button", { class: "btn" + (ids.length ? "" : " primary"), type: "button", text: "加背景", onclick: function () { fb.click(); } }), h("button", { class: "btn", type: "button", text: "加頭像", onclick: function () { fa.click(); } }),
+        ids.length ? h("button", { class: "btn", type: "button", "data-peek": "1", text: "欣賞照片", onclick: function () { V.peek("bg"); } }) : null, busy ? h("span", { class: "album-busy", role: "status", text: busy }) : null, fb, fa));
+      if (ids.length) {
+        add(box, grid(all ? ids : ids.slice(0, 12), V.photo));
+        if (ids.length > 12) add(box, k.tap(h("div", { class: "row fold tap plain", "aria-expanded": all ? "true" : "false", "data-keep": "album-all" }, h("div", { class: "body" }, all ? "收起來" : "看全部 " + ids.length + " 張", icon(all ? "up" : "down"))), function () { all = !all; k.render(true); }));
+        add(box, k.pickRow("怎麼換", HOW, s.how, function (v) { var f = { how: v }; if (v === "one") { f.one = s.one || shown.bg || ""; f.avone = s.avone || shown.av || ""; } A.choose(f).then(function () { k.applyTheme(); k.render(true); }); }));
+        if (s.how === "one") add(box, h("p", { class: "hint", text: "要換成別張：點那張照片，按「都用這一張」。" }));
+      }
+      if (nb) {
+        add(box, k.pickRow("背景", [["1", "顯示"], ["", "先不要"]], on ? "1" : "", function (v) { S.setPref("bg", v); if (!v && S.getPref("tone", "") === "pic" && !na) S.setPref("tone", ""); k.applyTheme(); }));
+        if (on) {
+          add(box, k.pickRow("背景放在", PLACE, V.place(), function (v) { S.setPref("pic-place", v); k.applyTheme(); }));
+          if (V.place() !== "head") {
+            var own = +S.getPref("pic-see", ""), r = h("input", { type: "range", min: "30", max: "100", value: String(own >= 30 ? own : V.auto || 80), "aria-label": "卡片透明度", "data-keep": "pic-see" }), auto = h("button", { class: "chip", type: "button", "aria-pressed": own >= 30 ? "false" : "true", text: "自動", onclick: function () { S.setPref("pic-see", ""); k.render(true); } }), warn = h("p", { class: "hint", text: own >= 30 && own < (V.auto || 0) ? "比自動的更透：照片亮暗差很多的地方，小字可能看不清楚。" : "自動：照每張照片的亮暗算，字一定看得清楚。" });
+            r.addEventListener("input", function () { S.setPref("pic-see", r.value); auto.setAttribute("aria-pressed", "false"); glass(shown.bg); });
+            r.addEventListener("change", function () { k.render(true); });
+            add(box, h("div", { class: "pick-row" }, h("span", { class: "lab", text: "卡片" }), h("div", { class: "row-line" }, auto, h("label", { class: "fade" }, "看得到照片", r, "字清楚")), warn));
+          }
+          add(box, perPage());
+        }
+      }
+      if (na) add(box, k.pickRow("頭像大小", SIZE.map(function (x) { return [x[0], x[1]]; }), S.getPref("pic-av", ""), function (v) { S.setPref("pic-av", v); }));
+      add(box, h("p", { class: "hint", text: V.where() }));
+      return box;
+    };
+    V.where = function () { return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。"; };
+
+    /** 以前那一張背景（v0.50.0 以前）搬進圖片庫；搬好了才把原本那個檔拿掉。 */
+    function move() {
+      if (S.demo || S.getPref("pic-moved", "") === "1" || S.getPref("bg", "") !== "1" || A.photos(A.book).length) return Promise.resolve();
+      return S.background().then(function (b) {
+        if (!b) { S.setPref("pic-moved", "1"); return null; }
+        return A.add(b, "bg").then(function () { if (!S.getPref("pic-place", "")) S.setPref("pic-place", "soft"); S.setPref("pic-moved", "1"); return S.setBackground(null); });
+      }).catch(function () { /* 下次打開再搬 */ });
+    }
+    V.start = function () { return A.load().then(move).catch(function () { A.ready = true; }).then(function () { if (V.has()) { k.applyTheme(); k.render(true); } }); };
+    root.addEventListener("online", function () { if (Object.keys(bad).length) V.again(); });
+    return V;
+  };
+})(typeof self !== "undefined" ? self : this);

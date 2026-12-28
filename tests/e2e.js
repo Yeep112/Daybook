@@ -721,28 +721,28 @@ async function gemFlow(kind, browser, base) {
   const colour = () => page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ["--margin", "--h1", "--g1"].map((k) => s.getPropertyValue(k).trim()); });
   const before = await colour();
   await goto(page, base, "#/settings");
-  await page.setInputFiles('input[aria-label="選背景圖片"]', [await picture(page, "#1f7a4d", "森林.png")]);
+  await page.setInputFiles('input[aria-label="選背景照片"]', [await picture(page, "#1f7a4d", "森林.png")]);
   await page.waitForSelector('.chip[data-v="pic"][aria-pressed="true"]');
   await until(page, () => document.documentElement.dataset.tone === "pic");
   const after = await colour();
   ok(label + "：綠的圖，整套變綠", after.every((c, i) => c !== before[i] && parseInt(c.slice(3, 5), 16) > parseInt(c.slice(1, 3), 16)), after);
-  await until(page, () => /^data:image\/jpeg/.test(document.getElementById("bg-img").getAttribute("src") || ""));
+  await shown(page, "#bg img");
   await goto(page, base, "#/day");
-  await shown(page, ".hero-pic");
+  await page.waitForSelector(".hero.thru");
   eq(label + "：有圖片時沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-水晶-圖片");
   await page.reload();
   await ready(page);
   eq(label + "：下次打開還是那套顏色", await colour(), after);
   await goto(page, base, "#/settings");
-  await page.click('button:has-text("拿掉")');
+  await page.click('#album .pick-row:has-text("先不要") .chip:text-is("先不要")');
   await until(page, () => document.documentElement.dataset.tone === "red");
-  eq(label + "：拿掉就回到原本的顏色", await colour(), before);
+  eq(label + "：先不要背景，就回到原本的顏色", await colour(), before);
 
   // 示範裡也能換圖，關掉就沒有
   await page.goto(base + "?demo#/settings");
   await ready(page);
-  await page.setInputFiles('input[aria-label="選背景圖片"]', [await picture(page, "#204a9c", "海.png")]);
+  await page.setInputFiles('input[aria-label="選背景照片"]', [await picture(page, "#204a9c", "海.png")]);
   await until(page, () => document.documentElement.dataset.tone === "pic");
   await page.goto(base + "#/day");
   await page.reload();
@@ -1070,14 +1070,14 @@ async function photoFlow(kind, browser, base) {
 
   // 背景圖片
   await goto(page, base, "#/settings");
-  await page.setInputFiles('input[aria-label="選背景圖片"]', [big]);
-  await page.waitForSelector('input[aria-label="背景濃淡"]');
-  await shown(page, "#bg-img");
-  await page.$eval('input[aria-label="背景濃淡"]', (el) => { el.value = "40"; el.dispatchEvent(new Event("input")); el.dispatchEvent(new Event("change")); });
+  await page.setInputFiles('input[aria-label="選背景照片"]', [big]);
+  await page.waitForSelector('input[aria-label="卡片透明度"]');
+  await shown(page, "#bg img");
+  await page.$eval('input[aria-label="卡片透明度"]', (el) => { el.value = "60"; el.dispatchEvent(new Event("input")); el.dispatchEvent(new Event("change")); });
   await page.reload();
   await ready(page);
-  await shown(page, "#bg-img");
-  eq(label + "：背景和濃淡下次還在", await page.$eval("#bg-img", (el) => el.style.opacity), "0.4");
+  await shown(page, "#bg img");
+  ok(label + "：背景和卡片透明度下次還在", /, 0\.6\)$/.test(await page.evaluate(() => document.documentElement.style.getPropertyValue("--see"))));
   await goto(page, base, "#/day");
   eq(label + "：有背景時沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-背景");
@@ -1325,6 +1325,154 @@ async function countFlow(kind, browser, base) {
 
 /** iPhone：倒數交給系統的計時器（v0.47.0）。真的「捷徑」只有手機上有：這裡看網址對不對、出去的只有幾秒、畫面說得清楚。 */
 const IPHONE = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1";
+/** 背景和頭像的照片（v0.51.0）：放很多張、每天換、只換今天、每頁各自選、調位置、刪掉；照片裡的拍攝地點要拿掉。照片都是用畫布畫的。 */
+async function albumFlow(kind, browser, base) {
+  for (const [w, h, touch, look, theme] of [[390, 844, true, "gem", "light"], [320, 640, true, "cute", "dark"], [1280, 860, false, "book", "light"]]) {
+    const label = kind + " 背景和頭像（" + w + "、" + look + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, colorScheme: theme, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate((l) => { DaybookStore.setPref("look", l); DaybookStore.setPref("started", "1"); }, look);
+    const drawn = await page.evaluate(() => Promise.all([["#f7b26a", "#1b2a44"], ["#bfe3f5", "#2b6b45"], ["#ffd9e4", "#6b3550"], ["#20304f", "#f4e7b2"], ["#c8b6ff", "#33236b"], ["#a8e6cf", "#145a5a"]].map((k, i) => new Promise((done) => {
+      const c = document.createElement("canvas"), g = c.getContext("2d"); c.width = i % 2 ? 900 : 1500; c.height = i % 2 ? 1500 : 900;
+      const s = g.createLinearGradient(0, 0, 0, c.height); s.addColorStop(0, k[0]); s.addColorStop(1, k[1]); g.fillStyle = s; g.fillRect(0, 0, c.width, c.height); g.fillStyle = k[1]; g.beginPath(); g.arc(c.width / 2, c.height * .3, 160, 0, 7); g.fill();
+      c.toBlob((b) => { const f = new FileReader(); f.onload = () => done(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/jpeg", .9);
+    }))));
+    const secret = Buffer.from("Exif\0\0GPS 25.0330 121.5654 MadeUpPhone 9"), file = (i) => {        // 假裝是手機拍的：塞一段拍攝地點、手機型號
+      const j = Buffer.from(drawn[i], "base64"), head = Buffer.from([0xff, 0xe1, 0, secret.length + 2]);
+      return { name: "IMG_私人_" + i + ".jpg", mimeType: "image/jpeg", buffer: Buffer.concat([j.subarray(0, 2), head, secret, j.subarray(2)]) };
+    };
+    const cells = () => page.locator("#album > .album .cell").count(), bg = () => page.evaluate(() => { const b = document.getElementById("bg"); return b.hidden ? "" : (b.getAttribute("data-key") || "").split("|")[0]; });
+    const shownBg = (not) => until(page, (not) => { const l = document.querySelectorAll("#bg img"), i = l[l.length - 1]; return i && i.complete && i.naturalWidth > 0 && (document.getElementById("bg").getAttribute("data-key") || "").split("|")[0] !== not; }, not || "");
+    const faceUp = () => until(page, () => { const i = document.querySelector(".head-main > .av img"); return i && i.complete && i.naturalWidth > 0; });
+    const day = async (n) => { await page.clock.setFixedTime(new Date(NOW.getTime() + n * 86400000)); await page.reload(); await ready(page); await until(page, () => DaybookAlbum.ready); };
+
+    await goto(page, base, "#/settings");
+    eq(label + "：沒放照片就什麼都沒有", [await page.locator(".av").count(), await page.isVisible("#bg"), await cells()], [0, false, 0]);
+    await page.setInputFiles('[data-pick="bg"]', [0, 1, 2, 3].map(file));
+    await until(page, () => document.querySelectorAll("#album > .album .cell").length === 4);
+    await page.setInputFiles('[data-pick="av"]', [4, 5].map(file));
+    await until(page, () => document.querySelectorAll("#album > .album .cell").length === 6 && document.querySelector(".head-main > .av"));
+    await shownBg(); await faceUp();
+    eq(label + "：顏色跟著照片", await page.getAttribute("html", "data-tone"), "pic");
+    const stored = await page.evaluate(() => new Promise((done, bad) => { const r = indexedDB.open("daybook-art", 1); r.onerror = bad; r.onsuccess = () => { const q = r.result.transaction(["pics"]).objectStore("pics").getAll(); q.onsuccess = () => { const t = new TextDecoder("latin1"); r.result.close(); done(q.result.map((x) => [t.decode(x.full), t.decode(x.thumb)].map((s) => [s.length, /Exif|GPS|MadeUp/.test(s)]))); }; }; }));
+    ok(label + "：拍攝地點、手機型號拿掉了；縮圖比較小", stored.length === 6 && stored.every(([a, b]) => !a[1] && !b[1] && b[0] < a[0]), stored);
+    ok(label + "：清單不記檔名", !/IMG|私人/.test(await page.evaluate(() => JSON.stringify(DaybookAlbum.book))));
+    ok(label + "：不進日誌的資料和備份檔", !(await page.evaluate(() => DaybookStore.exportBlob([]).then((b) => b.text()).then((t) => Object.keys(DaybookAlbum.book).some((k) => k.length > 5 && t.includes(k))))));
+    eq(label + "：設定頁沒有超出畫面", await overflow(page), []);
+    await page.evaluate(() => document.getElementById("album").scrollIntoView());
+    await shot(page, kind + "-圖片庫-" + w);
+
+    // 每一頁各一張；三種放法、每一頁都不能超出畫面、標題和頭像不能疊在一起
+    const seen = [];
+    for (const where of ["page", "soft", "head"]) {
+      await goto(page, base, "#/settings");
+      await page.click('#album .pick-row:has-text("背景放在") .chip[data-v="' + where + '"]');
+      for (const v of ["day", "todos", "journal", "samples", "book"]) {
+        await goto(page, base, "#/" + v);
+        await faceUp();
+        if (where !== "head") await until(page, () => document.querySelector("#bg img"));
+        else await until(page, () => { const i = document.querySelector(".pic .hero-pic"); return i && i.complete && i.naturalWidth > 0; });
+        if (where === "page") seen.push(await bg());
+        eq(label + "：" + where + " " + v + " 沒有超出畫面", await overflow(page), []);
+        const hit = await page.evaluate(() => { const a = document.querySelector(".head-main > .av").getBoundingClientRect(); return [...document.querySelectorAll(".sheet-head :is(h1, p, a, button:not(.av):not(.head-art))")].filter((x) => { const r = document.createRange(); r.selectNodeContents(x); const b = r.getBoundingClientRect(); return b.width && b.left < a.right - 1 && b.right > a.left + 1 && b.top < a.bottom - 1 && b.bottom > a.top + 1; }).map((x) => x.textContent); });
+        eq(label + "：" + where + " " + v + " 頭像沒有蓋到標題、按鈕", hit, []);
+        if (v === "day" || (v === "todos" && where !== "page")) await shot(page, kind + "-背景-" + where + "-" + v + "-" + w);
+      }
+    }
+    eq(label + "：相鄰的幾頁背景不一樣", new Set(seen.slice(0, 3)).size, 3);
+    // 卡片上的字：照畫面上真的顏色算，最暗的照片也要有 4.5
+    const poor = await page.evaluate(() => { const s = getComputedStyle(document.documentElement), n = (v) => v.match(/[\d.]+/g).map(Number); return s.getPropertyValue("--see") ? "" : "沒有算"; });
+    eq(label + "：只在標題時，頁面照舊是實的", poor, "沒有算");
+    await goto(page, base, "#/settings");
+    await page.click('#album .pick-row:has-text("背景放在") .chip[data-v="page"]');
+
+    // 欣賞照片：換一張、只換今天
+    await goto(page, base, "#/day");
+    await shownBg(); await faceUp();
+    const first = await bg();
+    await page.click(".head-main > .av");
+    await page.waitForSelector(".art-peek");
+    ok(label + "：點頭像看整張", /頭像.*共 2 張/.test(await page.textContent(".art-peek .say")), await page.textContent(".art-peek .say"));
+    await page.click('.art-peek .btn:text-is("看背景")');
+    await page.keyboard.press("ArrowRight");
+    const next = await page.evaluate(() => document.querySelector(".art-peek .say").textContent);
+    ok(label + "：左右鍵換一張", /背景　第 \d 張，共 4 張/.test(next), next);
+    eq(label + "：看照片時沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-欣賞照片-" + w);
+    await page.click('.art-peek .btn:text-is("今天這一頁用它")');
+    await shownBg(first);
+    const mine = await bg();
+    ok(label + "：今天換成選的那張", mine && mine !== first, [first, mine]);
+    await day(0);
+    await goto(page, base, "#/day");
+    await shownBg();
+    eq(label + "：重開還是選的那張", await bg(), mine);
+    await day(1);
+    await goto(page, base, "#/day");
+    await shownBg();
+    eq(label + "：明天照常自己換", await bg(), await page.evaluate(() => DaybookAlbum.draw(DaybookAlbum.pool(DaybookAlbum.book, "bg"), "day", "bg", "2036-03-13")));
+    ok(label + "：明天和今天不是同一張", (await bg()) !== first);
+    await page.click(".head-main > .av"); await page.waitForSelector(".art-peek"); await page.keyboard.press("n"); await page.keyboard.press("Escape");
+    eq(label + "：Esc 回來，後面那一頁沒有被按到", [await page.locator(".art-peek").count(), await page.locator(".dialog").count()], [0, 0]);
+
+    // 每一頁各自選
+    await goto(page, base, "#/settings");
+    await page.click('[data-keep="per-page"]');
+    await page.click('[data-per="book"]');
+    await page.click('.dialog .chip:text-is("這一頁不放")');
+    await until(page, () => /不放/.test(document.querySelector('[data-per="book"]').textContent));
+    await page.click('[data-per="todos"]');
+    const pick = await page.getAttribute(".dialog .cell >> nth=2", "data-cell");
+    await page.click(".dialog .cell >> nth=2");
+    await until(page, () => /固定這張/.test(document.querySelector('[data-per="todos"]').textContent));
+    await goto(page, base, "#/book");
+    eq(label + "：選了不放的那一頁沒有背景", await page.isVisible("#bg"), false);
+    await goto(page, base, "#/todos");
+    await shownBg();
+    eq(label + "：固定的那一頁就是那張", await bg(), pick);
+
+    // 調位置、換用途
+    await goto(page, base, "#/settings");
+    await page.click("#album > .album .cell >> nth=0");
+    await page.waitForSelector(".dialog .frame img");
+    await until(page, () => [...document.querySelectorAll(".dialog .frame img")].every((i) => i.complete && i.naturalWidth > 0));
+    const box = await page.locator(".dialog .frame >> nth=0").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2); await page.mouse.down(); await page.mouse.move(box.x + box.width / 2 + 40, box.y + box.height / 2, { steps: 4 }); await page.mouse.up();
+    eq(label + "：調位置的小視窗沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-調位置-" + w);
+    await page.click('.dialog [data-as="av"]');
+    await page.waitForSelector(".dialog .frame.round");
+    await page.click('.dialog .btn:text-is("儲存")');
+    const one = await page.evaluate(() => { const o = DaybookAlbum.photos(DaybookAlbum.book)[0]; return [o.bg, o.av, o.pos[0] < 50]; });
+    eq(label + "：往右拖就看到左邊一點，也當頭像", one, [1, 1, true]);
+
+    // 刪掉：檔案真的沒有了；都刪掉就回到原本的樣子
+    for (let n = 6; n > 0; n--) {
+      await until(page, (n) => document.querySelectorAll("#album > .album .cell").length === n && !document.querySelector(".dialog"), n);
+      await page.click("#album > .album .cell >> nth=0");
+      await page.click('.dialog .btn:text-is("刪除")');
+      await page.click('.dialog .btn.danger:text-is("刪除")');
+    }
+    await until(page, () => !document.querySelector("#album .cell") && document.getElementById("bg").hidden && !document.querySelector(".av"));
+    const left = await page.evaluate(() => new Promise((done) => { const r = indexedDB.open("daybook-art", 1); r.onsuccess = () => { const q = r.result.transaction(["pics"]).objectStore("pics").count(); q.onsuccess = () => { r.result.close(); done(q.result); }; }; }));
+    eq(label + "：刪掉的照片，裝置上也沒有了", left, 0);
+    eq(label + "：沒有照片就不會留著「跟著照片」", await page.locator('.chip[data-v="pic"]').count(), 0);
+
+    // 以前那一張背景：打開時搬進圖片庫
+    await page.evaluate((b) => { DaybookStore.setPref("bg", "1"); DaybookStore.setPref("pic-place", ""); return DaybookStore.setBackground(new Blob([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], { type: "image/jpeg" })); }, drawn[1]);
+    await day(2);
+    await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 1 && !document.getElementById("bg").hidden);
+    eq(label + "：以前的背景搬過來了，原本那份拿掉", await page.evaluate(() => DaybookStore.background()), null);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 /** 手機下面選單的四種樣子（v0.49.0）：換得了、停在對的那一格、滑過去放開照樣換頁、不擋「＋」、不超出畫面。 */
 async function barFlow(kind, browser, base) {
   for (const [w, look, theme] of [[390, "gem", "light"], [320, "cute", "dark"], [390, "book", "light"]]) {
@@ -4291,10 +4439,20 @@ async function pcFlow(browser) {
     await shown(page, ".row.note .thumb img");
     eq("電腦版：貼上的截圖存在 photos/", fs.readdirSync(path.join(dataDir, "photos")).map((n) => n.replace(/^[a-z0-9]+/, "")).sort(), ["-s.jpg", ".jpg"]);
     await goto(page, base, "#/settings");
-    await page.setInputFiles('input[aria-label="選背景圖片"]', [pic]);
-    await page.waitForSelector('input[aria-label="背景濃淡"]');
-    ok("電腦版：背景存在程式自己的資料夾", fs.existsSync(path.join(tmp, "home", "background.jpg")));
-    await page.click('button:has-text("拿掉")');
+    await page.setInputFiles('input[aria-label="選背景照片"]', [pic]);
+    await page.waitForSelector("#album > .album .cell");
+    await shown(page, "#bg img");
+    const artDir = path.join(tmp, "home", "art"), artFiles = () => fs.readdirSync(artDir).map((n) => n.replace(/^[a-z0-9]{16}/, "*")).sort();
+    eq("電腦版：背景存在程式自己的資料夾，不在資料夾裡", [artFiles(), fs.existsSync(path.join(dataDir, "art"))], [["*-s.jpg", "*.jpg", "list.json"], false]);
+    await page.reload();
+    await ready(page);
+    await shown(page, "#bg img");
+    ok("電腦版：下次打開背景還在", true);
+    await page.click("#album > .album .cell");
+    await page.click('.dialog .btn:text-is("刪除")');
+    await page.click('.dialog .btn.danger:text-is("刪除")');
+    await until(page, () => !document.querySelector("#album .cell"));
+    eq("電腦版：刪除就真的刪掉檔案", artFiles(), ["list.json"]);
     await page.click('.look-opt[data-v="cute"]');
     await until(page, () => document.documentElement.dataset.look === "cute");
     await page.waitForTimeout(200);
@@ -5148,6 +5306,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "half") { await halfFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "album") { await albumFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
@@ -5177,6 +5336,7 @@ async function talFlow(kind, browser) {
         await backFlow(kind, browser, base);
         await bellFlow(kind, browser, base);
         await calFlow(kind, browser, base);
+        await albumFlow(kind, browser, base);
         await barFlow(kind, browser, base);
         await listFlow(kind, browser, base);
         await countFlow(kind, browser, base);

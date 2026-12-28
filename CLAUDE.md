@@ -8,6 +8,7 @@
 - **開始改之前先讀 `docs/worklog.md`**（開發紀錄），再看 GitHub 上 `pending`、`claim/*` 分支有沒有還沒發佈的工作，新的工作接在它們後面；
   改完把改了什麼、改哪些檔案、為什麼、還沒做完的記進 `docs/worklog.md`，讓其他對話看得到（使用者 2026-12-23：「所有改動都要寫進 repo，比照其他軟體」）。
 - 回覆用繁體中文、條列式（技術名詞可以保留英文）；每次回答最後附上「目前版本可改進的地方」。
+  使用者 2026-12-28：「用量足夠，不用擔心我更新太頻繁，持續給我更多建議」——不用省，但每一條照舊要先實際看過、評估過才列。
 - 推到 `pending`，不要直接推 `main`、不要在 GitHub 按 Merge。雲端測試沒通過不算完成。
   雲端沒過、修好要再推時**換下一個版本號**：使用者可能在雲端跑完之前就按了收更新，Yeep Hub 會記住那個號碼「沒收成」，同一個號碼再也不給收（v0.45.0 就是這樣）。commit 第一行格式「Daybook <版本>：<重點>」。
 - 版本號以 repo 目前的狀態為準（`main` 上最新的；已經發佈就往下一個號碼做）。版本號只寫在 `release.json`，
@@ -127,7 +128,7 @@
 7. 電腦版（`daybook/`、`tools/`、`Daybook.pyw`）只用 Python 標準函式庫，Python 3.9 能跑（`from __future__ import annotations`、不用 `match`）。
    `tools/make_icons.py` 是唯一例外（重做圖示時才用 Pillow；圖示已經在 repo）。讀寫文字檔一律 `encoding="utf-8"`。
 8. 畫面（`docs/`）不用任何套件（唯一的例外是 `docs/vendor/pdfjs/`，見第 45 條）、不用打包：`core.js`（純邏輯，node 也能跑）、`pics.js`（照片縮小）、`sync.js`（和自己電腦同步）、`draw.js`（照片標註）、`crop.js`（在圖上框一個範圍）、`vault.js`（上鎖的空間的加密）、`tidy.js`（自動認步驟、匯入）、`scene.js`（水晶外觀的花紋、從圖片來的顏色）、`crystal.js`（頁首的晶體）、`store.js`（存在哪：電腦版走 `/api`、手機走 IndexedDB）、`files.js`（附檔、手機留多少）、
-   `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`demo.js`（示範的假內容）、`app.js`（畫面）。
+   `touch.js`（手勢、手機鍵盤、輕輕一震）、`qr.js`（自己畫的 QR code）、`share.js`（存成網頁檔）、`album.js`（背景和頭像：每天換哪一張、放在哪）、`albumview.js`（背景和頭像的畫面）、`demo.js`（示範的假內容）、`app.js`（畫面）。
    語法保守（`var`、`function`、不用 optional chaining），舊一點的 iPhone 也能跑。字型只用系統的。
 9. **資料格式兩邊要一樣**：`docs/core.js` 的 `clean`／`newer`／`merge` 和 `daybook/store.py` 的同名函式；
    `tests/fixtures/parity.json` 兩邊的測試都讀（`tests/core.test.js`、`tests/test_store.py`）。改格式時兩邊一起改，`FORMAT` 加一，舊資料要讀得進來。
@@ -167,7 +168,7 @@
 30. 水晶（v0.11.0，預設的風格）：
     - 最上面的花紋和樣品封面都由 `scene.js` 算（轉角雙層石墨烯的摩爾紋）。**不放有著作權的圖、不畫別人的角色**；想要角色的人自己放圖。
     - 玻璃不用 `backdrop-filter`（只有手機下面的選單用），底下的光是固定的一層：手機捲動不能卡。改了用 CPU 慢 4 倍量切頁。
-    - 「跟著圖片」：`P.mood` 算顏色和糊掉的底，`Z.colors` 排整套；新的顏色變數要加進 `Z.colors`，對比由 `tests/scene.test.js` 每個色相量。
+    - 「跟著照片」：顏色看今天「今天」那一頁的背景（`album.hue()`，整天同一套），`Z.colors` 排整套；新的顏色變數要加進 `Z.colors`，對比由 `tests/scene.test.js` 每個色相量。
     - 內容在 `isGem()` 才放的（`deck`、`cover`、`.hero-art`），筆記本、可愛風不能壞。
 
 31. 用途（v0.13.0，`docs/words.js`）：畫面上會因人而異的字（樣品／主題／專案、種類、例子、範本、每天的問題）一律從 `W` 拿，**不要在 `app.js` 直接寫「樣品」「組會」「#A012」**；
@@ -385,13 +386,21 @@
     - 勾好的收在下面一列（v0.50.0，`tucked`）：只改看到的，字和順序不動。收的是「打開這一頁時就勾好的」，正在勾的留在原本的位置——**不要改成一勾就收**，清單會往上跳，下一下按到別項。離開這一頁（`route`）就重算，不存。
     - 倒數日：行程、待辦（v0.50.0，`FORMAT` 15；有日期、還沒做完的）多一個欄位 `cd: 1`；要顯示的一律用 `core.countdowns`（兩種一起算最近三個、過了就沒有、會重複的算最近的那一次），只在「今天」那一頁。逾期的待辦本來就會列出來，不在這裡再說一次。**`cd` 不給 Tallomi**（`tests/test_tallomi.py` 會擋）、不給 Yeep Hub 卡片。不催、不用紅點（第 32 條）。
 
+57. 背景和頭像的照片（v0.51.0，`docs/album.js`、`docs/albumview.js`、`daybook/album.py`；使用者 2026-12-28「像 Tallomi 那樣」「隨機更換」「規則全部照搬」）：
+    - 換的規則（`A.bg`、`A.av`、`A.draw`）：只看日期、哪一頁、有哪些照片，不記、不連網，每台算出來要一樣（`tests/album.test.js`）。同一天各頁不重複、同一頁不連兩天、背景和頭像不同一張；自己換的可以只換今天。**改抽法等於每台要一起更新**，不然兩台會不一樣。
+    - 清單（`A.clean`／`album.clean`，兩邊讀 `tests/fixtures/album.json`）：只有代號、位置、用途、量到的亮暗和顏色；**不記檔名**，照片一律重畫過（拍攝地點、手機型號不能留，`albumFlow` 會塞一段再檢查）。
+    - 放在哪：電腦是 `paths.home()/art`（不是會同步的資料夾、不進備份檔），手機是自己的資料庫 `daybook-art`。**程式不會自己刪照片**，只有使用者按了刪除。不給 Yeep Hub 卡片、AI 連線、Tallomi。
+    - 字一定要看得清楚：卡片多實由 `A.cover` 照每張照片最暗（深色最亮）的地方算到對比 4.5，照片上的白字由 `A.shade` 算。新的東西不要直接把字放在 `.bg` 上面，要在卡片（`--pane`／`--see`）裡。
+    - 換頁不能變慢（量過：CPU 慢 4 倍、8 張 2048 的照片，63 毫秒，沒有照片是 56）：頭像用縮圖、同一張用同一個 `<img>`，今天其他頁的先在背景讀好。
+    - 電腦和手機共用照片：第一次同意 2026-12-28 22:35，**第二次還沒回**；沒有第二次同意之前不要做（要做的範圍寫在 `docs/隱私.md`）。
+
 ### 測試（交付前全部要過）
 
 ```
 python -m unittest discover -s tests -t .     # 電腦版全部（Windows 上還會真的建捷徑、讀回工作列身分）
 python -m tests.rich_pc                       # 同一套測試，假裝在什麼都有的電腦上
 python -m daybook --selftest                  # 在暫存資料夾真的開一次伺服器
-node --test tests/core.test.js tests/scene.test.js tests/paper.test.js tests/vault.test.js   # 畫面的邏輯、讀 PDF、上鎖的空間的加密
+node --test tests/*.test.js                   # 畫面的邏輯、讀 PDF、上鎖的空間的加密、每天換哪張照片
 node tests/e2e.js shots                       # 真的用瀏覽器走一遍（要 Playwright）：手機 390 寬＋電腦 1280 寬＋電腦版；截圖放 shots/
 ```
 

@@ -71,6 +71,19 @@
     });
   };
   P.background = function (file) { return load(file).then(function (img) { return draw(img, P.FULL, .8); }); };
+  /** 背景、頭像的照片 → { full 長邊 2048, thumb 長邊 480, m 量到的（album.js 的 measure 加上最搶眼的顏色） }。重畫過，拍攝地點、手機型號就不在了。 */
+  P.art = function (file) {
+    return load(file).then(function (img) {
+      var w = 48, c = doc.createElement("canvas"), g, m, u;
+      c.width = c.height = w;
+      g = c.getContext("2d");
+      g.drawImage(img, 0, 0, w, w);
+      var px = g.getImageData(0, 0, w, w).data;
+      m = root.DaybookAlbum.measure(px, w); u = root.DaybookScene.hue(px);
+      m.h = Math.round(u.h) % 360; m.s = Math.round(u.s);
+      return draw(img, 2048, .82).then(function (full) { return draw(img, 480, .8).then(function (thumb) { return { full: full, thumb: thumb, m: m }; }); });
+    });
+  };
 
   root.DaybookPics = P;
 })(typeof self !== "undefined" ? self : this);
