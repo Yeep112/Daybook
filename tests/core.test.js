@@ -1230,3 +1230,12 @@ test("更多平常會打的說法：幾天後、下下週、月底、週五前�
   assert.equal(C.readTodoOn("3 天後 換水", T, "2036-03-20", "15:20").date, "2036-03-15");
   assert.deepEqual(C.readDump("關火 30 分鐘後\n交報告 週五前", T, "15:20").map((r) => [r.text, r.date.slice(5), r.at]), [["關火", "03-12", "15:50"], ["交報告（週五前）", "03-14", ""]]);
 });
+
+test("清單改一項、刪一項：勾過沒有、縮排的補充都留著；別台剛改過就不動（v0.52.0）", () => {
+  const t = "打包\n[ ] 護照\n- [x] 充電線  \n  黑色的那條\n☐ 外套\n之後";
+  assert.equal(C.fixCheck(t, 2, " 充電線 兩條 ", "充電線"), "打包\n[ ] 護照\n- [x] 充電線 兩條\n  黑色的那條\n☐ 外套\n之後");
+  assert.equal(C.fixCheck(t, 2, "", "充電線"), "打包\n[ ] 護照\n☐ 外套\n之後", "補充跟著一起拿掉");
+  assert.equal(C.fixCheck(t, 4, "[ ] 雨衣", "外套"), t.replace("外套", "[ ] 雨衣"));
+  assert.equal(C.fixCheck(t, 1, "", "護照"), t.replace("[ ] 護照\n", ""));
+  assert.deepEqual([C.fixCheck(t, 1, "x", "外套"), C.fixCheck(t, 0, "x", "打包"), C.fixCheck(t, 99, "x", "護照"), C.fixCheck("", 0, "", "")], [null, null, null, null]);
+});

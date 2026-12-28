@@ -112,7 +112,7 @@ class State:
         return {"version": __version__, "device": self.store.device, "dataDir": folder, "place": paths.place(folder), "lock": lock.status(), "hubTheme": hub.theme(),
                 "phoneUrl": paths.phone_url(), "apps": hub.friends(),
                 "template": str(self.settings.get("template") or "") if os.path.isfile(template.file_path()) else "",
-                "background": bool(self.settings.get("background")), "stay": self.stay, "canStay": bool(self.auto and self.auto.supported()),
+                "background": bool(self.settings.get("background")), "stay": self.stay, "phoneOn": bool(self.phone and self.phone.on), "canStay": bool(self.auto and self.auto.supported()),
                 "dataDirIsDefault": os.path.normcase(os.path.abspath(folder)) == os.path.normcase(os.path.abspath(paths.default_data_dir()))}
 
     def ui(self) -> dict:
@@ -121,7 +121,7 @@ class State:
         return {k: v for k, v in got.items() if isinstance(k, str) and UI_KEY.match(k) and isinstance(v, str)} if isinstance(got, dict) else {}
 
     def set_ui(self, key, value) -> bool:
-        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= {"decks": 20000, "draft": 80000}.get(key, 100)):      # decks：簡報上次勾選的；draft：打到一半還沒存的字
+        if not (isinstance(key, str) and UI_KEY.match(key) and isinstance(value, str) and len(value) <= {"decks": 20000, "draft": 80000, "looks": 4000, "look-was": 1000}.get(key, 100)):      # decks：簡報上次勾選的；draft：打到一半還沒存的字
             return False
         with self.lock:
             cur = self.ui()
@@ -653,7 +653,7 @@ class Handler(BaseHTTPRequestHandler):
                 st.last_alive = time.time()
                 if len(st.windows) < 50 or win in st.windows:
                     st.windows[win] = st.last_alive
-            return self._json({"rev": st.store.rev})           # 手機剛同步進來的：畫面看到數字變大就來拿
+            return self._json({"rev": st.store.rev, "art": st.album.rev})           # 手機剛同步進來的：畫面看到數字變大就來拿
         if path == "/api/phone":
             return self._json(st.phone.do(body.get("do"), body.get("id")) if st.phone else {})
         if path == "/api/bye":

@@ -7,6 +7,7 @@ from unittest import mock
 
 from daybook import album, hub, paths
 from tests.helpers import tmpdir
+from tests.test_phone import PhoneCase
 from tests.test_server import ServerCase
 
 JPG = b"\xff\xd8\xff\xe0" + b"made-up" * 20
@@ -46,7 +47,7 @@ class TestAlbum(unittest.TestCase):
         self.assertEqual(self.a.put([photo(1, u=10, by="z")]), 0, "舊的那一版不能把刪掉的帶回來")
         self.assertTrue(self.a.put_pic("pic001", JPG, JPG))      # 另一台晚一步送來的：收下就好，不放回來
         self.assertEqual(os.listdir(self.dir), ["list.json"])
-        self.assertEqual(self.a.missing(["pic001", "pic002", "../x"]), ["pic002"])
+        self.assertEqual(self.a.sizes(["pic001", "pic002", "../x"]), {})
 
     def test_nothing_is_deleted_without_a_delete(self):
         """程式不會自己刪照片：沒在用的、清單上沒有的都留著。"""
@@ -101,3 +102,33 @@ class TestServer(ServerCase):
                 with open(os.path.join(root, name), "rb") as f:
                     self.assertNotIn(b"pic001", f.read(), name)
         self.assertNotIn("pic001", json.dumps(hub.status_items(self.state.store.stats("2036-03-12"), "2036-03-12")))
+
+
+class TestPhone(PhoneCase):
+    """配對過的手機（v0.52.0）。真的開手機那一側的伺服器。"""
+
+    def test_only_paired_phones_and_only_what_is_on_the_list(self):
+        self.on()
+        al = self.state.album
+        al.put_pic("pic001", JPG + b"1", JPG)
+        al.put([photo(1)])
+        al.put_pic("pic009", JPG, JPG)                           # 有檔、清單上沒有
+        for method, path, body in (("GET", "/sync/art-pic?id=pic001", None), ("POST", "/sync/art", {"items": []}), ("POST", "/sync/art-pic", {"id": "pic002"})):
+            self.assertEqual(self.req(method, path, body)[0], 403, "沒配對：" + path)
+        token = self.p.pair(self.p.new_code()["code"], "手機")[0]
+        self.assertEqual(self.req("GET", "/sync/art-pic?id=pic001", token=token)[0], 200)
+        for bad in ("pic009", "../list.json", "", "pic001.jpg"):
+            self.assertEqual(self.req("GET", "/sync/art-pic?id=" + bad, token=token)[0], 404, bad)
+
+        def ask(**body):
+            code, got = self.req("POST", "/sync/art", dict({"epoch": "", "rev": 0, "items": [], "ids": []}, **body), token=token)[:2]
+            self.assertEqual(code, 200)
+            return got if isinstance(got, dict) else json.loads(got)
+        got = ask(items=[photo(3)], ids=["pic001", "pic003", "pic009", "../x"])
+        self.assertEqual((sorted(o["id"] for o in got["items"]), got["have"]), (["pic001", "pic003"], {"pic001": len(JPG) + 1}))
+        self.assertEqual(ask(epoch=got["epoch"], rev=got["rev"])["items"], [], "沒變就不用再給")
+        self.assertEqual(len(ask(epoch="other", rev=got["rev"])["items"]), 2, "電腦重開過：整份重拿")
+        self.assertEqual(ask(items="x", ids="x")["have"], {})
+        self.assertEqual(self.req("POST", "/sync/art-pic", {"id": "pic003", "full": "aGk=", "thumb": "aGk="}, token=token)[0], 400)
+        for path in ("/api/art", "/api/art-pic?id=pic001"):
+            self.assertEqual(self.req("GET", path, token=token)[0], 404, "手機那一側沒有 /api")

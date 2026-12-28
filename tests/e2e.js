@@ -1451,6 +1451,38 @@ async function albumFlow(kind, browser, base) {
     const one = await page.evaluate(() => { const o = DaybookAlbum.photos(DaybookAlbum.book)[0]; return [o.bg, o.av, o.pos[0] < 50]; });
     eq(label + "：往右拖就看到左邊一點，也當頭像", one, [1, 1, true]);
 
+    // 整套外觀存成幾組（v0.52.0）
+    const face = () => page.evaluate(() => { const e = document.documentElement; return [e.dataset.look, e.dataset.tone, !document.getElementById("bg").hidden, !!document.querySelector(".head-main > .av")]; });
+    const home = await face();
+    await page.click('#look-sets button:has-text("存成一組")');
+    await page.fill('.dialog input[aria-label="這一組的名稱"]', "在家");
+    eq(label + "：存外觀的小視窗沒有超出畫面", await overflow(page), []);
+    await page.keyboard.press("Enter");
+    await page.waitForSelector('#look-sets [data-set="在家"][aria-pressed="true"]');
+    await page.click('#look-sets [data-set="素的（給別人看）"]');
+    await until(page, () => document.getElementById("bg").hidden && !document.querySelector(".head-main > .av"));
+    eq(label + "：素的：沒有背景、頭像，風格照舊", await face(), [look, "red", false, false]);
+    ok(label + "：照片都還在，只是收起來", (await cells()) === 6);
+    await page.click('.look-opt[data-v="' + (look === "gem" ? "book" : "gem") + '"]');
+    await day(1);
+    await goto(page, base, "#/settings");
+    await page.click('#look-sets [data-set="在家"]');
+    await until(page, () => !document.getElementById("bg").hidden && document.querySelector(".head-main > .av"));
+    eq(label + "：重開以後點一下，整套換回來", await face(), home);
+    await page.click('#toast button:has-text("換回來")');
+    await until(page, () => document.getElementById("bg").hidden);
+    ok(label + "：換錯可以換回來", true);
+    await page.click('#look-sets [data-set="在家"]');
+    await until(page, () => !document.getElementById("bg").hidden);
+    await page.click('#look-sets button:has-text("改名、刪除")');
+    await page.fill('.dialog input[aria-label="第 1 組的名稱"]', "客廳");
+    await page.click('.dialog .btn:text-is("儲存")');
+    await page.waitForSelector('#look-sets [data-set="客廳"][aria-pressed="true"]');
+    await page.evaluate(() => document.getElementById("look-sets").scrollIntoView());
+    await shot(page, kind + "-整套外觀-" + w);
+    await page.click('#look-sets button:has-text("改名、刪除")'); await page.click('.dialog [aria-label="刪掉「客廳」"]'); await page.click('.dialog .btn:text-is("儲存")');
+    await until(page, () => !document.querySelector('#look-sets [data-set="客廳"]'));
+
     // 刪掉：檔案真的沒有了；都刪掉就回到原本的樣子
     for (let n = 6; n > 0; n--) {
       await until(page, (n) => document.querySelectorAll("#album > .album .cell").length === n && !document.querySelector(".dialog"), n);
@@ -1591,6 +1623,23 @@ async function listFlow(kind, browser, base) {
     await page.click('#toast button:has-text("復原")');
     await until(page, () => /勾了 1／4/.test(document.querySelector(".checks-bar").textContent));
     ok(label + "：全部不勾可以復原", true);
+    // 看的時候就能改、刪一項（v0.52.0）
+    await page.click('.checks li:has-text("外套") .pen');
+    eq(label + "：按筆就在原地改，游標在最後", await page.evaluate(() => { const a = document.activeElement; return [a.value, a.selectionStart]; }), ["外套", 2]);
+    eq(label + "：改的時候沒有超出畫面", await overflow(page), []);
+    await page.keyboard.type("（薄的）");
+    await page.keyboard.press("Enter");
+    await until(page, () => /外套（薄的）/.test(document.querySelector(".checks").textContent) && !document.querySelector(".checks li.fix"));
+    eq(label + "：只改那一句，勾過的還在", await text(), "[ ] 護照\n[x] 充電線\n[ ] 外套（薄的）\n[ ] 牙刷");
+    await page.click('.checks li:has-text("護照") .pen'); await page.keyboard.type("亂打"); await page.keyboard.press("Escape");
+    eq(label + "：Esc 不改", await text(), "[ ] 護照\n[x] 充電線\n[ ] 外套（薄的）\n[ ] 牙刷");
+    await page.click('.checks li:has-text("外套") .pen'); await page.click('.checks li.fix [aria-label="刪掉這一項"]');
+    await until(page, () => /／3/.test(document.querySelector(".checks-bar").textContent));
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => /／4/.test(document.querySelector(".checks-bar").textContent));
+    await page.click('.checks li:has-text("外套") .pen'); await page.fill('[data-keep="check-fix"]', "外套"); await page.click(".checks li.fix .btn.primary");
+    await until(page, () => !document.querySelector(".checks li.fix"));
+    eq(label + "：刪掉可以復原，再改回來", await text(), "[ ] 護照\n[x] 充電線\n[ ] 外套\n[ ] 牙刷");
     // 別台剛改過：不能勾錯行
     const wrong = await page.evaluate(() => { const S = DaybookStore, p = S.items().find((x) => x.t === "page"); S.map[p.id] = Object.assign({}, p, { text: "[ ] 新的一項\n" + p.text, u: p.u + 1 }); document.querySelector('.checks [role="checkbox"]').click(); return S.map[p.id].text; });
     eq(label + "：別台剛改過就不動，免得勾錯", [wrong, await page.textContent("#toast")], ["[ ] 新的一項\n[ ] 護照\n[x] 充電線\n[ ] 外套\n[ ] 牙刷", "這一頁剛剛在別的地方改過，再按一次"]);
@@ -5083,6 +5132,74 @@ else: open(f, "w").write(a[-1])
     await b.evaluate(() => document.getElementById("phone-space").scrollIntoView());
     await shot(b, kind + "-附檔-手機設定");
     await sync(b);
+
+    // 背景和頭像的照片：原圖在電腦，手機只拿今天要用的（v0.52.0）
+    const artDir = path.join(tmp, "home", "art"), pcFiles = () => fs.existsSync(artDir) ? fs.readdirSync(artDir).filter((n) => /^[a-z0-9]+\.jpg$/.test(n)).map((n) => n.slice(0, -4)).sort() : [];
+    const draw = (page, n, from, as) => page.evaluate(([n, from, as]) => { const A = DaybookAlbum; let p = Promise.resolve(); for (let i = 0; i < n; i++) p = p.then(() => new Promise((r) => { const c = document.createElement("canvas"), g = c.getContext("2d"); c.width = 700; c.height = 900; g.fillStyle = "hsl(" + (from + i) * 29 + " 60% 60%)"; g.fillRect(0, 0, 700, 900); g.fillStyle = "#223"; g.fillRect(200, 200 + i * 9, 300, 200); c.toBlob(r, "image/jpeg"); })).then((b) => A.add(b, as)); return p; }, [n, from, as]);
+    const mine = () => b.evaluate(() => new Promise((done) => { const r = indexedDB.open("daybook-art", 1); r.onupgradeneeded = () => r.result.createObjectStore("pics", { keyPath: "id" }); r.onsuccess = () => { const q = r.result.transaction(["pics"]).objectStore("pics").getAll(); q.onsuccess = () => { r.result.close(); done({ full: q.result.filter((x) => x.full).map((x) => x.id).sort(), all: q.result.map((x) => x.id).sort() }); }; }; }));
+    const want = (page) => page.evaluate(() => { const w = DaybookAlbum.want(DaybookAlbum.book, DaybookStore.today()); return { full: w.full.slice().sort(), all: [...new Set(w.full.concat(w.small))].sort() }; });
+    const jump = (page, n) => page.evaluate((n) => { const t = DaybookCore.addDays(DaybookCore.ymd(new Date()), n); DaybookStore.today = () => t; }, n);
+    await draw(c, 11, 0, "bg"); await draw(c, 3, 40, "av");
+    eq(label + "：電腦放了 14 張", pcFiles().length, 14);
+    await sync(b);
+    const need = await want(c);
+    eq(label + "：手機只有今天要用的：背景拿大的、頭像只拿縮圖", await mine(), need);
+    ok(label + "：不是整個圖片庫都下載", need.full.length === 8 && need.all.length < 14, need);
+    eq(label + "：電腦和手機同一頁是同一張", await b.evaluate(() => DaybookAlbum.PAGES.map((p) => DaybookAlbum.bg(DaybookAlbum.book, p, DaybookStore.today()))), await c.evaluate(() => DaybookAlbum.PAGES.map((p) => DaybookAlbum.bg(DaybookAlbum.book, p, DaybookStore.today()))));
+    await goto(b, "", "#/day");
+    await until(b, () => { const i = document.querySelector("#bg img"), a = document.querySelector(".head-main > .av img"); return i && i.naturalWidth && a && a.naturalWidth; });
+    ok(label + "：手機上直接看得到，不用再設定", true);
+    // 打開圖片庫：縮圖向電腦拿，不留在手機
+    await goto(b, "", "#/settings");
+    await b.evaluate(() => document.getElementById("album").scrollIntoView());
+    await b.click('[data-keep="album-all"]');
+    await until(b, () => { const l = [...document.querySelectorAll("#album > .album .cell img")], no = l.find((i) => !i.naturalWidth); if (no) no.scrollIntoView({ block: "center" }); return l.length === 14 && !no; });      // 圖片庫捲到哪裡才載到哪裡：還沒載的那張捲進來（以前直接捲到最後，慢的時候最上面那排還沒看到就捲過去了）
+    eq(label + "：看過圖片庫，手機上還是只有今天的", await mine(), need);
+    ok(label + "：說清楚照片在哪裡", /原圖在電腦.*只下載今天要用的/.test(await b.textContent("#album")));
+    eq(label + "：圖片庫沒有超出畫面", await overflow(b), []);
+    // 手機上放的送一份到電腦；開著的電腦視窗自己看到
+    await draw(b, 1, 90, "bg");
+    const added = await b.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).slice(-1)[0].id);
+    await sync(b);
+    ok(label + "：手機放的，電腦也有了", pcFiles().includes(added), [added, pcFiles().length]);
+    await c.evaluate(() => DaybookStore.pc.alive());
+    await until(c, (id) => !!DaybookAlbum.book[id], added);
+    ok(label + "：開著的電腦視窗自己看到新的", true);
+    // 明天：換成明天要用的，用不到的從手機拿掉；電腦一張都不會少
+    await jump(b, 1);
+    await sync(b);
+    const next = await want(b);
+    eq(label + "：隔天只留隔天要用的", await mine(), next);
+    ok(label + "：真的換過一批", JSON.stringify(next.full) !== JSON.stringify(need.full));
+    eq(label + "：電腦上的一張都沒少", pcFiles().length, 15);
+    // 沒網路的那天：昨天的先留著，每一頁照樣有背景
+    await b.evaluate(() => { window.__f = window.fetch; window.fetch = () => Promise.reject(new TypeError("away")); });
+    await jump(b, 2);
+    await sync(b);
+    eq(label + "：沒網路時一張都不拿掉", await mine(), next);
+    ok(label + "：沒網路時每一頁都從手機有的裡面挑", await b.evaluate((have) => DaybookAlbum.PAGES.every((p) => have.includes(DaybookAlbum.bg(DaybookAlbum.book, p, DaybookStore.today(), (id) => DaybookAlbum.here[id] === 2))), next.full));
+    await b.evaluate(() => { window.fetch = window.__f; });
+    // 電腦上的檔不見了（例如換電腦）：手機那份不能拿掉，而且會再送一次
+    const lost = next.full[0];
+    fs.rmSync(path.join(artDir, lost + ".jpg"));
+    await jump(b, 3);
+    await b.evaluate((id) => { const A = DaybookAlbum; return A.edit(id, "p", { bg: 0, av: 0 }); }, lost);
+    await sync(b);
+    ok(label + "：電腦沒有的那張，送回去以前不會從手機拿掉", (await mine()).full.includes(lost) || pcFiles().includes(lost));
+    await sync(b);
+    ok(label + "：電腦又有了", pcFiles().includes(lost));
+    // 刪除：兩邊都刪
+    await b.evaluate((id) => DaybookAlbum.remove(id), added);
+    await sync(b);
+    ok(label + "：手機刪的，電腦也刪掉", !pcFiles().includes(added));
+    const onPhone = (await mine()).full[0];
+    await c.evaluate(() => DaybookStore.pc.alive()); await until(c, (id) => !!DaybookAlbum.book[id], onPhone);
+    await c.evaluate((id) => DaybookAlbum.remove(id), onPhone);
+    await sync(b);
+    ok(label + "：電腦刪的，手機也刪掉", !(await mine()).all.includes(onPhone) && !pcFiles().includes(onPhone));
+    ok(label + "：照片不在會同步的資料夾、不在日誌的資料裡", !JSON.stringify(await b.evaluate(() => DaybookStore.items())).includes(lost) && !fs.existsSync(path.join(tmp, "home", "data", "art")));
+    await b.evaluate(() => { delete DaybookStore.today; location.reload(); });
+    await ready(b);
 
     // 電腦上移除這支手機
     await goto(c, "", "#/settings");

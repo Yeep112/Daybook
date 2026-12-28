@@ -2839,6 +2839,7 @@
   // 勾好的收在下面一列（v0.50.0）：收的是「打開這一頁時就勾好的」。正在勾的留在原本的位置，不然一勾清單就往上跳，下一下會按到別項。離開這一頁（route）就重算。
   var tucked = { id: "", list: {}, open: {} };                 // list：第幾個清單 → { 那一項的字: 1 }
   function tuck(b, k) { var o = {}; b.items.forEach(function (x) { if (x.on) o[x.t.split("\n")[0]] = 1; }); return (tucked.list[k] = o); }
+  var fixing = null;                                           // 正在改的那一項：[哪一頁|第幾個清單, 第幾行, 原本的字, 改到一半的字]
   function checkList(body, p, b, k) {
     var did = b.items.filter(function (x) { return x.on; }).length, n = b.items.length, key = p.id + "|" + k;
     if (tucked.id !== p.id) tucked = { id: p.id, list: {}, open: {} };
@@ -2856,7 +2857,27 @@
       add(body, h("div", { class: "run checks-bar" }, h("div", { class: "run-art" }, art), h("div", { class: "run-line" }, h("span", { role: "status", text: did === n ? "都勾好了" : "勾了 " + did + "／" + n }),
         did ? h("button", { class: "btn small", type: "button", text: "全部不勾", onclick: function () { put(C.clearChecks((S.map[p.id] || p).text, b), "勾都拿掉了，可以再用一次"); } }) : null)));
     }
+    /** 改字、刪掉（v0.52.0）。刪掉可以復原。 */
+    function drop(x) { fixing = null; put(C.fixCheck((S.map[p.id] || p).text, x.line, "", x.t.split("\n")[0]), "已刪掉「" + x.t.split("\n")[0].slice(0, 16) + "」"); }
+    function fixRow(x) {
+      var name = x.t.split("\n")[0], inp = h("input", { class: "line-input", type: "text", enterkeyhint: "done", maxlength: "300", "data-keep": "check-fix", "aria-label": "改這一項", value: fixing[3] });
+      function ok() {
+        var t = inp.value.replace(/\s+/g, " ").trim();
+        if (!t) { drop(x); return; }
+        fixing = null;
+        if (t === name) { render(true); return; }
+        if (away[name]) { delete away[name]; away[t] = 1; }
+        put(C.fixCheck((S.map[p.id] || p).text, x.line, t, name));
+      }
+      inp.addEventListener("input", function () { fixing[3] = inp.value; });
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" && !composing(e)) { e.preventDefault(); ok(); }
+        else if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); fixing = null; render(true); }
+      });
+      return h("li", { class: "fix" }, inp, h("button", { class: "btn small primary", type: "button", text: "好", onclick: ok }), iconBtn("trash", "刪掉這一項", function () { drop(x); }));
+    }
     function row(x, i) {
+      if (fixing && fixing[0] === key && fixing[1] === x.line && fixing[2] === x.t.split("\n")[0]) return fixRow(x);
       var li = h("li", { class: (x.on ? "on" : "") + (justTicked === key + "|" + i ? " pop" : "") }), btn = h("button", { class: "step-no", type: "button", role: "checkbox", "data-keep": "check-" + k + "-" + i, "aria-checked": x.on ? "true" : "false", "aria-label": x.t.slice(0, 80) }, svg("check"));
       function flip() {
         T.tick();
@@ -2867,7 +2888,15 @@
       }
       btn.addEventListener("click", function (e) { e.stopPropagation(); flip(); });
       li.addEventListener("click", flip);
-      add(li, [btn, h("div", null, rich(x.t))]);
+      var pen = iconBtn("journal", "改或刪掉：" + x.t.split("\n")[0].slice(0, 40), function (e) {
+        e.stopPropagation();
+        fixing = [key, x.line, x.t.split("\n")[0], x.t.split("\n")[0]];
+        render(true);
+        var el = $main.querySelector('[data-keep="check-fix"]');
+        if (el) { el.focus(); caretEnd(el); }
+      }, "pen");
+      add(li, [btn, h("div", null, rich(x.t)), pen]);
+      if (T.coarse()) T.swipe(li, { left: { label: "刪除", cls: "del", run: function () { drop(x); } }, right: null });
       return li;
     }
     function rows(want) { return b.items.map(function (x, i) { return isAway(x) === want ? row(x, i) : null; }); }
@@ -3518,6 +3547,75 @@
     barColour();
   }
 
+  // 整套外觀存成幾組（v0.52.0）：只記這台裝置的偏好，照片本身不在裡面。字級不算（那是看不看得清楚，不是樣子）。
+  var LOOK_KEYS = ["theme", "look", "tone", "art", "gloss", "bar", "bg", "pic-place", "pic-see", "pic-av"], LOOK_MAX = 8;
+  var PLAIN = { n: "素的（給別人看）", p: { art: "0", bg: "0", "pic-av": "0" } };      // 內建：把照片、頭像、晶體收起來，其他照舊
+  function lookNow() { var o = {}; LOOK_KEYS.forEach(function (x) { o[x] = S.getPref(x, ""); }); return o; }
+  function lookSets() {
+    var l = [];
+    try { l = JSON.parse(S.getPref("looks", "[]")); } catch (e) { /* 壞掉就當沒有 */ }
+    return (Array.isArray(l) ? l : []).filter(function (x) { return x && typeof x.n === "string" && x.n && x.p && typeof x.p === "object"; }).slice(0, LOOK_MAX);
+  }
+  function lookKeep(l) { S.setPref("looks", JSON.stringify(l)); }
+  function lookSame(p) { return Object.keys(p).every(function (x) { return S.getPref(x, "") === String(p[x]); }); }
+  function lookUse(p, said) {
+    var was = lookNow();
+    Object.keys(p).forEach(function (x) { if (LOOK_KEYS.indexOf(x) >= 0 && S.getPref(x, "") !== String(p[x])) S.setPref(x, String(p[x]).slice(0, 40)); });
+    if (S.getPref("bg", "") === "0" && S.getPref("pic-av", "") === "0" && S.getPref("tone", "") === "pic") S.setPref("tone", "");      // 照片都收起來了：顏色也不跟著它
+    S.setPref("look-was", JSON.stringify(was));
+    applyTheme(); render(true);
+    toast(said, "換回來", function () { lookUse(was, "換回來了"); });
+  }
+  function setsRow() {
+    var l = lookSets(), was = null, chips = h("div", { class: "chips" });
+    try { was = JSON.parse(S.getPref("look-was", "")); } catch (e) { /* 還沒換過 */ }
+    l.concat([PLAIN]).forEach(function (x) {
+      add(chips, h("button", { class: "chip", type: "button", "data-set": x.n, "aria-pressed": lookSame(x.p) ? "true" : "false", text: x.n, onclick: function () { if (!lookSame(x.p)) lookUse(x.p, "換成「" + x.n + "」"); } }));
+    });
+    if (was && typeof was === "object" && !lookSame(was) && !l.some(function (x) { return JSON.stringify(x.p) === JSON.stringify(was); })) add(chips, h("button", { class: "chip", type: "button", "data-set": "was", text: "剛才的樣子", onclick: function () { lookUse(was, "換回剛才的樣子"); } }));
+    return h("div", { class: "pick-row", id: "look-sets" }, h("span", { class: "lab", text: "整套換（點一下全部換過去）" }), chips,
+      h("div", { class: "row-line" }, h("button", { class: "btn small", type: "button", text: "把現在的樣子存成一組", onclick: function () { openLookSave(); } }), l.length ? h("button", { class: "btn small", type: "button", text: "改名、刪除", onclick: openLookSets }) : null));
+  }
+  function openLookSave() {
+    openDialog("存成一組", function (dlg, api) {
+      var l = lookSets(), inp = h("input", { class: "box-input", type: "text", maxlength: "12", placeholder: "例如：在家、實驗室", "aria-label": "這一組的名稱", "data-first": true }), say = h("p", { class: "say", role: "status" });
+      inp.addEventListener("input", function () { api.dirty(); var t = inp.value.trim(); say.textContent = l.some(function (x) { return x.n === t; }) ? "已經有「" + t + "」，存了會換成現在的樣子。" : ""; });
+      function ok() {
+        var t = inp.value.replace(/\s+/g, " ").trim(), at = -1;
+        if (!t) { inp.focus(); return; }
+        if (t === PLAIN.n) t = "素的";
+        l.forEach(function (x, i) { if (x.n === t) at = i; });
+        if (at < 0 && l.length >= LOOK_MAX) { say.textContent = "最多 " + LOOK_MAX + " 組，先刪掉一組。"; return; }
+        if (at < 0) l.push({ n: t, p: lookNow() }); else l[at].p = lookNow();
+        lookKeep(l);
+        closeDialog(); render(true); toast("存好了。之後點「" + t + "」就整套換過來");
+      }
+      inp.addEventListener("keydown", function (e) { if (e.key === "Enter" && !composing(e)) { e.preventDefault(); ok(); } });
+      add(dlg, [h("p", { class: "say", text: "記的是風格、顏色、深淺、背景和頭像放不放這些設定，照片本身不在裡面。只存在這台裝置。" }), inp, say,
+        h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "儲存", onclick: ok }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+    });
+  }
+  function openLookSets() {
+    openDialog("改名、刪除", function (dlg, api) {
+      var l = lookSets(), gone = {}, rows = l.map(function (x, i) {
+        var inp = h("input", { class: "box-input", type: "text", maxlength: "12", value: x.n, "aria-label": "第 " + (i + 1) + " 組的名稱" }), row = h("div", { class: "row-line set-row" }, inp, iconBtn("trash", "刪掉「" + x.n + "」", function () { gone[i] = 1; row.remove(); api.dirty(); }));
+        inp.addEventListener("input", api.dirty);
+        return { el: row, inp: inp };
+      });
+      add(dlg, [rows.map(function (r) { return r.el; }), h("div", { class: "acts" }, h("button", { class: "btn primary", type: "button", text: "儲存", onclick: function () {
+        var used = {};
+        lookKeep(l.filter(function (x, i) {
+          var t = rows[i].inp.value.replace(/\s+/g, " ").trim() || x.n;
+          if (gone[i]) return false;
+          while (used[t]) t = t.slice(0, 10) + " 2";
+          used[t] = 1; x.n = t;
+          return true;
+        }));
+        closeDialog(); render(true);
+      } }), h("button", { class: "btn", type: "button", text: "取消", onclick: closeDialog }))]);
+    });
+  }
+
   // 名字給人看、代號寫在 style.css（data-look、data-tone）；第一個是預設
   var LOOKS = [["gem", "水晶"], ["book", "筆記本"], ["cute", "可愛風"]];
   var BARS = [["drop", "水滴"], ["spot", "聚光"], ["wave", "波浪"], ["float", "浮起"]];                         // 手機下面選單的樣子（v0.49.0）：手感一樣，只換樣子
@@ -4090,7 +4188,8 @@
 
   // ------------------------------------------------------------ 背景和頭像的照片（album.js 算今天放哪一張、albumview.js 畫）
   var album = root.DaybookAlbumView({ h: h, add: add, icon: icon, tap: tap, toast: toast, openDialog: openDialog, closeDialog: closeDialog, confirmBox: confirmBox, pickRow: pickRow, state: state,
-                                      isGem: isGem, words: function () { return W; }, applyTheme: applyTheme, render: function (keep) { if (!composingNow) render(keep); } });
+                                      isGem: isGem, words: function () { return W; }, shared: function () { return S.mode === "pc" ? !!(S.info && S.info.phoneOn) : Y.on && Y.paired; },
+                                      busy: function () { return composingNow || !!$layer.firstChild || !!editor || !!litEdit || writingPlan(); }, applyTheme: applyTheme, render: function (keep) { if (!composingNow) render(keep); } });
   /** 手機狀態列的顏色：照片在最上面時跟著照片，不然是頁面的底色。 */
   function barColour() {
     var meta = doc.querySelector('meta[name="theme-color"]'), v = album.top() || root.getComputedStyle(doc.documentElement).getPropertyValue("--top").trim() || "#ffffff";
@@ -4233,7 +4332,7 @@
     function look(key) { return function (v) { S.setPref(key, v); applyTheme(); }; }
     add(box, h("div", { class: "set" }, h("h2", { text: "你用它記什麼" }), h("p", { text: "只換畫面上用的字、例子和範本，寫過的東西不會變。" }),
       pickRow("", V.USES.map(function (u) { return [u[0], u[1]]; }), use(), function (v) { S.setPref("use", v); render(true); })));
-    add(box, h("div", { class: "set" }, h("h2", { text: "外觀" }),
+    add(box, h("div", { class: "set" }, h("h2", { text: "外觀" }), setsRow(),
       pickRow("深淺", [["auto", "跟著系統"], ["light", "淺色"], ["dark", "深色"]], S.getPref("theme", "auto"), look("theme")),
       h("div", { class: "pick-row" }, h("span", { class: "lab", text: "風格" }), looksRow()),
       pickRow("顏色", (album.has() ? [["pic", "跟著照片"]] : []).concat(TONES), album.has() && S.getPref("tone", "") === "pic" ? "pic" : pick(TONES, S.getPref("tone", "")), look("tone"), "tone"),
@@ -6073,7 +6172,7 @@
     var p = (root.location.hash || "").replace(/^#\/?/, "").split("/");
     var v = p[0] || "day";
     state.pageId = ""; state.litId = "";
-    if (p[1] !== tucked.id) tucked.id = "";
+    if (p[1] !== tucked.id) { tucked.id = ""; fixing = null; }
     if ((v === "book" || v === "lit") && C.isLit(p[1])) { state.view = "lit"; state.litId = p[1]; state.pageEdit = ""; return; }
     if (v === "lit") { state.view = "lit"; state.pageEdit = ""; return; }
     if (v === "cv" || (v === "book" && C.isCv(p[1]))) { state.view = "cv"; state.pageEdit = ""; return; }
@@ -6321,6 +6420,7 @@
       if (S.mode === "pc" && S.info && S.info.lock === "broken") toast("防火牆現在沒有擋住 Daybook，看設定 → 誰看得到我的資料");
       Y.start(function (what) {
         if (what === "photo") { if (!composingNow && !$layer.firstChild && doc.querySelector(".thumb.gone")) render(true); return; }
+        if (what === "art") { album.synced(); return; }
         if (what === "file") { if (!composingNow && !$layer.firstChild && !editor && doc.querySelector("#main .file, #main .file-row")) render(true); return; }
         paintSync();
         renderNav();
@@ -6328,6 +6428,7 @@
       });
       root.setInterval(tick, 30000);
       if (S.mode === "pc") {
+        S.onArt = album.reload;                                // 手機放了、改了照片
         S.pc.alive();
         root.setInterval(function () { S.pc.alive(); }, 15000);
         S.refresh().then(followHub);

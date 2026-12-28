@@ -575,6 +575,10 @@ button.timer:active { transform: var(--press); }
 .tuck { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; margin: -4px 0 10px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: var(--ink-2); font: 500 14px/1.4 var(--font); text-align: left; cursor: pointer; }      /* 勾好的收在這一列下面 */
 .tuck svg { flex: none; width: 18px; height: 18px; }
 .steps-list.checks.under { margin-top: -4px; }
+.steps-list.checks .pen { flex: none; width: 38px; height: 38px; margin: -3px -6px -3px 0; color: var(--ink-3); opacity: .75; }
+.steps-list.checks .pen .ico { width: 17px; height: 17px; }
+.steps-list.checks li.fix { align-items: center; gap: 8px; cursor: auto; }
+.steps-list.checks li.fix .line-input { flex: 1 1 auto; min-width: 0; }
 .checks-bar .run-line { min-height: 0; }
 /* 「今天」最上面的倒數日 */
 .togo { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; max-width: 620px; }
@@ -769,11 +773,16 @@ html.peeking :is(.shell, .fab, .toast, .timers) { visibility: hidden; }
 html .art-peek .foot .bar .btn { color: #fff; background: rgba(20, 24, 40, .55); border: 1px solid rgba(255, 255, 255, .45); box-shadow: none; }
 html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; border-color: #fff; }
 
+.pick-row > .chips + .row-line { margin-top: 10px; }
+.set-row { flex-wrap: nowrap; margin-top: 8px; }
+.set-row .box-input { flex: 1 1 auto; min-width: 0; }
+
 /* 圖片庫 */
 .album { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; margin: 12px 0; }
 .album .cell { position: relative; padding: 0; border: 0; border-radius: 12px; overflow: hidden; aspect-ratio: 1; background: var(--wash); cursor: pointer; }
 .album .cell img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 32%; }
 .album .cell img:not([src]) { visibility: hidden; }
+.album .cell.gone::before { content: "在電腦上"; position: absolute; left: 0; right: 0; top: 38%; color: #fff; font-size: 12px; text-align: center; text-shadow: 0 1px 3px rgba(0, 0, 0, .7); }
 .album .cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 4px var(--margin); }
 .album .as { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 7px 4px; background: linear-gradient(0deg, rgba(10, 14, 24, .74) 40%, rgba(10, 14, 24, 0)); color: #fff; font-size: 12px; line-height: 1.4; text-align: left; }
 .album-busy { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }

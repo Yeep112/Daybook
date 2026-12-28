@@ -32,6 +32,8 @@
   "/api/template"
  ],
  "配對過的手機（使用者自己的 Tailscale）": [
+  "/sync/art",
+  "/sync/art-pic",
   "/sync/file",
   "/sync/files",
   "/sync/have",

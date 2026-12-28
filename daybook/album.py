@@ -4,6 +4,7 @@
   list.json          清單：代號、位置、當背景還是頭像、怎麼換。不記檔名。
   <代號>.jpg、<代號>-s.jpg   照片和縮圖
 程式不會自己刪照片；只有使用者在圖片庫按了刪除（清單上留一個記號 x），才把那兩個檔拿掉。
+配對過的手機（v0.52.0，使用者 2026-12-28 22:35、23:33 兩次同意）從 phone.py 的 `/sync/art` 拿：原檔在這裡，手機只留今天要用的。
 clean／newer 和 docs/album.js 一樣（tests/fixtures/album.json 兩邊的測試都讀）。
 """
 from __future__ import annotations
@@ -12,6 +13,7 @@ import json
 import math
 import os
 import re
+import secrets
 import threading
 
 from . import paths
@@ -95,6 +97,8 @@ class Album:
         self.folder = folder or os.path.join(paths.home(), "art")
         self.lock = threading.RLock()
         self.rev = 0                                           # 有變就加一：開著的視窗看到變大就來拿
+        self.epoch = secrets.token_hex(6)                      # 這次打開的代號：手機看到不一樣就整份重拿
+        self.seq = {}                                          # 哪一項是第幾次改的
         self.book = {}
         try:
             with open(self._list, encoding="utf-8") as f:
@@ -118,9 +122,22 @@ class Album:
             got.append(o)
         return got
 
-    def items(self) -> list:
+    def items(self, since=0) -> list:
+        """全部，或 since 之後變過的。"""
         with self.lock:
-            return list(self.book.values())
+            return [o for i, o in self.book.items() if not since or self.seq.get(i, 0) > since]
+
+    def sizes(self, ids) -> dict:
+        """這幾張裡，這台電腦真的有原檔的 → { 代號: 幾個位元組 }。手機要拿掉自己那份之前靠這個確認。"""
+        out = {}
+        for i in ids:
+            full = self.path(i)
+            if full:
+                try:
+                    out[i] = os.path.getsize(full)
+                except OSError:
+                    pass
+        return out
 
     def put(self, items) -> int:
         """收下清單；→ 收了幾項。「刪掉」的把檔案也拿掉。寫不進去會丟 OSError。"""
@@ -141,6 +158,8 @@ class Album:
                         except OSError:
                             pass
             self.rev += 1
+            for o in got:
+                self.seq[o["id"]] = self.rev
             return len(got)
 
     def _file(self, pid, small) -> str:
@@ -154,11 +173,6 @@ class Album:
                 return ""
             full = self._file(pid, small)
             return full if os.path.isfile(full) else ""
-
-    def missing(self, ids) -> list:
-        """這幾張裡，電腦上還沒有檔的（已經刪掉的不算缺）。"""
-        with self.lock:
-            return [i for i in ids if _id(i) and not (self.book.get(i) or {}).get("x") and not os.path.isfile(self._file(i, False))]
 
     def put_pic(self, pid, full, thumb) -> bool:
         """只收 JPEG；同一個代號已經有了就不動（內容不會變）。"""

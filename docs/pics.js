@@ -81,7 +81,8 @@
       var px = g.getImageData(0, 0, w, w).data;
       m = root.DaybookAlbum.measure(px, w); u = root.DaybookScene.hue(px);
       m.h = Math.round(u.h) % 360; m.s = Math.round(u.s);
-      return draw(img, 2048, .82).then(function (full) { return draw(img, 480, .8).then(function (thumb) { return { full: full, thumb: thumb, m: m }; }); });
+      function big(q) { return draw(img, 2048, q).then(function (b) { return b.size > 3500000 && q > .5 ? big(q - .12) : b; }); }      // 很花的照片：畫質降一點，電腦一張最多收 4 MB
+      return big(.82).then(function (full) { return draw(img, 480, .8).then(function (thumb) { return { full: full, thumb: thumb, m: m }; }); });
     });
   };
 

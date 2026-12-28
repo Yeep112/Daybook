@@ -163,7 +163,8 @@
   var S = root.DaybookStore, P = root.DaybookPics, C = root.DaybookCore, db = null, opening = null, mine = {}, urls = {}, order = [], KEEP = 60;
   A.book = {}; A.ready = false;
   A.here = {};                                                 // 手機：id → 1 只有縮圖、2 大的也有
-  A.pull = null;                                              // 向電腦拿（albumsync 接上；沒配對、公開網站上永遠沒有）
+  A.pull = null;                                               // 向電腦拿一張（sync.js 接上；只放記憶體）
+  A.linked = function () { return false; };                    // 現在連得到電腦嗎（公開網站上、沒配對的永遠是 false）
   A.moved = function () {};                                    // 這台改了東西
 
   function open() {
@@ -190,7 +191,7 @@
 
   A.load = function () {
     if (S.demo) { A.ready = true; return Promise.resolve(); }
-    if (pc()) return S.call("/api/art").then(function (r) { A.merge(A.book, r.items); A.ready = true; });
+    if (pc()) return S.call("/api/art").then(function (r) { var n = A.merge(A.book, r.items).length; S.artSeen = r.rev; A.ready = true; return n > 0; });
     return S.meta("art").then(function (list) { A.merge(A.book, list || []); return tx("readonly", function (o) { return o.getAll ? o.getAll() : null; }); }).then(function (all) {
       A.here = {};
       (all || []).forEach(function (r) { A.here[r.id] = r.full ? 2 : 1; });
@@ -213,7 +214,7 @@
     o = A.clean(o);
     if (!o) return Promise.resolve();
     A.book[id] = o;
-    return (pc() ? S.call("/api/art", { items: [o] }) : keepList()).then(function () { A.moved(); });
+    return (pc() ? S.call("/api/art", { items: [o] }).then(function (r) { S.artSeen = r.rev; }) : keepList()).then(function () { A.moved(); });
   };
   /** 只換今天：昨天的不用留。 */
   A.pickToday = function (kind, page, id) {
@@ -252,7 +253,7 @@
     return row(id).then(function (r) {
       var b = r && (small ? r.thumb : r.full);
       if (b) return new root.Blob([b], { type: "image/jpeg" });
-      return A.pull ? A.pull(id, small).catch(function () { return null; }) : null;
+      return A.pull && A.linked() ? A.pull(id, small).catch(function () { return null; }) : null;
     });
   };
   /** → 可以放進 <img> 的網址；同一張只做一次，太多時把最久沒用的放掉。 */
@@ -264,7 +265,7 @@
     return urls[key];
   };
   /** 這台現在顯示得出來嗎。電腦：清單上有的都在。 */
-  A.can = function (id, small) { return S.demo ? !!mine[id] : pc() || !!A.pull || (A.here[id] || 0) >= (small ? 1 : 2); };
+  A.can = function (id, small) { return S.demo ? !!mine[id] : pc() || A.linked() || (A.here[id] || 0) >= (small ? 1 : 2); };
   /** 只從這台拿掉（old：連縮圖也拿掉）。 */
   A.forget = function (id, all) {
     [id, id + "|s"].forEach(function (k) { if (urls[k] && (all || k === id)) { urls[k].then(function (u) { if (u) root.URL.revokeObjectURL(u); }); delete urls[k]; order = order.filter(function (x) { return x !== k; }); } });
@@ -272,6 +273,56 @@
     if (pc()) return Promise.resolve();                        // 電腦的檔由 album.py 在收到「刪掉」時拿掉
     if (all) return tx("readwrite", function (o) { o.delete(id); }).then(function () { delete A.here[id]; }, function () {});
     return row(id).then(function (r) { if (!r || !r.full) return; return tx("readwrite", function (o) { o.put({ id: id, full: null, thumb: r.thumb }); }).then(function () { A.here[id] = 1; }); });
+  };
+  /** 手機：和電腦對一次。照使用者同意的範圍（docs/隱私.md）：手機上放的送一份過去；只拿今天要用的；今天的都拿齊了，才把用不到、而且電腦確定有的從手機拿掉。
+   *  io：{ list(body)、up(id, full, thumb)、down(id, small) }（sync.js 給）；mem：{ epoch, rev, sent: { id: 時間|誰改的 } }，存在這支手機。→ 有沒有變。 */
+  function mark(o) { return o.u + "|" + o.by; }
+  /** 不用問電腦就知道有事要做：這支手機改過、換了一天、上次沒拿齊。 */
+  A.due = function (mem) { return mem.day !== S.today() || Object.keys(A.book).some(function (k) { return mem.sent[k] !== mark(A.book[k]); }); };
+  A.sync = function (io, mem) {
+    var changed = false, w, late = [];
+    function raw(id) { return row(id).then(function (r) { return r && r.full ? r : null; }); }
+    function send(id) {
+      mem.up = mem.up || {};
+      if (mem.up[id] === S.today()) return null;               // 一張一天最多送一次：電腦沒收（滿了）也不會一直重送
+      mem.up[id] = S.today();
+      return raw(id).then(function (r) { return r ? io.up(id, new root.Blob([r.full], { type: "image/jpeg" }), new root.Blob([r.thumb], { type: "image/jpeg" })) : null; }).then(null, function (e) { delete mem.up[id]; throw e; });
+    }
+    function mineOnly() { return Object.keys(A.book).map(function (k) { return A.book[k]; }).filter(function (o) { return mem.sent[o.id] !== mark(o); }); }
+    var list = mineOnly();
+    // 先送照片再送清單：中間斷掉，電腦也不會有一格是空的
+    return each(list.filter(function (o) { return o.k === "p" && !o.x && !mem.sent[o.id] && A.here[o.id] === 2; }), function (o) { return send(o.id); }).then(function () {
+      return io.list({ epoch: mem.epoch || "", rev: mem.rev || 0, items: list, ids: Object.keys(A.here).filter(function (id) { return A.here[id] === 2; }) });
+    }).then(function (r) {
+      list.forEach(function (o) { mem.sent[o.id] = mark(o); });
+      mem.epoch = r.epoch; mem.rev = r.rev;
+      return A.take(r.items).then(function (c) {
+        changed = c;
+        (r.items || []).forEach(function (o) { var got = A.book[o.id]; if (got) mem.sent[o.id] = got.u === o.u && got.by === o.by ? mark(got) : ""; });
+        // 電腦那邊沒有原檔的（換了電腦、資料夾被清掉）：再送一次
+        return each(Object.keys(A.here).filter(function (id) { return A.here[id] === 2 && has(A.book, id) && !(r.have || {})[id]; }), send).then(function () { return r.have || {}; });
+      });
+    }).then(function (have) {
+      w = A.want(A.book, S.today());
+      function lack(id) { return !A.here[id] || (w.full.indexOf(id) >= 0 && A.here[id] !== 2); }
+      return each(w.full.concat(w.small.filter(function (id) { return w.full.indexOf(id) < 0; })), function (id) {
+        if (!lack(id)) return null;
+        var big = w.full.indexOf(id) >= 0;
+        return Promise.all([io.down(id, true), big ? io.down(id, false) : null]).then(function (b) {
+          if (!b[0] || (big && !b[1])) { late.push(id); return null; }
+          changed = true;
+          return A.store({ id: id, thumb: b[0], full: b[1] });
+        });
+      }).then(function () {
+        if (late.length) return null;                          // 還沒拿齊：昨天的先留著
+        return each(Object.keys(A.here), function (id) {
+          var big = w.full.indexOf(id) >= 0, any = big || w.small.indexOf(id) >= 0;
+          if (big || (any && A.here[id] === 1)) return null;
+          if (A.here[id] === 1) return A.forget(id, true);     // 只有縮圖：原檔本來就在電腦上
+          return raw(id).then(function (r) { return r && have[id] === r.full.byteLength ? A.forget(id, !any) : null; });      // 電腦上的一樣大才拿掉；問不到、不一樣就留著
+        });
+      });
+    }).then(function () { mem.day = late.length ? "" : S.today(); return changed; });
   };
   /** 使用者按了刪除（問過了）。 */
   A.remove = function (id) { return A.edit(id, "p", { x: 1 }).then(function () { return A.forget(id, true); }); };

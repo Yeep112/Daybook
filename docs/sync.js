@@ -6,10 +6,10 @@
  */
 (function (root) {
   "use strict";
-  var S = root.DaybookStore, C = root.DaybookCore, P = root.DaybookPics, F = root.DaybookFiles;
+  var S = root.DaybookStore, C = root.DaybookCore, P = root.DaybookPics, F = root.DaybookFiles, A = null;
   var meta = root.document && root.document.querySelector('meta[name="daybook-sync"]');
   var Y = { on: !!meta && meta.getAttribute("content") === "1", paired: false, busy: false, last: 0, problem: "", left: 0 };
-  var mem = null, timer = 0, again = false, bad = "", tell = function () {};
+  var artAt = "", mem = null, timer = 0, again = false, bad = "", tell = function () {};
   var CHUNK = 1500000;                                          // 一次最多送這麼多字
 
   function stamp(it) { return it.u + "|" + it.by; }
@@ -68,6 +68,7 @@
         if (it && !(sent[it.id] && it.u < sent[it.id].u)) mem.pc[it.id] = stamp(it);
       });
       mem.epoch = got.epoch; mem.rev = got.rev;
+      artAt = got.art || "";
       if (got.tal) { S.setTal(got.tal); S.meta("tal", S.tal.sig ? S.tal : null).catch(function () {}); }      // Tallomi 的行程：手機留著上次拿到的，離線也看得到
       return S.take(got.items).then(keep).then(function () { return round < 40 && unsent().length ? items(round + 1) : null; });
     });
@@ -148,6 +149,20 @@
     }).then(function () { Y.sending = ""; return keep(); }, function (e) { Y.sending = ""; throw e; });
   }
 
+  /** 背景和頭像的照片（album.js 的 sync：手機只拿今天要用的）。一張拿不到不擋其他的同步。 */
+  function art() {
+    if (!A || !A.ready) return null;
+    mem.art = mem.art || { epoch: "", rev: 0, sent: {} };
+    if (!artAt) return null;                                   // 電腦那邊還是舊版：沒有這個
+    if (artAt === mem.art.epoch + "|" + mem.art.rev && !A.due(mem.art)) return null;      // 都一樣：不用再問
+    return A.sync({
+      list: function (body) { return call("sync/art", body, 60000).then(json); },
+      up: function (id, full, thumb) { return Promise.all([P.base64(full), P.base64(thumb)]).then(function (b) { return call("sync/art-pic", { id: id, full: b[0], thumb: b[1] }, 90000); }).then(json); },
+      down: down
+    }, mem.art).then(function (c) { return keep().then(function () { if (c) tell("art"); }); });
+  }
+  function down(id, small) { return call("sync/art-pic?" + (small ? "s=1&" : "") + "id=" + id, null, 90000).then(function (r) { return r.ok ? r.blob() : null; }); }
+
   /** 十天沒打開的從手機拿掉；六小時看一次就夠。 */
   function tidy() {
     if (Date.now() - (mem.tidied || 0) < 21600000) return null;
@@ -189,7 +204,7 @@
     if (Y.busy) { again = true; return Promise.resolve(false); }
     root.clearTimeout(timer); timer = 0;
     Y.busy = true; tell();
-    return items(0).then(photos).then(files).then(tidy).then(function () {
+    return items(0).then(photos).then(files).then(art).then(tidy).then(function () {
       Y.problem = bad; Y.last = mem.last = Date.now();
       return keep();
     }).then(function () { return true; }, function (e) {
@@ -236,6 +251,10 @@
   Y.start = function (fn) {
     if (!Y.on) return Promise.resolve();
     tell = fn || tell;
+    A = root.DaybookAlbum;
+    A.pull = down;
+    A.linked = function () { return Y.paired && root.navigator.onLine !== false; };
+    A.moved = function () { Y.soon(); };
     return S.meta("sync").then(function (got) {
       if (got && got.token) { mem = got; mem.pics = mem.pics || {}; Y.paired = true; Y.last = mem.last || 0; }
       if (mem && mem.fmt !== C.FORMAT) { mem.fmt = C.FORMAT; mem.epoch = ""; }      // 這支手機剛換成認得新種類的版本：以前略過的要重拿一次

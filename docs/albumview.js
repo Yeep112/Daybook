@@ -15,7 +15,7 @@
     function pageName(p) { return { day: "今天", todos: "待辦", journal: "日誌", lit: k.words().lit.name, samples: k.words().unit, book: "記事本", week: "每週回顧、排一週", settings: "設定" }[p]; }
     function okBig(id) { return !bad[id] && A.can(id); }
     function okSmall(id) { return !bad[id] && A.can(id, true); }
-    V.on = function () { return S.getPref("bg", "") === "1" && A.ready && A.pool(A.book, "bg").length > 0; };
+    V.on = function () { return S.getPref("bg", "") !== "0" && (S.getPref("bg", "") === "1" || V.shared()) && A.ready && A.pool(A.book, "bg").length > 0; };
     V.place = function () { var v = S.getPref("pic-place", ""); return PLACE.some(function (x) { return x[0] === v; }) ? v : "page"; };
     function bgNow() { return V.on() ? (pin && pin.bg) || A.bg(A.book, pageOf(), S.today(), okBig) : ""; }
     function size() { var v = S.getPref("pic-av", ""), s = 52; SIZE.forEach(function (x) { if (x[0] === v) s = x[2]; }); return s; }
@@ -43,6 +43,8 @@
     // ---------------------------------------------------------- 畫
     function broke(id) { if (!id || bad[id]) return; bad[id] = 1; root.setTimeout(function () { V.paint(); }, 0); }      // 這台拿不到：先跳過，換下一張；連上了再試
     V.again = function () { bad = {}; V.paint(); };
+    /** 另一台改了、或今天的照片剛下載好。正在打字、開著小視窗時只換底下的照片，頁面不重畫。 */
+    V.synced = function () { bad = {}; if (k.busy()) { V.page(null); return; } k.applyTheme(); k.render(true); };
     function blurred(id) { return soft[id] || (soft[id] = A.blob(id, true).then(function (b) { return b ? P.mood(b).then(function (m) { return m.soft; }) : ""; }, function () { return ""; })); }
 
     /** 整頁的底：新的那張讀好、解開了才換過去，不會先白一下。 */
@@ -146,12 +148,16 @@
       if (!at.bg && !at.av) return;
       var big = h("img", { alt: "", class: "whole" }), face = h("button", { class: "av big", type: "button", "aria-label": "看頭像整張" }, h("img", { alt: "" })), say = h("p", { class: "say", role: "status" }), bar = h("div", { class: "bar" });
       var lay = h("div", { class: "art-peek", role: "dialog", "aria-modal": "true", "aria-label": "欣賞照片", tabindex: "-1" }, big, face, h("div", { class: "foot" }, say, bar)), whole = false;
-      function list(w) { return A.pool(A.book, w).filter(function (id) { return !bad[id]; }); }
+      function list(w) { return A.pool(A.book, w).filter(okSmall); }
       function draw() {
         var mine = ++seq, id = at[kind], ids = list(kind);
         big.classList.toggle("all", kind === "av" || whole);   // 頭像看整張、背景照畫面裁
         A.url(id, true).then(function (u) { if (mine === seq && u && !big.getAttribute("src")) big.src = u; });
-        A.url(id).then(function (u) { if (mine !== seq) return; if (u) { big.src = u; fit(big, big.classList.contains("all") ? A.MID : posOf(id, "pos")); } else { bad[id] = 1; next(1); } });
+        A.url(id).then(function (u) {
+          if (mine !== seq) return;
+          if (u) { big.src = u; fit(big, big.classList.contains("all") ? A.MID : posOf(id, "pos")); return; }
+          A.url(id, true).then(function (s) { if (mine === seq && !s) { bad[id] = 1; if (list(kind).length) next(1); else say.textContent = "這張在電腦上。連得到電腦時才看得到"; } });      // 只有縮圖：先看小的
+        });
         face.hidden = !at.av || kind === "av";
         if (at.av) { fit(face.firstChild, posOf(at.av, "cut")); A.url(at.av, true).then(function (u) { if (u) face.firstChild.src = u; }); }
         say.textContent = (kind === "bg" ? "背景" : "頭像") + "　第 " + (ids.indexOf(id) + 1) + " 張，共 " + ids.length + " 張" + (slid ? "" : "。左右滑換一張，點一下回去");
@@ -276,7 +282,7 @@
           } })));
       });
     };
-    V.shared = function () { return false; };                  // 和電腦共用時由 app.js 接上
+    V.shared = function () { return k.shared(); };             // 和電腦（配對過的手機）共用
 
     // ---------------------------------------------------------- 設定
     function pickFiles(as) {
@@ -310,7 +316,7 @@
       if (eye) eye.observe(img); else load(img);
       return b;
     }
-    function load(img) { A.url(img.getAttribute("data-art"), true).then(function (u) { if (u) img.src = u; }); }
+    function load(img) { A.url(img.getAttribute("data-art"), true).then(function (u) { if (u) img.src = u; else if (img.parentNode) img.parentNode.classList.add("gone"); }); }
     function grid(ids, fn, cur) { return h("div", { class: "album" }, ids.map(function (id) { return thumb(id, function () { fn(id); }, cur === undefined ? undefined : cur === id); })); }
 
     /** 每一頁各自選。 */
@@ -346,7 +352,7 @@
         if (s.how === "one") add(box, h("p", { class: "hint", text: "要換成別張：點那張照片，按「都用這一張」。" }));
       }
       if (nb) {
-        add(box, k.pickRow("背景", [["1", "顯示"], ["", "先不要"]], on ? "1" : "", function (v) { S.setPref("bg", v); if (!v && S.getPref("tone", "") === "pic" && !na) S.setPref("tone", ""); k.applyTheme(); }));
+        add(box, k.pickRow("背景", [["1", "顯示"], ["0", "先不要"]], on ? "1" : "0", function (v) { S.setPref("bg", v); if (v === "0" && S.getPref("tone", "") === "pic" && !na) S.setPref("tone", ""); k.applyTheme(); }));
         if (on) {
           add(box, k.pickRow("背景放在", PLACE, V.place(), function (v) { S.setPref("pic-place", v); k.applyTheme(); }));
           if (V.place() !== "head") {
@@ -362,7 +368,10 @@
       add(box, h("p", { class: "hint", text: V.where() }));
       return box;
     };
-    V.where = function () { return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。"; };
+    V.where = function () {
+      if (V.shared()) return (S.mode === "pc" ? "照片存在這台電腦的 Daybook 資料夾；配對過的手機每天只拿今天要用的那幾張" : "和電腦共用：原圖在電腦，這支手機每天只下載今天要用的（現在有 " + Object.keys(A.here).length + " 張）。沒網路也看得到今天的") + "，只走你自己的 Tailscale，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
+      return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
+    };
 
     /** 以前那一張背景（v0.50.0 以前）搬進圖片庫；搬好了才把原本那個檔拿掉。 */
     function move() {
@@ -372,6 +381,7 @@
         return A.add(b, "bg").then(function () { if (!S.getPref("pic-place", "")) S.setPref("pic-place", "soft"); S.setPref("pic-moved", "1"); return S.setBackground(null); });
       }).catch(function () { /* 下次打開再搬 */ });
     }
+    V.reload = function () { A.load().then(function (c) { if (c) V.synced(); }, function () { /* 下次再看 */ }); };
     V.start = function () { return A.load().then(move).catch(function () { A.ready = true; }).then(function () { if (V.has()) { k.applyTheme(); k.render(true); } }); };
     root.addEventListener("online", function () { if (Object.keys(bad).length) V.again(); });
     return V;

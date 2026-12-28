@@ -695,6 +695,18 @@
     L[line] = L[line].replace(m[2] ? /[☐☑]/ : /\[[ xX✓]?\]/, m[2] ? (on ? "☑" : "☐") : on ? "[x]" : "[ ]");
     return L.join("\n");
   }
+  /** 改清單的一項：t 是新的字（只換第一行，縮排的補充留著），t 是空的就整項拿掉（連補充）。那一行不是原本那句就回 null。 */
+  function fixCheck(text, line, t, was) {
+    var L = String(text || "").split("\n"), m = CHECK.exec(L[line] || ""), end = line + 1;
+    if (!m || m[3].trim() !== was) return null;
+    t = String(t || "").replace(/\s+/g, " ").trim();
+    if (t) L[line] = L[line].slice(0, L[line].length - m[3].length) + t;
+    else {
+      while (end < L.length && /^\s{2,}\S/.test(L[end]) && !CHECK.test(L[end])) end++;
+      L.splice(line, end - line);
+    }
+    return L.join("\n");
+  }
   /** 清單最後加一項：block 是 blocks() 給的那一段；沒有 block → 加在整頁最後。 */
   function addCheck(text, block, t) {
     t = "[ ] " + String(t || "").replace(/\s+/g, " ").trim();
@@ -2506,7 +2518,7 @@
 
   return {
     nextFix: nextFix, monthDay: monthDay, shiftMonth: shiftMonth, monthly: monthly, settleAuto: settleAuto, guessGrp: guessGrp, fmtAmt: fmtAmt, readAmt: readAmt,
-    links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, setCheck: setCheck, addCheck: addCheck, clearChecks: clearChecks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
+    links: links, linkInfo: linkInfo, URL_RE: URL_RE, blocks: blocks, setCheck: setCheck, addCheck: addCheck, fixCheck: fixCheck, clearChecks: clearChecks, tableText: tableText, putLines: putLines, toSteps: toSteps, fromTabs: fromTabs, pageKinds: pageKinds, plain: plain, rowText: rowText,
     setWords: setWords, readTodo: readTodo, endText: endText, addMin: addMin, heard: heard, readTodoOn: readTodoOn, lookBack: lookBack, daysWritten: daysWritten,
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, quantities: quantities, stepTimes: stepTimes, clock: clock, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,

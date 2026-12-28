@@ -393,7 +393,7 @@
   S.pc = {
     tallomi: function (want) { return api("/api/tallomi", want); },
     alive: function () {
-      return api("/api/alive", { w: S._win }).then(function (r) { if (r.rev > S._rev) return S.refresh(); }).catch(function () {});     // 手機剛同步進來的
+      return api("/api/alive", { w: S._win }).then(function (r) { if (S.artSeen !== undefined && r.art !== undefined && r.art !== S.artSeen && S.onArt) S.onArt(); if (r.rev > S._rev) return S.refresh(); }).catch(function () {});     // 手機剛同步進來的
     },
     background: function (on) { return api("/api/background-run", { on: on }).then(function (r) { S.info = r.info; }); },
     openIn: function (app, sample) { return api("/api/open-in", { app: app, sample: sample }); },

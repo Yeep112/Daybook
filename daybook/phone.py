@@ -12,6 +12,8 @@
   POST /sync/run  {epoch, rev, items, tal}  手機改過的送進來、把手機沒有的帶回去（tal：Tallomi 的行程，有連著才有）
   POST /sync/have {ids}                     → {missing}：電腦還沒有哪幾張照片
   GET／POST /sync/pic                       照片
+  POST /sync/art  {epoch, rev, items, ids}  背景和頭像的清單 → {epoch, rev, items, have: {id: 大小}}：ids 裡電腦真的有原檔的
+  GET／POST /sync/art-pic                   背景和頭像的照片（手機只拿今天要用的；在手機上放的送過來）
   POST /sync/same {pics: {id: sha256}, files: {id: sha256}}   → {same}：電腦上有一模一樣的（手機要拿掉自己那份之前問）
   POST /sync/files {ids}                    → {have: {id: 哪一版}}：附檔，電腦上有哪些
   GET／POST /sync/file                      附檔；只給還有日誌、記事在用的，電腦上的路徑不會送出去
@@ -228,7 +230,8 @@ class Phone:
             changed = bool(st.store.put(items + spare)) or changed
             rev = body.get("rev")
             same = body.get("epoch") == st.store.epoch and isinstance(rev, int) and 0 <= rev <= st.store.rev
-            out = {"epoch": st.store.epoch, "rev": st.store.rev, "full": not same, "items": st.store.since(rev) if same else st.store.all()}
+            out = {"epoch": st.store.epoch, "rev": st.store.rev, "full": not same, "items": st.store.since(rev) if same else st.store.all(),
+                   "art": st.album.epoch + "|" + str(st.album.rev)}                  # 背景和頭像有沒有變：沒變手機就不用再問一次
         if isinstance(body.get("tal"), str):                   # Tallomi 的行程（tallomi.py）：手機說它有的是哪一份，不一樣才給；沒有連著 → sig 是空的，手機就清掉
             tal = tallomi.read() or {"sig": ""}
             if tal["sig"] != body["tal"]:
@@ -282,6 +285,11 @@ class PhoneHandler(server.Handler):
                 return self._json({"error": "pair"}, 403)
             q = parse_qs(url.query)
             return self._pic((q.get("id") or [""])[0], bool(q.get("s")))
+        if path == "/sync/art-pic":
+            if not self._device():
+                return self._json({"error": "pair"}, 403)
+            q = parse_qs(url.query)
+            return self._file(self.st.album.path((q.get("id") or [""])[0], bool(q.get("s"))))
         if path == "/sync/file":
             if not self._device():
                 return self._json({"error": "pair"}, 403)
@@ -329,6 +337,15 @@ class PhoneHandler(server.Handler):
         try:
             if path == "/sync/run":
                 return self._json(self.phone.sync(body))
+            if path == "/sync/art":
+                al, rev = self.st.album, body.get("rev")
+                al.put(body.get("items"))
+                same = body.get("epoch") == al.epoch and isinstance(rev, int) and 0 < rev <= al.rev
+                ids = [i for i in (body.get("ids") if isinstance(body.get("ids"), list) else [])[:1000] if isinstance(i, str)]
+                return self._json({"epoch": al.epoch, "rev": al.rev, "items": al.items(rev if same else 0), "have": al.sizes(ids)})
+            if path == "/sync/art-pic":
+                ok = self.st.album.put_pic(body.get("id"), base64.b64decode(body.get("full") or "", validate=True), base64.b64decode(body.get("thumb") or "", validate=True))
+                return self._json({}) if ok else self._json({"error": "pic", "say": "這張照片電腦沒有收下。"}, 400)
             if path == "/sync/have":
                 ids = [i for i in (body.get("ids") if isinstance(body.get("ids"), list) else [])[:20000] if isinstance(i, str)]
                 return self._json({"missing": [i for i in ids if store.pic_path(i) and not os.path.exists(store.pic_path(i))]})
