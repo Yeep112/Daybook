@@ -76,6 +76,8 @@ def clean(raw):
             t = m.get("t")
             o["m"] = {"d": _int(m.get("d"), 0, 255, 0), "b": _int(m.get("b"), 0, 255, 255), "t": t if isinstance(t, str) and _HEX.fullmatch(t) else "#808080",
                       "h": _int(m.get("h"), 0, 359, 0), "s": _int(m.get("s"), 0, 100, 0)}
+        if film(raw.get("f")):                                 # 會動的（v0.53.0）：[幾格, 一格幾毫秒]，只當頭像
+            o["f"], o["bg"] = [int(v) for v in raw["f"]], 0
         return o
     if k == "s" and o["id"] == "set":
         o.update(how=raw["how"] if raw.get("how") in ("page", "one") else "day", one=_id(raw.get("one")), avone=_id(raw.get("avone")), pages=_pages(raw.get("pages"), True))
@@ -86,6 +88,15 @@ def clean(raw):
         o.update(day=raw["day"], bg=_pages(raw.get("bg")), av=_pages(raw.get("av")))
         return o
     return None
+
+
+def film(f) -> bool:
+    return isinstance(f, list) and len(f) == 2 and all(_num(v) and v == math.floor(v) for v in f) and 8 <= f[0] <= 96 and f[0] % 8 == 0 and 40 <= f[1] <= 2000
+
+
+def shared(items) -> list:
+    """給手機、從手機收的：會動的頭像不算，使用者只同意了照片（docs/隱私.md）。"""
+    return [o for o in items if not (isinstance(o, dict) and o.get("f"))] if isinstance(items, list) else []
 
 
 def newer(a, b) -> bool:

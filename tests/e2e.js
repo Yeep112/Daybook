@@ -11,7 +11,7 @@
 "use strict";
 const { spawn, spawnSync } = require("child_process");
 const fs = require("fs"), os = require("os"), path = require("path"), http = require("http");
-const pw = require("playwright");
+const pw = require("playwright"), { gif } = require("./gifmake.js");
 
 const ROOT = path.resolve(__dirname, "..");
 const DOCS = path.join(ROOT, "docs");
@@ -96,6 +96,7 @@ async function over(page) {
     if (document.documentElement.scrollWidth > w) out.push("頁面寬 " + document.documentElement.scrollWidth + " > " + w);
     document.querySelectorAll("#shell *, #layer *, #toast").forEach((el) => {
       if (el.closest("svg.cry") && el.tagName !== "svg") return;      // 頁首晶體的格子畫到外面，由外框切掉；外框自己還是會量
+      if (el.closest(".film") && !el.classList.contains("film")) return;      // 會動的頭像：格子圖本來就比圓框大很多，外面那一圈會量
       const roll = el.closest(".table-wrap, .strip"); if (roll && roll !== el && getComputedStyle(roll).overflowX === "auto") return;      // 放不下的表格、記事本的工具列自己左右捲；外面那一框還是會量
       if (el.closest(".nav-edge")) return;                       // 選單的外框：貼著螢幕邊的那一種，左右的線故意畫到螢幕外
       if (el.classList.contains("moire")) return;              // 「今天」最上面的花紋故意比外框大，由外框切掉（整頁的寬度上面量過了）
@@ -1500,6 +1501,135 @@ async function albumFlow(kind, browser, base) {
     await day(2);
     await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 1 && !document.getElementById("bg").hidden);
     eq(label + "：以前的背景搬過來了，原本那份拿掉", await page.evaluate(() => DaybookStore.background()), null);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
+/** 會動的頭像（v0.53.0）：動圖、影片 → 一格一格的圖。位置對、真的在動、看不到就停、減少動態時不動；聲音和原檔不留。 */
+async function filmFlow(kind, browser, base) {
+  const PAL = [[230, 40, 40], [40, 90, 230], [40, 180, 70], [240, 200, 40]], anim = Buffer.from(gif(120, 80, PAL, [0, 1, 2, 3].map((c) => ({ px: new Array(9600).fill(c).map((v, i) => i % 120 < 20 ? (v + 1) % 4 : v), ms: 500 }))));
+  const stillGif = Buffer.from(gif(60, 60, PAL, [{ px: new Array(3600).fill(2), ms: 100 }]));
+  for (const [w, h, touch, look, theme] of [[390, 844, true, "gem", "light"], [320, 640, true, "cute", "dark"], [1280, 860, false, "book", "light"]]) {
+    const label = kind + " 會動的頭像（" + w + "、" + look + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, colorScheme: theme, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate((l) => { DaybookStore.setPref("look", l); DaybookStore.setPref("started", "1"); }, look);
+    await goto(page, base, "#/settings");
+    // 存下來的格子圖：第 i 格中間是哪個顏色
+    const cells = (id) => page.evaluate(([id, pal]) => DaybookAlbum.blob(id).then((b) => createImageBitmap(b)).then((m) => {
+      const c = document.createElement("canvas"); c.width = m.width; c.height = m.height; const g = c.getContext("2d"); g.drawImage(m, 0, 0);
+      const out = []; for (let y = 108; y < m.height; y += 216) for (let x = 108; x < m.width; x += 216) { const p = g.getImageData(x, y, 1, 1).data; out.push(pal.findIndex((q) => q.every((v, i) => Math.abs(v - p[i]) < 40))); }
+      return { size: [m.width, m.height], out };
+    }), [id, PAL]);
+    const reel = (sel) => until(page, (sel) => { const i = document.querySelector(sel + " .film .reel img"); return i && i.complete && i.naturalWidth > 0; }, sel);
+
+    // 動圖：打開 → 看得到、調得了 → 做成頭像
+    await page.setInputFiles('[data-pick="av"]', { name: "私人.gif", mimeType: "image/gif", buffer: anim });
+    await page.waitForSelector('.dialog .trim .frame.round img');
+    await until(page, () => document.querySelector(".trim .frame img").naturalWidth === 120);
+    eq(label + "：小視窗沒有超出畫面", await overflow(page), []);
+    ok(label + "：說整段多長、聲音不存", /整段 2\.0 秒/.test(await page.innerText(".trim")) && /聲音和拍攝地點不會存/.test(await page.innerText(".trim")));
+    await page.waitForTimeout(150); await shot(page, kind + "-會動的頭像-選-" + w);
+    await page.click('.dialog .btn:text-is("取消")');
+    await page.waitForTimeout(400);
+    eq(label + "：取消就什麼都沒放", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).length), 0);
+    await page.setInputFiles('[data-pick="av"]', { name: "私人.gif", mimeType: "image/gif", buffer: anim });
+    await page.click('.dialog .btn:text-is("做成頭像")');
+    await reel(".head-main > .av");
+    const item = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book)[0]);
+    eq(label + "：兩秒切成 24 格，只當頭像", [item.f, item.bg, item.av], [[24, 83], 0, 1]);
+    const got = await cells(item.id);
+    eq(label + "：每一格是那個時間的那一張（四張各六格）", [got.size, got.out], [[1728, 648], [0, 1, 2, 3].flatMap((c) => new Array(6).fill(c))]);
+    ok(label + "：不記檔名", !(await page.evaluate(() => JSON.stringify(DaybookAlbum.book))).includes("私人"));
+    // 真的在動：把動畫停在某個時間，看露出來的是不是那一格
+    const at = await page.evaluate((list) => list.map((n) => {
+      const film = document.querySelector(".head-main > .av .film"), i = film.querySelector(".reel img"), r = film.querySelector(".reel");
+      [r, i].forEach((x) => x.getAnimations().forEach((a) => { a.pause(); a.currentTime = n * 83 + 20; }));
+      const a = film.getBoundingClientRect(), b = i.getBoundingClientRect();
+      return Math.round((a.top - b.top) / a.height) * 8 + Math.round((a.left - b.left) / a.width);
+    }), [0, 1, 7, 8, 13, 23]);
+    eq(label + "：第幾個時間就露出第幾格", at, [0, 1, 7, 8, 13, 23]);
+    await page.evaluate(() => document.querySelectorAll(".head-main > .av .reel, .head-main > .av .reel img").forEach((x) => x.getAnimations().forEach((a) => a.play())));
+    const box = await page.evaluate(() => { const a = document.querySelector(".head-main > .av").getBoundingClientRect(); return [Math.round(a.width), Math.round(a.height), getComputedStyle(document.querySelector(".head-main > .av")).overflow]; });
+    eq(label + "：不會撐大", box, [52, 52, "hidden"]);
+    eq(label + "：設定頁沒有超出畫面", await overflow(page), []);
+    await page.evaluate(() => window.scrollTo(0, 2500));
+    await until(page, () => { const f = document.querySelector(".head-main > .av .film"); return f.classList.contains("film-stop") && getComputedStyle(f.querySelector(".reel")).animationPlayState === "paused"; });
+    ok(label + "：捲到看不到就停", true);
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await until(page, () => getComputedStyle(document.querySelector(".head-main > .av .film .reel")).animationPlayState === "running");
+    await page.evaluate(() => { document.querySelector(".head-main > .av .film").dataset.same = "1"; });
+    await goto(page, base, "#/todos");
+    await reel(".head-main > .av");
+    ok(label + "：換頁用同一個，不會先空一下", await page.evaluate(() => document.querySelector(".head-main > .av .film").dataset.same === "1"));
+
+    // 欣賞：放大看也在動
+    await page.click(".head-main > .av");
+    await reel(".art-peek .film-show");
+    eq(label + "：放大看沒有超出畫面", await page.evaluate(() => { const r = document.querySelector(".art-peek .film-show").getBoundingClientRect(), f = document.querySelector(".art-peek .bar").getBoundingClientRect(); return [r.left >= 0, r.right <= innerWidth, r.top >= 0, r.bottom <= f.top]; }), [true, true, true, true]);
+    eq(label + "：放大看是整個圓", await page.evaluate(() => { const a = document.querySelector(".art-peek .film-show"), f = a.querySelector(".film"); return [f.offsetWidth === a.clientWidth, f.offsetHeight === a.clientHeight, a.clientWidth === a.clientHeight, a.clientWidth > 150]; }), [true, true, true, true]);
+    await page.waitForTimeout(250);
+    await shot(page, kind + "-會動的頭像-欣賞-" + w);
+    await page.click('.art-peek .btn:text-is("回去")');
+
+    // 停在第一格；裝置設了「減少動態效果」也一樣
+    await goto(page, base, "#/settings");
+    await page.click('.pick-row:has-text("會動的頭像") .chip:text-is("停在第一格")');
+    await until(page, () => document.querySelector(".head-main > .av .film img") && !document.querySelector(".head-main > .av .reel"));
+    await page.click('.pick-row:has-text("會動的頭像") .chip:text-is("動")');
+    await reel(".head-main > .av");
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.reload(); await ready(page);
+    await until(page, () => { const i = document.querySelector(".head-main > .av .film > img"); return i && i.complete && i.naturalWidth > 0; });
+    await page.waitForTimeout(300);
+    eq(label + "：減少動態效果：只有第一格", await page.locator(".film .reel").count(), 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.reload(); await ready(page);
+    await reel(".head-main > .av");
+
+    // 不會動的 GIF 當一般照片；壞掉的說清楚
+    await page.setInputFiles('[data-pick="av"]', [{ name: "a.gif", mimeType: "image/gif", buffer: stillGif }]);
+    await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 2);
+    eq(label + "：只有一格的 GIF 就是照片", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).map((o) => !!o.f)), [true, false]);
+    await page.setInputFiles('[data-pick="av"]', [{ name: "b.mp4", mimeType: "video/mp4", buffer: Buffer.from("這不是影片") }]);
+    await page.waitForSelector('.trim .say:has-text("讀不了這段影片")');
+    await page.click('.dialog .btn:text-is("取消")');
+
+    // 影片：這裡現錄一段（紅兩秒、藍兩秒……），有聲音那一軌也不會留下
+    const canRecord = await page.evaluate(() => !!window.MediaRecorder && MediaRecorder.isTypeSupported("video/webm;codecs=vp8") && !!document.createElement("video").canPlayType('video/webm; codecs="vp8"'));
+    if (kind === "chromium") ok(label + "：錄得了測試影片", canRecord);
+    if (canRecord) {
+      await page.evaluate((pal) => new Promise((done) => {
+        const c = document.createElement("canvas"); c.width = 160; c.height = 90; const g = c.getContext("2d"), rec = new MediaRecorder(c.captureStream(20), { mimeType: "video/webm;codecs=vp8" }), parts = []; let i = 0;
+        const draw = () => { g.fillStyle = "rgb(" + pal[Math.min(1, Math.floor(i / 10))].join() + ")"; g.fillRect(0, 0, 160, 90); i++; }; draw();
+        rec.ondataavailable = (e) => parts.push(e.data);
+        rec.onstop = () => { const dt = new DataTransfer(); dt.items.add(new File(parts, "IMG_私人.webm", { type: "video/webm" })); const el = document.querySelector('[data-pick="av"]'); el.files = dt.files; el.dispatchEvent(new Event("change")); done(); };
+        rec.start(); const t = setInterval(() => { draw(); if (i >= 20) { clearInterval(t); setTimeout(() => rec.stop(), 60); } }, 80);
+      }), PAL);
+      await page.waitForSelector(".trim .frame.round video", { timeout: 30000 });
+      ok(label + "：影片選的時候是靜音的", await page.evaluate(() => document.querySelector(".trim video").muted));
+      await page.click('.dialog .btn:text-is("做成頭像")');
+      await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 3 && !document.querySelector(".dialog"), null, 60000);
+      const clip = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book)[2]), c2 = await cells(clip.id), mid = c2.out.indexOf(1);
+      ok(label + "：影片切成一格一格，先紅後藍", clip.f && c2.out.length === clip.f[0] && c2.out[0] === 0 && c2.out[clip.f[0] - 1] === 1 && c2.out.every((v, i) => v === (i < mid ? 0 : 1)) && Math.abs(mid / c2.out.length - .5) < .2, [clip.f, c2.out]);
+      eq(label + "：影片沒有留著", await page.evaluate(() => [document.querySelectorAll("video").length]), [0]);
+    }
+    await page.evaluate(() => document.getElementById("album").scrollIntoView());
+    await page.waitForTimeout(200);
+    await shot(page, kind + "-會動的頭像-" + w);
+
+    // 點那一格：只問當不當頭像；刪得掉
+    await page.click('#album > .album .cell:has-text("會動") >> nth=0');
+    await reel(".dialog .frame.round");
+    eq(label + "：不能當背景", await page.locator('.dialog [data-as="bg"]').count(), 0);
+    await page.click('.dialog .btn:text-is("刪除")');
+    await page.click('.dialog .btn.danger:text-is("刪除")');
+    await until(page, (id) => !DaybookAlbum.photos(DaybookAlbum.book).some((o) => o.id === id), item.id);
     eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
     await ctx.close();
   }
@@ -5198,7 +5328,22 @@ else: open(f, "w").write(a[-1])
     await sync(b);
     ok(label + "：電腦刪的，手機也刪掉", !(await mine()).all.includes(onPhone) && !pcFiles().includes(onPhone));
     ok(label + "：照片不在會同步的資料夾、不在日誌的資料裡", !JSON.stringify(await b.evaluate(() => DaybookStore.items())).includes(lost) && !fs.existsSync(path.join(tmp, "home", "data", "art")));
-    await b.evaluate(() => { delete DaybookStore.today; location.reload(); });
+    // 會動的頭像（v0.53.0）：使用者只同意共用照片，所以各留各的，清單和檔案都不過去
+    const film = (page) => page.evaluate(() => new Promise((r) => { const c = document.createElement("canvas"); c.width = 1728; c.height = 216; c.getContext("2d").fillRect(0, 0, 1728, 216); c.toBlob(r, "image/jpeg", .5); }).then((f) => DaybookAlbum.put({ full: f, thumb: f, f: [8, 100], m: { d: 0, b: 9, t: "#000000", h: 0, s: 0 } }, "av")));
+    const fb = await film(b), fc = await film(c), asked = [];
+    b.on("request", (r) => { if (/\/sync\/art/.test(r.url())) asked.push(r.url() + (r.postData() || "")); });
+    await b.evaluate((id) => DaybookAlbum.edit(id, "p", { pos: [1, 2, 100] }), lost);      // 有別的事要對，才真的會問一次
+    await sync(b);
+    ok(label + "：這一次真的有和電腦對過", asked.length > 0);
+    ok(label + "：手機送出去的東西裡沒有會動的頭像", !asked.some((x) => x.includes(fb) || x.includes(fc)), asked);
+    ok(label + "：手機的會動頭像沒有到電腦、電腦的也沒有到手機", !pcFiles().includes(fb) && pcFiles().includes(fc) && !(await mine()).all.includes(fc) && !(await b.evaluate((id) => !!DaybookAlbum.book[id], fc)));
+    ok(label + "：手機上的那個還在", (await mine()).full.includes(fb));
+    await jump(b, 9);
+    await sync(b);
+    ok(label + "：換一天也不會被當成用不到的拿掉", (await mine()).full.includes(fb));
+    await b.evaluate((id) => DaybookAlbum.remove(id), fb); await c.evaluate((id) => DaybookAlbum.remove(id), fc);
+    await sync(b);
+    await b.reload();                                          // 重新整理就回到真的今天（以前先把 today 拿掉再重新整理，中間那一下頁面剛好要用就出錯）
     await ready(b);
 
     // 電腦上移除這支手機
@@ -5424,6 +5569,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "album") { await albumFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "film") { await filmFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
@@ -5454,6 +5600,7 @@ async function talFlow(kind, browser) {
         await bellFlow(kind, browser, base);
         await calFlow(kind, browser, base);
         await albumFlow(kind, browser, base);
+        await filmFlow(kind, browser, base);
         await barFlow(kind, browser, base);
         await listFlow(kind, browser, base);
         await countFlow(kind, browser, base);

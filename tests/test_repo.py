@@ -203,6 +203,7 @@ class PageTest(unittest.TestCase):
         self.assertEqual(rules["script-src"], "'self'")
         self.assertEqual(rules["style-src"], "'self'")
         self.assertEqual(rules["form-action"], "'none'")
+        self.assertEqual(rules["media-src"], "blob:", "影片只能是使用者自己選的那個檔（v0.53.0），不能從網站放")
         self.assertNotIn("unsafe", csp)
         self.assertNotIn("*", csp)
         self.assertIn('translate="no"', html)                    # 瀏覽器的翻譯會把頁面上的字送到翻譯服務

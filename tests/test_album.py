@@ -130,5 +130,13 @@ class TestPhone(PhoneCase):
         self.assertEqual(len(ask(epoch="other", rev=got["rev"])["items"]), 2, "電腦重開過：整份重拿")
         self.assertEqual(ask(items="x", ids="x")["have"], {})
         self.assertEqual(self.req("POST", "/sync/art-pic", {"id": "pic003", "full": "aGk=", "thumb": "aGk="}, token=token)[0], 400)
+        # 會動的頭像（v0.53.0）：只同意共用照片，所以不給手機、手機送來也不收
+        al.put_pic("film01", JPG, JPG)
+        al.put([dict(photo(1), id="film01", f=[8, 100])])
+        self.assertEqual(self.req("GET", "/sync/art-pic?id=film01", token=token)[0], 404)
+        self.assertEqual(self.req("GET", "/sync/art-pic?id=film01&s=1", token=token)[0], 404)
+        got = ask(items=[dict(photo(1), id="film02", f=[96, 104], u=99)])
+        self.assertNotIn("film", json.dumps(got["items"]))
+        self.assertNotIn("film02", al.book)
         for path in ("/api/art", "/api/art-pic?id=pic001"):
             self.assertEqual(self.req("GET", path, token=token)[0], 404, "手機那一側沒有 /api")

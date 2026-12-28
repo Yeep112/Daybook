@@ -1,7 +1,7 @@
 /* 背景和頭像的畫面（v0.51.0）：今天這一頁放哪一張由 album.js 算，這裡只管畫、換、調位置。app.js 把會用到的小工具交進來（k）。 */
 (function (root) {
   "use strict";
-  var A = root.DaybookAlbum, S = root.DaybookStore, P = root.DaybookPics, C = root.DaybookCore, doc = root.document;
+  var A = root.DaybookAlbum, M = root.DaybookMoving, S = root.DaybookStore, P = root.DaybookPics, C = root.DaybookCore, doc = root.document;
 
   root.DaybookAlbumView = function (k) {
     var h = k.h, add = k.add, icon = k.icon, V = {}, bad = {}, soft = {}, faces = {}, shown = { bg: "", av: "", page: "" }, pin = null, busy = "", more = false;
@@ -111,12 +111,37 @@
       if (head && av && !inner) avatar(head, av);
       ahead();
     };
-    /** 頭像：同一張就用同一個 <img>，重畫、換頁時不會先空一下。 */
+    // ---------------------------------------------------------- 會動的頭像（moving.js 做的格子圖，一排八格）
+    function isFilm(id) { return !!(A.book[id] && A.book[id].f); }
+    V.still = function () { return reduced || S.getPref("pic-still", "") === "1"; };
+    var seen = root.IntersectionObserver ? new root.IntersectionObserver(function (l) { l.forEach(function (e) { e.target.classList.toggle("film-stop", !e.isIntersecting); }); }) : null;
+    /** 先放第一格；格子圖解開了才疊上去開始動。捲到看不到、整個視窗藏起來就停（CSS）。 */
+    function film(id, none) {
+      var f = A.book[id].f, one = h("img", { alt: "" }), box = h("span", { class: "film", "data-film": id }, one);
+      A.url(id, true).then(function (u) { if (u) one.src = u; else if (none) none(); });
+      if (V.still()) return box;
+      A.url(id).then(function (u) {
+        if (!u) return;
+        var strip = h("img", { alt: "", src: u });
+        function go() {
+          box.style.setProperty("--rows", String(f[0] / 8));
+          box.style.setProperty("--line", f[1] * 8 + "ms");
+          box.style.setProperty("--all", f[0] * f[1] + "ms");
+          add(box, h("span", { class: "reel" }, strip));
+          if (seen) seen.observe(box);
+        }
+        if (strip.decode) strip.decode().then(go, function () { /* 解不開：留著第一格 */ }); else strip.addEventListener("load", go);
+      });
+      return box;
+    }
+    /** 頭像：同一張就用同一個，重畫、換頁時不會先空一下。 */
     function avatar(head, id) {
       var s = size(), img = faces[id], main = head.querySelector(".head-main"), m = A.book[id] && A.book[id].m;
+      function none() { delete faces[id]; broke(id); }
       if (!main) return;
-      if (!img) { img = faces[id] = h("img", { alt: "" }); A.url(id, true).then(function (url) { if (url) img.src = url; else { delete faces[id]; broke(id); } }); }
-      fit(img, posOf(id, "cut"));
+      if (!img && isFilm(id)) img = faces[id] = film(id, none);
+      else if (!img) { img = faces[id] = h("img", { alt: "" }); A.url(id, true).then(function (url) { if (url) img.src = url; else none(); }); }
+      if (!isFilm(id)) fit(img, posOf(id, "cut"));
       var b = h("button", { class: "av", type: "button", "data-keep": "av", "aria-label": "頭像：看大圖、換一張", title: "看大圖、換一張", onclick: function () { V.peek("av"); } }, img);
       if (m) b.style.background = m.t;
       head.classList.add("has-av");
@@ -146,20 +171,25 @@
       if (doc.querySelector(".art-peek")) return;
       var page = pageOf(), at = { bg: bgNow() || A.pool(A.book, "bg")[0] || "", av: avNow() }, kind = first === "av" && at.av ? "av" : at.bg ? "bg" : "av", from = null, slid = 0, seq = 0;
       if (!at.bg && !at.av) return;
-      var big = h("img", { alt: "", class: "whole" }), face = h("button", { class: "av big", type: "button", "aria-label": "看頭像整張" }, h("img", { alt: "" })), say = h("p", { class: "say", role: "status" }), bar = h("div", { class: "bar" });
-      var lay = h("div", { class: "art-peek", role: "dialog", "aria-modal": "true", "aria-label": "欣賞照片", tabindex: "-1" }, big, face, h("div", { class: "foot" }, say, bar)), whole = false;
+      var big = h("img", { alt: "", class: "whole" }), face = h("button", { class: "av big", type: "button", "aria-label": "看頭像整張" }), stage = h("div", { class: "film-show" }), faceOf = "", say = h("p", { class: "say", role: "status" }), bar = h("div", { class: "bar" });
+      var lay = h("div", { class: "art-peek", role: "dialog", "aria-modal": "true", "aria-label": "欣賞照片", tabindex: "-1" }, big, stage, face, h("div", { class: "foot" }, say, bar)), whole = false;
       function list(w) { return A.pool(A.book, w).filter(okSmall); }
       function draw() {
         var mine = ++seq, id = at[kind], ids = list(kind);
         big.classList.toggle("all", kind === "av" || whole);   // 頭像看整張、背景照畫面裁
-        A.url(id, true).then(function (u) { if (mine === seq && u && !big.getAttribute("src")) big.src = u; });
-        A.url(id).then(function (u) {
+        stage.textContent = ""; stage.hidden = !isFilm(id); big.hidden = isFilm(id);
+        if (isFilm(id)) add(stage, film(id)); else A.url(id, true).then(function (u) { if (mine === seq && u && !big.getAttribute("src")) big.src = u; });
+        if (!isFilm(id)) A.url(id).then(function (u) {
           if (mine !== seq) return;
           if (u) { big.src = u; fit(big, big.classList.contains("all") ? A.MID : posOf(id, "pos")); return; }
           A.url(id, true).then(function (s) { if (mine === seq && !s) { bad[id] = 1; if (list(kind).length) next(1); else say.textContent = "這張在電腦上。連得到電腦時才看得到"; } });      // 只有縮圖：先看小的
         });
         face.hidden = !at.av || kind === "av";
-        if (at.av) { fit(face.firstChild, posOf(at.av, "cut")); A.url(at.av, true).then(function (u) { if (u) face.firstChild.src = u; }); }
+        if (at.av && faceOf !== at.av) {
+          faceOf = at.av; face.textContent = "";
+          if (isFilm(at.av)) add(face, film(at.av));
+          else { var pic = h("img", { alt: "" }); add(face, pic); fit(pic, posOf(at.av, "cut")); A.url(at.av, true).then(function (u) { if (u) pic.src = u; }); }
+        }
         say.textContent = (kind === "bg" ? "背景" : "頭像") + "　第 " + (ids.indexOf(id) + 1) + " 張，共 " + ids.length + " 張" + (slid ? "" : "。左右滑換一張，點一下回去");
         bar.textContent = "";
         function b(text, fn, cls) { add(bar, h("button", { class: "btn small" + (cls ? " " + cls : ""), type: "button", text: text, onclick: function (e) { e.stopPropagation(); fn(); } })); }
@@ -167,7 +197,7 @@
         if (ids.length > 1) { b("上一張", function () { next(-1); }); b("下一張", function () { next(1); }); }
         b("今天這一頁用它", function () { keep("today"); }, "primary");
         if (kind === "bg") b("這一頁固定用它", function () { keep("page"); });
-        b("調位置", function () { shut(); V.photo(at[kind]); });
+        b(isFilm(id) ? "換用途、刪除" : "調位置", function () { shut(); V.photo(at[kind]); });
         b("回去", shut);
       }
       function next(d) {
@@ -216,15 +246,17 @@
 
     // ---------------------------------------------------------- 一張照片：當什麼、放哪裡
     /** 一格可以拖的預覽。shape：w/h；round：頭像。 */
-    function frame(id, pos, shape, round, name, done) {
-      var img = h("img", { alt: "", draggable: "false" }), box = h("div", { class: "frame" + (round ? " round" : ""), role: "img", "aria-label": name + "：拖照片調位置" }, img), from = null;
+    function frame(id, pos, shape, round, name, done) {        // id 也可以是現成的 <img>、<video>（還沒存的）
+      var img = id.nodeType ? id : h("img", { alt: "", draggable: "false" }), box = h("div", { class: "frame" + (round ? " round" : ""), role: "img", "aria-label": name + "：拖照片調位置" }, img), from = null;
       box.style.aspectRatio = String(shape);
       function paint() { fit(img, pos); }
-      A.url(id).then(function (u) { if (u) { img.src = u; paint(); } else A.url(id, true).then(function (s) { img.src = s; paint(); }); });
+      if (id.nodeType) paint();
+      else A.url(id).then(function (u) { if (u) { img.src = u; paint(); } else A.url(id, true).then(function (s) { img.src = s; paint(); }); });
       box.addEventListener("pointerdown", function (e) { if (e.button) return; from = [e.clientX, e.clientY, pos[0], pos[1]]; try { box.setPointerCapture(e.pointerId); } catch (x) { /* 舊的瀏覽器 */ } e.preventDefault(); });
       box.addEventListener("pointermove", function (e) {
-        if (!from || !img.naturalWidth) return;
-        var w = box.clientWidth, hh = box.clientHeight, s = Math.max(w / img.naturalWidth, hh / img.naturalHeight) * pos[2] / 100, ox = img.naturalWidth * s - w, oy = img.naturalHeight * s - hh;
+        var iw = img.naturalWidth || img.videoWidth, ih = img.naturalHeight || img.videoHeight;
+        if (!from || !iw) return;
+        var w = box.clientWidth, hh = box.clientHeight, s = Math.max(w / iw, hh / ih) * pos[2] / 100, ox = iw * s - w, oy = ih * s - hh;
         pos[0] = Math.max(0, Math.min(100, from[2] - (ox > 1 ? (e.clientX - from[0]) / ox * 100 : 0)));
         pos[1] = Math.max(0, Math.min(100, from[3] - (oy > 1 ? (e.clientY - from[1]) / oy * 100 : 0)));
         done();
@@ -235,13 +267,9 @@
     V.photo = function (id) {
       var it = A.book[id];
       if (!it || it.x) return;
-      k.openDialog("這張照片", function (dlg, api) {
+      k.openDialog(it.f ? "這個會動的頭像" : "這張照片", function (dlg, api) {
         var f = { bg: it.bg, av: it.av, pos: it.pos.slice(), cut: it.cut.slice() }, body = h("div");
-        function zoom(p, frames, name) {
-          var r = h("input", { type: "range", min: "100", max: "300", value: String(p[2]), "aria-label": name });
-          r.addEventListener("input", function () { p[2] = +r.value; api.dirty(); frames.forEach(function (x) { x.paint(); }); });
-          return h("label", { class: "fade" }, "原大", r, "放大");
-        }
+        function zoom(p, frames, name) { return zoomer(p, frames, name, api); }
         function chip(key, text) {
           var b = h("button", { class: "chip", type: "button", "data-as": key, "aria-pressed": f[key] ? "true" : "false", text: text, onclick: function () { f[key] = f[key] ? 0 : 1; api.dirty(); b.setAttribute("aria-pressed", f[key] ? "true" : "false"); paint(); } });
           return b;
@@ -253,14 +281,16 @@
             both.push(frame(id, f.pos, 9 / 18, false, "手機", redo), frame(id, f.pos, 16 / 10, false, "電腦", redo));
             add(body, [h("label", { class: "lab", text: "當背景時的位置（拖照片）" }), h("div", { class: "frames" }, both[0].el, both[1].el), zoom(f.pos, both, "背景放大")]);
           }
-          if (f.av) {
+          if (it.f) {
+            add(body, [h("div", { class: "frames" }, h("figure", null, h("div", { class: "frame round" }, film(id)))), h("p", { class: "hint", text: "從哪裡開始、位置，放進來的時候就選好了。要換別的一段：再放一次那個檔，把這個刪掉。" })]);
+          } else if (f.av) {
             var one = [], r2 = function () { api.dirty(); one[0].paint(); };
             one.push(frame(id, f.cut, 1, true, "頭像", r2));
             add(body, [h("label", { class: "lab", text: "當頭像時的位置（拖照片）" }), h("div", { class: "frames" }, one[0].el), zoom(f.cut, one, "頭像放大")]);
           }
           if (!f.bg && !f.av) add(body, h("p", { class: "say", text: "兩個都沒選：這張先收著，不會輪到。" }));
         }
-        add(dlg, [h("label", { class: "lab", text: "拿來當" }), h("div", { class: "chips" }, chip("bg", "背景"), chip("av", "頭像")), body]);
+        add(dlg, [h("label", { class: "lab", text: "拿來當" }), h("div", { class: "chips" }, it.f ? null : chip("bg", "背景"), chip("av", "頭像")), body]);
         paint();
         var s = A.set();
         add(dlg, h("div", { class: "acts" },
@@ -272,7 +302,7 @@
           s.how === "one" ? h("button", { class: "btn", type: "button", text: "都用這一張", onclick: function () { k.closeDialog(); A.choose(f.bg ? { one: id } : { avone: id }).then(function () { k.applyTheme(); k.render(true); }); } }) : null,
           h("span", { class: "grow" }),
           h("button", { class: "btn danger", type: "button", text: "刪除", onclick: function () {
-            k.confirmBox("刪掉這張照片？", V.shared() ? "電腦和手機上的都會刪掉，沒有復原。你自己相簿裡的那一張不受影響。" : "這台裝置上的會刪掉，沒有復原。你自己相簿裡的那一張不受影響。", "刪除", function () {
+            k.confirmBox(it.f ? "刪掉這個會動的頭像？" : "刪掉這張照片？", V.shared() && !it.f ? "電腦和手機上的都會刪掉，沒有復原。你自己相簿裡的那一張不受影響。" : "這台裝置上的會刪掉，沒有復原。你自己相簿裡的那一張不受影響。", "刪除", function () {
               delete faces[id]; delete soft[id];
               A.remove(id).then(function () {
                 if (!A.pool(A.book, "bg").length) S.setPref("bg", "");
@@ -282,19 +312,79 @@
           } })));
       });
     };
+    function zoomer(p, frames, name, api) {
+      var r = h("input", { type: "range", min: "100", max: "300", value: String(p[2]), "aria-label": name });
+      r.addEventListener("input", function () { p[2] = +r.value; api.dirty(); frames.forEach(function (x) { x.paint(); }); });
+      return h("label", { class: "fade" }, "原大", r, "放大");
+    }
+    /** 影片、動圖：選從第幾秒開始、放哪個位置，做成會動的頭像。關掉小視窗就不做了。→ 放好了嗎 */
+    function trim(file, kind, name) {
+      return new Promise(function (done) {
+        var url = root.URL.createObjectURL(file), from = 0, pos = A.MID.slice(), el = null, long = 0, over = false, dlg = null, gone = 0;
+        function end(ok) { if (over) return; over = true; root.clearInterval(gone); if (el && el.pause) { el.pause(); el.removeAttribute("src"); el.load(); } root.URL.revokeObjectURL(url); done(ok); }
+        function sec(ms) { return (Math.round(ms / 100) / 10).toFixed(1); }
+        function show(api, box, acts) {
+          var many = [], len = Math.min(M.MAX, long), say = h("p", { class: "hint", role: "status" });
+          pos[1] = 50;
+          many.push(frame(el, pos, 1, true, "拖一拖調位置", function () { api.dirty(); many[0].paint(); }));
+          box.textContent = "";
+          add(box, [h("div", { class: "frames" }, many[0].el), zoomer(pos, many, "頭像放大", api)]);
+          function tell() { say.textContent = long > M.MAX && el.long ? "用第 " + sec(from) + " 到 " + sec(from + len) + " 秒" : long > M.MAX ? "只用前 10 秒" : "整段 " + sec(long) + " 秒"; }
+          if (el.long && long > M.MAX) {
+            var r = h("input", { type: "range", min: "0", max: String(Math.floor(long - M.MAX)), step: "100", value: "0", "aria-label": "從第幾秒開始" });
+            r.addEventListener("input", function () { from = +r.value; api.dirty(); el.currentTime = from / 1000; tell(); });
+            add(box, h("label", { class: "fade" }, "開頭", r, "後面"));
+          }
+          if (el.long) { el.addEventListener("timeupdate", function () { if (!el.paused && (el.currentTime * 1000 > from + len || el.currentTime * 1000 < from - 300)) el.currentTime = from / 1000; }); if (!V.still()) { var p = el.play(); if (p && p.catch) p.catch(function () { /* 不給自動播放：看第一格也選得了 */ }); } }
+          tell();
+          add(box, [say, h("p", { class: "hint", text: "聲音和拍攝地點不會存。會動的頭像只留在這台裝置。" })]);
+          var ok = h("button", { class: "btn primary", type: "button", text: "做成頭像", onclick: function () {
+            api.dirty(); ok.disabled = true;
+            [].slice.call(box.querySelectorAll("input")).forEach(function (x) { x.disabled = true; });
+            box.classList.add("making");
+            if (el.pause) el.pause();
+            M.make(kind.gif || el, { from: from, dur: len, pos: pos, stop: function () { return over; }, step: function (i, n) { say.textContent = "正在做 " + i + "／" + n; } }).then(function (pic) {
+              if (over) return;
+              return A.put(pic, "av").then(function () { end(true); k.closeDialog(); });
+            }).catch(function (e) { if (over) return; say.textContent = (e && e.message) || "這一個做不了"; ok.disabled = false; box.classList.remove("making"); [].slice.call(box.querySelectorAll("input")).forEach(function (x) { x.disabled = false; }); });
+          } });
+          acts.insertBefore(ok, acts.firstChild);
+        }
+        dlg = k.openDialog(name, function (d, api) {
+          var box = h("div", { class: "trim" }, h("p", { class: "say", role: "status", text: "正在打開…" })), acts = h("div", { class: "acts" }, h("button", { class: "btn", type: "button", "data-first": true, text: "取消", onclick: k.closeDialog }));
+          add(d, [box, acts]);
+          (kind.gif ? Promise.resolve(h("img", { alt: "", src: url, draggable: "false" })) : M.open(url)).then(function (x) { if (over) return; el = x; long = kind.gif ? kind.gif.dur : x.long; show(api, box, acts); }, function (e) { box.firstChild.textContent = (e && e.message) || "這一個打不開"; });
+        });
+        gone = root.setInterval(function () { if (!doc.contains(dlg)) end(false); }, 250);      // 關掉了（取消、點外面、往回滑）
+      });
+    }
+
     V.shared = function () { return k.shared(); };             // 和電腦（配對過的手機）共用
 
     // ---------------------------------------------------------- 設定
     function pickFiles(as) {
-      var input = h("input", { type: "file", accept: "image/*", multiple: true, hidden: true, "aria-label": as === "bg" ? "選背景照片" : "選頭像照片", "data-pick": as });
-      input.addEventListener("change", function () { var l = [].slice.call(input.files || []); input.value = ""; if (l.length) take(l, as); });
+      var input = h("input", { type: "file", accept: as === "bg" ? "image/*" : "image/*,video/*", multiple: true, hidden: true, "aria-label": as === "bg" ? "選背景照片" : "選頭像照片", "data-pick": as });
+      input.addEventListener("change", function () { var l = [].slice.call(input.files || []); input.value = ""; if (l.length) (as === "av" ? sort(l) : take(l, as)); });
       return input;
+    }
+    /** 選了頭像：一般的照片照舊；會動的一個一個問要用哪一段。 */
+    function sort(files) {
+      var still = [], move = [], why = "", made = 0, none = !V.has();
+      A.each(files, function (f) { return M.look(f).then(function (kind) { if (kind) move.push([f, kind]); else still.push(f); }, function (e) { why = (e && e.message) || "這個檔不能用"; }); }).then(function () {
+        return still.length ? take(still, "av") : null;
+      }).then(function () {
+        return A.each(move, function (x, i) { return trim(x[0], x[1], "會動的頭像" + (move.length > 1 ? "（" + (move.indexOf(x) + 1) + "／" + move.length + "）" : "")).then(function (ok) { if (ok) made++; }); });
+      }).then(function () {
+        if (made && none && S.getPref("tone", "") === "") S.setPref("tone", "pic");
+        if (made) { k.applyTheme(); k.render(true); k.toast(made + " 個會動的頭像放好了" + (V.still() ? "。現在設成不要動，只會看到第一格" : "")); }
+        else if (why) k.toast(why, "", null, 6000);
+      });
     }
     function take(files, as) {
       var n = 0, wrong = 0, why = "", none = !V.has();
       busy = "放進來 0／" + files.length;
       k.render(true);
-      A.each(files, function (f) {
+      return A.each(files, function (f) {
         return A.add(f, as).then(null, function (e) { wrong++; why = (e && e.message) || "這張不能用"; }).then(function () {
           n++; busy = "放進來 " + n + "／" + files.length;
           var el = doc.querySelector(".album-busy"); if (el) el.textContent = busy;
@@ -309,8 +399,8 @@
     }
     var eye = null;
     function thumb(id, fn, on) {
-      var it = A.book[id], img = h("img", { alt: "", "data-art": id }), b = h("button", { class: "cell", type: "button", "data-cell": id, "aria-pressed": on === undefined ? null : on ? "true" : "false", "aria-label": "照片" + (it.bg ? "，背景" : "") + (it.av ? "，頭像" : "") + (!it.bg && !it.av ? "，先收著" : ""), onclick: fn }, img,
-        h("span", { class: "as", text: (it.bg ? "背景" : "") + (it.bg && it.av ? "・" : "") + (it.av ? "頭像" : "") || "收著" }));
+      var it = A.book[id], img = h("img", { alt: "", "data-art": id }), b = h("button", { class: "cell", type: "button", "data-cell": id, "aria-pressed": on === undefined ? null : on ? "true" : "false", "aria-label": "照片" + (it.bg ? "，背景" : "") + (it.av ? "，頭像" : "") + (!it.bg && !it.av ? "，先收著" : "") + (it.f ? "，會動" : ""), onclick: fn }, img,
+        h("span", { class: "as", text: ((it.bg ? "背景" : "") + (it.bg && it.av ? "・" : "") + (it.av ? "頭像" : "") || "收著") + (it.f ? "・會動" : "") }));
       if (it.m) b.style.background = it.m.t;
       if (!eye && root.IntersectionObserver) eye = new root.IntersectionObserver(function (l) { l.forEach(function (e) { if (e.isIntersecting) { eye.unobserve(e.target); load(e.target); } }); }, { rootMargin: "200px" });
       if (eye) eye.observe(img); else load(img);
@@ -342,7 +432,7 @@
     var all = false;
     V.row = function () {
       var ids = A.photos(A.book).map(function (o) { return o.id; }), nb = A.pool(A.book, "bg").length, na = A.pool(A.book, "av").length, fb = pickFiles("bg"), fa = pickFiles("av"), s = A.set(), on = V.on(), box = h("div", { class: "set", id: "album" }, h("h2", { text: "背景和頭像" }));
-      add(box, h("p", { text: ids.length ? "背景 " + nb + " 張、頭像 " + na + " 張。點照片可以調位置、換用途、刪掉。" : "放幾張自己的照片：背景在每一頁後面，頭像在標題旁邊。放好幾張就每天自己換，同一天每一頁都不一樣。" }));
+      add(box, h("p", { text: ids.length ? "背景 " + nb + " 張、頭像 " + na + " 張。點照片可以調位置、換用途、刪掉。" : "放幾張自己的照片：背景在每一頁後面，頭像在標題旁邊，影片和動圖也可以。放好幾張就每天自己換，同一天每一頁都不一樣。" }));
       add(box, h("div", { class: "row-line" }, h("button", { class: "btn" + (ids.length ? "" : " primary"), type: "button", text: "加背景", onclick: function () { fb.click(); } }), h("button", { class: "btn", type: "button", text: "加頭像", onclick: function () { fa.click(); } }),
         ids.length ? h("button", { class: "btn", type: "button", "data-peek": "1", text: "欣賞照片", onclick: function () { V.peek("bg"); } }) : null, busy ? h("span", { class: "album-busy", role: "status", text: busy }) : null, fb, fa));
       if (ids.length) {
@@ -365,13 +455,15 @@
         }
       }
       if (na) add(box, k.pickRow("頭像大小", SIZE.map(function (x) { return [x[0], x[1]]; }), S.getPref("pic-av", ""), function (v) { S.setPref("pic-av", v); }));
+      if (na && !reduced && A.pool(A.book, "av").some(isFilm)) add(box, k.pickRow("會動的頭像", [["", "動"], ["1", "停在第一格"]], S.getPref("pic-still", ""), function (v) { S.setPref("pic-still", v); faces = {}; k.render(true); }));
       add(box, h("p", { class: "hint", text: V.where() }));
       return box;
     };
-    V.where = function () {
+    V.where = function () { return where() + (V.shared() && A.photos(A.book).some(function (o) { return o.f; }) ? "會動的頭像不共用，只在這台。" : ""); };
+    function where() {
       if (V.shared()) return (S.mode === "pc" ? "照片存在這台電腦的 Daybook 資料夾；配對過的手機每天只拿今天要用的那幾張" : "和電腦共用：原圖在電腦，這支手機每天只下載今天要用的（現在有 " + Object.keys(A.here).length + " 張）。沒網路也看得到今天的") + "，只走你自己的 Tailscale，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
       return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
-    };
+    }
 
     /** 以前那一張背景（v0.50.0 以前）搬進圖片庫；搬好了才把原本那個檔拿掉。 */
     function move() {

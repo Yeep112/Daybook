@@ -30,7 +30,7 @@ import threading
 import time
 from urllib.parse import parse_qs, unquote, urlsplit
 
-from . import autostart, files, paths, server, tailnet, tallomi
+from . import album, autostart, files, paths, server, tailnet, tallomi
 from .store import clean, made_apart, newer, spare, spare_id, tick_merge, ver, words
 
 PORT = 48788
@@ -289,7 +289,8 @@ class PhoneHandler(server.Handler):
             if not self._device():
                 return self._json({"error": "pair"}, 403)
             q = parse_qs(url.query)
-            return self._file(self.st.album.path((q.get("id") or [""])[0], bool(q.get("s"))))
+            pid = (q.get("id") or [""])[0]
+            return self._file("" if (self.st.album.book.get(pid) or {}).get("f") else self.st.album.path(pid, bool(q.get("s"))))      # 會動的不給
         if path == "/sync/file":
             if not self._device():
                 return self._json({"error": "pair"}, 403)
@@ -339,10 +340,10 @@ class PhoneHandler(server.Handler):
                 return self._json(self.phone.sync(body))
             if path == "/sync/art":
                 al, rev = self.st.album, body.get("rev")
-                al.put(body.get("items"))
+                al.put(album.shared(body.get("items")))
                 same = body.get("epoch") == al.epoch and isinstance(rev, int) and 0 < rev <= al.rev
                 ids = [i for i in (body.get("ids") if isinstance(body.get("ids"), list) else [])[:1000] if isinstance(i, str)]
-                return self._json({"epoch": al.epoch, "rev": al.rev, "items": al.items(rev if same else 0), "have": al.sizes(ids)})
+                return self._json({"epoch": al.epoch, "rev": al.rev, "items": album.shared(al.items(rev if same else 0)), "have": al.sizes(ids)})
             if path == "/sync/art-pic":
                 ok = self.st.album.put_pic(body.get("id"), base64.b64decode(body.get("full") or "", validate=True), base64.b64decode(body.get("thumb") or "", validate=True))
                 return self._json({}) if ok else self._json({"error": "pic", "say": "這張照片電腦沒有收下。"}, 400)
