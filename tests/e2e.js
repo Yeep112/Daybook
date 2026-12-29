@@ -1521,6 +1521,208 @@ async function albumFlow(kind, browser, base) {
   }
 }
 
+/** v0.55.0：欣賞背景在每一頁都按得到、橫的照片看得到整張、狀態列跟著照片；「今天」自己選哪幾塊；設定頁的目錄。 */
+async function dayFlow(kind, browser, base) {
+  for (const [w, h, touch, look, theme] of [[402, 812, true, "gem", "light"], [320, 640, true, "gem", "dark"], [390, 844, true, "cute", "light"], [1280, 860, false, "book", "light"], [1280, 860, false, "gem", "light"]]) {
+    const label = kind + " 今天自己排（" + w + "、" + look + "、" + theme + "）", problems = [], gem = look === "gem", tall = h > w;
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, colorScheme: theme, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate((l) => { DaybookStore.setPref("look", l); DaybookStore.setPref("started", "1"); DaybookStore.setPref("use", "lab"); }, look);
+    await goto(page, base, "#/settings");
+
+    // 橫的照片：左邊紅、右邊藍，最上面一條紫
+    const pic = Buffer.from(await page.evaluate(() => new Promise((r) => { const c = document.createElement("canvas"); c.width = 1600; c.height = 900; const g = c.getContext("2d"); g.fillStyle = "#c04040"; g.fillRect(0, 0, 800, 900); g.fillStyle = "#4060c0"; g.fillRect(800, 0, 800, 900); g.fillStyle = "#9080a8"; g.fillRect(0, 0, 1600, 120); c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/jpeg", .92); })), "base64");
+    await page.setInputFiles('[data-pick="all"]', [{ name: "a.jpg", mimeType: "image/jpeg", buffer: pic }]);
+    await until(page, () => document.querySelector("#bg .bg-pic img:not(.fill)") && !document.querySelector(".gather[aria-disabled]"));
+    await until(page, (t) => document.querySelector("#bg .bg-pic").classList.contains("whole") === t && (!t || document.querySelector("#bg .fill")), tall);
+    if (tall) {
+      const r = await page.evaluate(() => { const i = document.querySelector("#bg .bg-pic img:not(.fill)"), b = i.getBoundingClientRect(); return { top: b.top, w: b.width, part: b.height / innerHeight, see: Math.min(1, (b.width / b.height) / (i.naturalWidth / i.naturalHeight)) }; });
+      ok(label + "：橫的照片整張在最上面，左右最多裁一點", r.top === 0 && r.w === w && r.part >= .35 && r.part <= .61 && r.see > .7, r);
+    }
+    const near = await page.evaluate(() => { const v = getComputedStyle(document.documentElement).backgroundColor.match(/\d+/g).map(Number), m = document.querySelector('meta[name="theme-color"]').content; return [v, "#" + v.map((x) => ("0" + x.toString(16)).slice(-2)).join("") === m, getComputedStyle(document.body).backgroundColor]; });
+    ok(label + "：狀態列後面是照片上緣的顏色，不是頁面的底色", near[1] && near[2] === "rgba(0, 0, 0, 0)" && near[0][2] > near[0][0] && near[0][0] > near[0][1], near);
+
+    // 每一頁右上角都有「欣賞背景」，不會壓到別的
+    for (const hash of ["#/day", "#/todos", "#/lit", "#/samples", "#/book", "#/settings"]) {
+      await goto(page, base, hash);
+      const bad = await page.evaluate(() => {
+        const b = document.querySelector(".sheet-head > .peek-btn");
+        if (!b) return "沒有按鈕";
+        const a = b.getBoundingClientRect(), hit = (x) => { const g = document.createRange(); g.selectNodeContents(x); const r = x.matches("button, a") ? x.getBoundingClientRect() : g.getBoundingClientRect(); return r.width && a.left < r.right && a.right > r.left && a.top < r.bottom && a.bottom > r.top; };
+        if (a.left < 0 || a.right > innerWidth || a.top < 0 || a.width < 36) return "跑到外面或太小 " + JSON.stringify(a);
+        if (document.elementFromPoint((a.left + a.right) / 2, (a.top + a.bottom) / 2).closest("button") !== b) return "被別的蓋住，按不到";
+        const over = [...document.querySelectorAll(".sheet-head button:not(.head-art), .sheet-head a, .sheet-head h1, .sheet-head .subtitle, .sheet-head .date-sub")].filter((x) => x !== b && !x.contains(b) && hit(x)).map((x) => x.className + x.textContent.slice(0, 8));
+        return over.length ? "壓到 " + over : "";
+      });
+      eq(label + "：" + hash + " 的欣賞按鈕", bad, "");
+    }
+    await goto(page, base, "#/day");
+    eq(label + "：今天沒有超出畫面", await overflow(page), []);
+    if (gem && touch) ok(label + "：最上面沒有一大塊空的", await page.evaluate(() => document.querySelector(".sheet-head").offsetHeight <= 190));
+    await page.waitForTimeout(350); await shot(page, kind + "-今天-照片-" + w + "-" + look);
+    await page.click(".sheet-head > .peek-btn");
+    await until(page, () => { const i = document.querySelector(".art-peek .whole"); return i && i.naturalWidth > 0 && getComputedStyle(i).visibility === "visible"; });
+    eq(label + "：欣賞：頁面藏起來、看得到整張", await page.evaluate(() => [getComputedStyle(document.querySelector(".shell")).visibility, document.querySelector(".art-peek .whole").classList.contains("all")]), ["hidden", tall]);
+    eq(label + "：只有一張、也沒換過，就不問要不要用", await page.locator('.art-peek .btn:has-text("用它")').count(), 0);
+    await shot(page, kind + "-欣賞背景-" + w + "-" + look);
+    await until(page, () => document.querySelector(".art-peek.peek-quiet") && +getComputedStyle(document.querySelector(".art-peek .foot")).opacity < .02);
+    eq(label + "：過幾秒只剩照片，照片沒有動到", await page.evaluate(() => { const r = document.querySelector(".art-peek").getBoundingClientRect(); return [r.top, r.left, r.width === innerWidth, r.height === innerHeight]; }), [0, 0, true, true]);
+    await page.mouse.click(w / 2, h / 2);
+    await until(page, () => !document.querySelector(".art-peek"));
+    ok(label + "：點一下就回來", await page.isVisible(".shell"));
+    if (tall) {
+      await page.setViewportSize({ width: h, height: w });
+      await until(page, () => !document.querySelector("#bg .bg-pic").classList.contains("whole"));
+      await page.setViewportSize({ width: w, height: h });
+      await until(page, () => document.querySelector("#bg .bg-pic").classList.contains("whole"));
+      ok(label + "：手機轉向會重新排", true);
+      await goto(page, base, "#/settings");
+      await page.click('#album .chip:has-text("鋪滿")');
+      await until(page, () => { const p = document.querySelector("#bg .bg-pic:last-child"); return p && !p.classList.contains("whole"); });
+      await page.click('#album .chip:text-is("看得到整張")');
+      await until(page, () => { const p = document.querySelector("#bg .bg-pic:last-child"); return p && p.classList.contains("whole"); });
+    }
+
+    for (const how of ["head", "soft", "page"]) {
+      await page.evaluate((v) => DaybookStore.setPref("pic-place", v), how);
+      await goto(page, base, "#/todos"); await goto(page, base, "#/day");
+      ok(label + "：背景放在「" + how + "」也有欣賞按鈕", await page.isVisible(".sheet-head > .peek-btn"));
+    }
+
+    // 設定頁的目錄
+    await goto(page, base, "#/settings");
+    const heads = await page.evaluate(() => [[...document.querySelectorAll(".set-index .chip")].length, [...document.querySelectorAll("#main .set > h2")].length]);
+    ok(label + "：目錄每一塊都有", heads[0] === heads[1] && heads[0] >= 7, heads);
+    await page.click('.set-index .chip:text-is("備份")');
+    await until(page, () => { const t = document.getElementById("backup").getBoundingClientRect().top, end = scrollY + innerHeight >= document.documentElement.scrollHeight - 2; return (t >= 0 && t < 60) || (end && t > 0 && t < innerHeight); });
+    ok(label + "：點「備份」就到備份", true);
+    await page.evaluate(() => scrollTo(0, 0));
+    eq(label + "：設定頁沒有超出畫面", await overflow(page), []);
+
+    // 「今天」要看哪幾塊
+    const parts = () => page.$$eval("#day-parts [data-part]", (l) => l.map((x) => (x.classList.contains("hide") ? "-" : "") + x.dataset.part));
+    eq(label + "：列出這個樣子有的幾塊", await parts(), gem ? touch ? ["sum", "quick", "line", "todo", "note", "back"] : ["sum", "line", "todo", "note", "back"] : ["line", "todo", "note", "back"]);
+    const order = () => page.evaluate(() => [...document.querySelectorAll("#main .deck .prog, #main .deck-quick, #main .rows .label h2, #main .rows .end")].filter((x) => x.offsetHeight).map((x) => x.matches(".prog") ? "圈" : x.matches(".deck-quick") ? "快捷" : x.matches(".end") ? "完" : x.textContent));
+    await goto(page, base, "#/day");
+    const first = await order();
+    eq(label + "：預設和以前一樣", first, (gem ? touch ? ["圈", "快捷"] : ["圈"] : []).concat(["待辦", "日誌", "完"]));
+    const y0 = await page.evaluate(() => document.querySelector('[data-keep="day-todo"]').getBoundingClientRect().top);
+    await goto(page, base, "#/settings");
+    if (gem) for (const id of touch ? ["sum", "quick"] : ["sum"]) await page.click('[data-part="' + id + '"] [data-go="on"]');
+    await page.click('[data-part="note"] [data-go="up"]');
+    ok(label + "：移了以後焦點還在同一塊", await page.evaluate(() => !!document.activeElement.closest('[data-part="note"]')));
+    await page.evaluate(() => document.getElementById("day-parts").scrollIntoView());
+    await page.waitForTimeout(150); await shot(page, kind + "-今天要看哪幾塊-" + w + "-" + look);
+    await goto(page, base, "#/day");
+    eq(label + "：收起來、換順序", await order(), ["日誌", "待辦", "完"]);
+    if (gem && touch) { const y1 = await page.evaluate(() => document.querySelector("#main .rows").getBoundingClientRect().top); ok(label + "：第一塊往上移了很多", y0 - y1 > 150, [y0, y1]); }
+    await page.reload(); await ready(page);
+    eq(label + "：重開還在", await order(), ["日誌", "待辦", "完"]);
+    await page.fill('[data-keep="day-todo"]', "自己編的一件事"); await page.press('[data-keep="day-todo"]', "Enter");
+    await until(page, () => /自己編的一件事/.test(document.getElementById("main").textContent));
+    // 寫到一半的日誌：收起來也要看得到；兩塊不能都收
+    await page.fill('[data-keep="day-note"]', "寫到一半");
+    await goto(page, base, "#/settings");
+    await page.click('[data-part="note"] [data-go="on"]');
+    await page.click('[data-part="todo"] [data-go="on"]');
+    ok(label + "：待辦和日誌至少留一個", /至少留一個/.test(await page.innerText("#toast")) && (await parts()).includes("todo") && (await parts()).includes("-note"), await parts());
+    await goto(page, base, "#/day");
+    eq(label + "：寫到一半的日誌不會不見", await page.inputValue('[data-keep="day-note"]'), "寫到一半");
+    await page.fill('[data-keep="day-note"]', "");
+    await goto(page, base, "#/todos"); await goto(page, base, "#/day");
+    eq(label + "：沒在寫就收起來", await order(), ["待辦", "完"]);
+    await goto(page, base, "#/settings");
+    await page.click('#day-parts .btn:text-is("排回原本的樣子")');
+    await goto(page, base, "#/day");
+    eq(label + "：排得回原本的樣子", await order(), first);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
+/** 放過的又放一次（v0.55.0，照 Tallomi）：認得出來、這一批問一次；覆蓋、再加一份、略過。 */
+async function againFlow(kind, browser, base) {
+  const PAL = [[230, 40, 40], [40, 90, 230], [40, 180, 70], [240, 200, 40]], anim = Buffer.from(gif(60, 60, PAL, [0, 1, 2].map((c) => ({ px: Array.from({ length: 3600 }, (_, i) => ((i % 60) >> 4) + c & 3), ms: 300 }))));
+  for (const [w, h, touch] of [[390, 844, true], [1280, 860, false]]) {
+    const label = kind + " 放過的又放一次（" + w + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: w, height: h }, hasTouch: touch, isMobile: touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate(() => { DaybookStore.setPref("look", "gem"); DaybookStore.setPref("started", "1"); });
+    await goto(page, base, "#/settings");
+    // 兩張不一樣的；第一張另外存一份小很多、畫質很差的（同一張照片從別的地方拿來）
+    const draw = (seed, width, q) => page.evaluate(([seed, width, q]) => new Promise((r) => {
+      const c = document.createElement("canvas"); c.width = width; c.height = width * 1.5; const g = c.getContext("2d"); g.scale(width / 100, width / 100);
+      g.fillStyle = seed ? "#d8c090" : "#90b0d8"; g.fillRect(0, 0, 100, 150); g.fillStyle = seed ? "#304050" : "#a04030"; g.beginPath(); g.arc(seed ? 70 : 30, seed ? 40 : 90, 28, 0, 7); g.fill(); g.fillStyle = "#f8f0e0"; g.fillRect(seed ? 8 : 55, 100, 30, 40);
+      c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/jpeg", q);
+    }), [seed, width, q]).then((b) => Buffer.from(b, "base64"));
+    const A1 = { name: "海邊.jpg", mimeType: "image/jpeg", buffer: await draw(0, 1000, .92) }, A2 = { name: "海邊（別人傳的）.jpg", mimeType: "image/jpeg", buffer: await draw(0, 300, .5) }, B = { name: "山.jpg", mimeType: "image/jpeg", buffer: await draw(1, 1000, .92) }, G = { name: "貓.gif", mimeType: "image/gif", buffer: anim };
+    const put = (l) => page.setInputFiles('[data-pick="all"]', l), idle = () => until(page, () => !document.querySelector(".gather[aria-disabled]") && !document.querySelector(".dialog")), book = () => page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).map((o) => ({ id: o.id, c: o.c, f: !!o.f, pos: o.pos, bg: o.bg, av: o.av, h: o.h || "" })));
+    const pressAsk = async (text) => { await page.waitForSelector(".dialog .again"); await page.click('.dialog .btn:text-is("' + text + '")'); await idle(); };
+    await put([A1, B, G]);
+    await idle();
+    let was = await book();
+    eq(label + "：三個都不一樣，不會問", was.map((o) => [o.f, o.bg, o.av]), [[false, 1, 0], [false, 1, 0], [true, 0, 1]]);
+    ok(label + "：影片、動圖記得是哪個檔；照片不多記東西；都不記檔名", was[2].h.length === 22 && !was[0].h && !/海邊|山|貓/.test(await page.evaluate(() => JSON.stringify(DaybookAlbum.book))));
+
+    // 同一批裡：一張新的、兩個放過的 → 只問一次，略過就什麼都不動
+    await put([A2, G]);
+    await page.waitForSelector(".dialog .again");
+    await until(page, () => [...document.querySelectorAll(".again img")].every((i) => i.naturalWidth > 0));
+    eq(label + "：畫質差、小很多的同一張也認得，一次問兩個", await page.evaluate(() => [document.querySelectorAll(".again figure").length, document.querySelector(".dialog h2").textContent]), [2, "這 2 個已經放過了"]);
+    eq(label + "：小視窗沒有超出畫面", await overflow(page), []);
+    await page.waitForTimeout(150); await shot(page, kind + "-放過了-" + w);
+    await pressAsk("略過");
+    eq(label + "：略過：一個都沒變", await book(), was);
+    ok(label + "：說略過幾個", /略過 2 個放過的/.test(await page.innerText("#toast")), await page.innerText("#toast"));
+
+    // 覆蓋：位置、用途、固定在哪一頁都照舊，舊的不在了
+    await page.evaluate((id) => DaybookAlbum.edit(id, "p", { pos: [10, 20, 150] }).then(() => DaybookAlbum.choose({ pages: { todos: id } })).then(() => DaybookAlbum.pickToday("bg", "day", id)), was[0].id);
+    await put([A2]);
+    await pressAsk("覆蓋原本的");
+    let now = await book();
+    ok(label + "：覆蓋：張數一樣，換成新的，位置照舊", now.length === 3 && now[0].id !== was[0].id && now[0].c === was[0].c && now[0].pos.join() === "10,20,150" && now[0].bg === 1 && now[0].av === 0 && now[1].id === was[1].id, now);
+    eq(label + "：覆蓋：固定的那一頁、今天選的也跟著換", await page.evaluate(() => [DaybookAlbum.set().pages.todos, DaybookAlbum.book.today.bg.day]), [now[0].id, now[0].id]);
+    ok(label + "：覆蓋：舊的檔不在了、新的打得開", await page.evaluate(([a, b]) => Promise.all([DaybookAlbum.blob(a), DaybookAlbum.blob(b)]).then((x) => !x[0] && !!x[1]), [was[0].id, now[0].id]));
+    ok(label + "：說覆蓋了", /覆蓋了 1 個/.test(await page.innerText("#toast")));
+    await put([G]);
+    await page.waitForSelector('.dialog h2:has-text("這個會動的頭像已經放過了")');
+    await pressAsk("覆蓋原本的");
+    now = await book();
+    ok(label + "：動圖也能覆蓋", now.length === 3 && now[2].f && now[2].id !== was[2].id && now[2].h === was[2].h, now);
+
+    // 以前放的動圖沒有記指紋：看第一格也認得
+    await page.evaluate((id) => DaybookAlbum.edit(id, "p", { h: "" }), now[2].id);
+    await put([G]);
+    await pressAsk("略過");
+    eq(label + "：沒有記指紋的舊動圖也認得", (await book()).length, 3);
+
+    // 再加一份；同一批裡選了兩次一樣的也會問
+    await put([B]);
+    await pressAsk("再加一份");
+    eq(label + "：再加一份", (await book()).length, 4);
+    await page.evaluate(() => DaybookAlbum.each(DaybookAlbum.photos(DaybookAlbum.book).map((o) => o.id), (id) => DaybookAlbum.remove(id)));
+    await put([A1, A2]);
+    await pressAsk("略過");
+    eq(label + "：刪掉以後可以再放；同一批裡重複的也問", (await book()).length, 1);
+    // 關掉小視窗＝略過
+    await put([A1]);
+    await page.waitForSelector(".dialog .again");
+    await page.keyboard.press("Escape");
+    await idle();
+    eq(label + "：關掉就是略過", (await book()).length, 1);
+    eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 /** 會動的頭像（v0.53.0）：動圖、影片 → 一格一格的圖。位置對、真的在動、看不到就停、減少動態時不動；聲音和原檔不留。 */
 async function filmFlow(kind, browser, base) {
   const PAL = [[230, 40, 40], [40, 90, 230], [40, 180, 70], [240, 200, 40]], anim = Buffer.from(gif(120, 80, PAL, [0, 1, 2, 3].map((c) => ({ px: new Array(9600).fill(c).map((v, i) => i % 120 < 20 ? (v + 1) % 4 : v), ms: 500 }))));
@@ -1656,6 +1858,7 @@ async function filmFlow(kind, browser, base) {
         const el = document.querySelector("#album .gather"), fire = (t) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
         fire("dragover"); const on = document.getElementById("album").classList.contains("over"); fire("drop"); return on;
       }, jpg.toString("base64"));
+      await page.click('.dialog .btn:text-is("再加一份")');      // 同一張放過了：會問（v0.55.0）
       await until(page, (n) => DaybookAlbum.photos(DaybookAlbum.book).length === n + 1 && !document.querySelector(".gather[aria-disabled]"), n);
       ok(label + "：拖進來的時候框會亮，放開就進來", over && !(await page.evaluate(() => document.getElementById("album").classList.contains("over"))));
     }
@@ -5606,6 +5809,8 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "back") { await backFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bell") { await bellFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "album") { await albumFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "day") { await dayFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "again") { await againFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "film") { await filmFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
@@ -5638,6 +5843,8 @@ async function talFlow(kind, browser) {
         await calFlow(kind, browser, base);
         await albumFlow(kind, browser, base);
         await filmFlow(kind, browser, base);
+        await againFlow(kind, browser, base);
+        await dayFlow(kind, browser, base);
         await barFlow(kind, browser, base);
         await listFlow(kind, browser, base);
         await countFlow(kind, browser, base);

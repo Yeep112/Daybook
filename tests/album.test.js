@@ -77,3 +77,33 @@ test("量照片：最暗、最亮去掉一點點極端的，上緣的顏色", ()
   px.set([0, 0, 0, 255], 4 * (w * 30)); px.set([255, 255, 255, 255], 4 * (w * 31));
   assert.deepEqual(A.measure(px, w), { d: 30, b: 220, t: "#c86432" });
 });
+
+test("橫的照片在直的畫面放整張；直的、方向一樣的照舊鋪滿（v0.55.0）", () => {
+  const phone = [402, 812], pc = [1280, 860];
+  assert.equal(A.whole(1920, 1080, ...phone), true); assert.equal(A.whole(1400, 1400, ...phone), true);
+  assert.equal(A.whole(1200, 1800, ...phone), false); assert.equal(A.whole(1080, 1920, ...phone), false); assert.equal(A.whole(1536, 2048, ...phone), false);
+  assert.equal(A.whole(1080, 1920, ...pc), false); assert.equal(A.whole(1920, 1080, ...pc), false); assert.equal(A.whole(0, 0, ...phone), false);
+});
+test("狀態列後面的顏色：淺色一定看得到黑字、深色一定看得到白字，而且兩種字都不會太差", () => {
+  const lum = (h) => { const c = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255).map((v) => v <= .03928 ? v / 12.92 : Math.pow((v + .055) / 1.055, 2.4)); return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]; };
+  for (const c of [[0, 0, 0], [16, 20, 34], [120, 10, 10], [130, 118, 154], [255, 255, 255], [240, 200, 60], [10, 30, 200]]) {
+    const light = A.edge(c, false), dark = A.edge(c, true);
+    assert.match(light, /^#[0-9a-f]{6}$/); assert.match(dark, /^#[0-9a-f]{6}$/);
+    assert.ok((lum(light) + .05) / .05 >= 4.5, "淺色＋黑字 " + c + " " + light);
+    assert.ok(1.05 / (lum(dark) + .05) >= 4.5, "深色＋白字 " + c + " " + dark);
+  }
+  assert.equal(A.edge([200, 190, 210], false), "#c8bed2", "本來就看得清楚的不要動");
+});
+test("很大的字要蓋的黑比較少", () => { const m = { d: 10, b: 240 }; assert.ok(A.shade(m, 3) < A.shade(m)); assert.equal(A.shade(m), A.shade(m, 4.5)); });
+
+test("同一張照片縮過、亮一點點還認得；不同的不會認錯", () => {
+  const pic = (fn) => { const px = new Uint8ClampedArray(9 * 8 * 4); for (let y = 0; y < 8; y++) for (let x = 0; x < 9; x++) { const c = fn(x, y); for (let i = 0; i < 3; i++) px[(y * 9 + x) * 4 + i] = c[i]; px[(y * 9 + x) * 4 + 3] = 255; } return A.looks(px); };
+  const one = (x, y) => [(x * 53 + y * 31) % 200 + 20, (x * 17 + y * 71) % 180 + 30, 90], a = pic(one);
+  assert.match(a, /^[0-9a-f]{22}$/);
+  assert.ok(A.alike(a, a));
+  assert.ok(A.alike(a, pic((x, y) => one(x, y).map((v) => v + 3))), "存過一次，亮一點點");
+  assert.ok(!A.alike(a, pic((x, y) => one(8 - x, y))), "左右相反是另一張");
+  assert.ok(!A.alike(a, pic((x, y) => { const c = one(x, y); return [c[0], c[1], 160]; })), "排得一樣、顏色不一樣");
+  assert.ok(!A.plain(a)); assert.ok(A.plain(pic(() => [0, 0, 0])) && A.plain(""), "全黑的開頭認不出是哪一支");
+  assert.ok(!A.alike(a, "") && !A.alike("", "") && !A.alike(undefined, a), "沒有就不算一樣");
+});

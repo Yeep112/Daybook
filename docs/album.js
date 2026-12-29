@@ -32,7 +32,7 @@
       o.pos = place(raw.pos); o.cut = place(raw.cut);
       var m = raw.m;
       if (m && typeof m === "object") o.m = { d: int(m.d, 0, 255, 0), b: int(m.b, 0, 255, 255), t: /^#[0-9a-f]{6}$/.test(m.t) ? m.t : "#808080", h: int(m.h, 0, 359, 0), s: int(m.s, 0, 100, 0) };
-      if (A.film(raw.f)) { o.f = [raw.f[0], raw.f[1]]; o.bg = 0; }      // 會動的（v0.53.0）：[幾格, 一格幾毫秒]，只當頭像
+      if (A.film(raw.f)) { o.f = [raw.f[0], raw.f[1]]; o.bg = 0; if (typeof raw.h === "string" && /^[0-9a-f]{22}$/.test(raw.h)) o.h = raw.h; }      // 會動的（v0.53.0）：[幾格, 一格幾毫秒]，只當頭像
       return o;
     }
     if (raw.k === "s" && raw.id === "set") {
@@ -141,12 +141,39 @@
     }
     return 1;
   };
-  /** 照片上直接放白字：要蓋多黑（0–1）。 */
-  A.shade = function (m) {
+  /** 照片上直接放白字：要蓋多黑（0–1）。need：小字 4.5、很大的字 3。 */
+  A.shade = function (m, need) {
     var v = m ? m.b : 255, a;
-    for (a = .2; a < .9; a += .02) if (ratio([255, 255, 255], [10, 14, 24].map(function (c) { return c * a + v * (1 - a); })) >= 4.5) break;
+    for (a = .2; a < .9; a += .02) if (ratio([255, 255, 255], [10, 14, 24].map(function (c) { return c * a + v * (1 - a); })) >= (need || 4.5)) break;
     return Math.round(a * 100) / 100;
   };
+  /** 直的畫面放橫的照片：鋪滿會裁掉四成以上、又放大到糊掉（使用者 2026-12-29 的手機）→ 改成整張放在最上面。iw, ih 照片；sw, sh 畫面。 */
+  A.whole = function (iw, ih, sw, sh) { return sh > sw && iw > 0 && ih > 0 && (sw / sh) / (iw / ih) < .6; };
+  /** 狀態列（時鐘、電量）後面的顏色：照片上緣的顏色，調到黑字、白字都還看得到（iPhone 用哪一種字不是我們決定的）。淺色只會調亮、深色只會調暗。 */
+  A.edge = function (c, dark) {
+    var to = dark ? 0 : 255, t = 0, v = c;
+    while (t < 1 && (dark ? lum(v) > .18 : lum(v) < .18)) { t += .04; v = c.map(function (x) { return Math.round(x + (to - x) * t); }); }
+    return "#" + v.map(function (x) { return ("0" + Math.max(0, Math.min(255, Math.round(x))).toString(16)).slice(-2); }).join("");
+  };
+  /** 「看起來像什麼」：9×8 的小圖（RGBA）→ 22 個字（64 格左右誰比較亮＋平均顏色）。同一張照片縮過、重存過還是差不多。只在比對時算，不存、不傳。 */
+  A.looks = function (px) {
+    function l(x, y) { var i = (y * 9 + x) * 4; return .299 * px[i] + .587 * px[i + 1] + .114 * px[i + 2]; }
+    function hex(v) { return ("0" + v.toString(16)).slice(-2); }
+    var out = "", avg = [0, 0, 0], x, y, b, i;
+    for (y = 0; y < 8; y++) { for (b = 0, x = 0; x < 8; x++) b = b << 1 | (l(x, y) > l(x + 1, y) + 2 ? 1 : 0); out += hex(b); }      // 差不到 2 的當一樣亮：天空、白牆才不會因為重存過就跳來跳去
+    for (i = 0; i < 288; i++) if (i % 4 < 3) avg[i % 4] += px[i] / 72;
+    return out + avg.map(function (v) { return hex(Math.round(v)); }).join("");
+  };
+  /** 兩張是不是同一張：64 格最多差 3 格，平均顏色每一色最多差 10（和 Tallomi 一樣）。 */
+  A.alike = function (a, b) {
+    var n = 0, i, x;
+    if (!a || !b || a.length !== 22 || b.length !== 22) return false;
+    for (i = 16; i < 22; i += 2) if (Math.abs(parseInt(a.substr(i, 2), 16) - parseInt(b.substr(i, 2), 16)) > 10) return false;
+    for (i = 0; i < 16; i += 2) for (x = parseInt(a.substr(i, 2), 16) ^ parseInt(b.substr(i, 2), 16); x; x >>= 1) n += x & 1;
+    return n <= 3;
+  };
+  /** 幾乎一片同色（影片從全黑開始）：看不出是哪一支，不能拿來認。 */
+  A.plain = function (a) { var n = 0, i, x; for (i = 0; i < 16; i += 2) for (x = parseInt(a.substr(i, 2), 16); x; x >>= 1) n += x & 1; return !(n > 5); };
   /** 48×48 的小圖（RGBA）→ { d 最暗, b 最亮, t 上緣的顏色 }（各去掉 3% 極端的點）。 */
   A.measure = function (px, w) {
     var g = [], top = [0, 0, 0], n = 0, i, k;
@@ -247,7 +274,16 @@
   A.put = function (pic, as) {
     if (A.photos(A.book).length >= A.MAX) return Promise.reject(new Error("最多放 " + A.MAX + " 張"));
     pic.id = C.newId();
-    return A.store(pic).then(function () { return A.edit(pic.id, "p", { c: Date.now(), bg: as === "av" ? 0 : 1, av: as === "bg" ? 0 : 1, m: pic.m, f: pic.f }); }).then(function () { return pic.id; });
+    return A.store(pic).then(function () { return A.edit(pic.id, "p", { c: Date.now(), bg: as === "av" ? 0 : 1, av: as === "bg" ? 0 : 1, m: pic.m, f: pic.f, h: pic.h }); }).then(function () { return pic.id; });
+  };
+  /** 覆蓋：剛放好的 now 換到 old 的位置，用途、位置、固定在哪一頁、今天選的都照舊，old 刪掉。 */
+  A.swap = function (old, now) {
+    var o = A.book[old], s = set(A.book), t = A.book.today;
+    if (old === now || !has(A.book, old) || !has(A.book, now)) return Promise.resolve();
+    function to(map) { var out = {}, x; for (x in map) out[x] = map[x] === old ? now : map[x]; return out; }
+    return A.edit(now, "p", { c: o.c, bg: o.bg, av: o.av, pos: o.pos, cut: o.cut }).then(function () {
+      if (s.one === old || s.avone === old || Object.keys(s.pages).some(function (p) { return s.pages[p] === old; })) return A.choose({ one: s.one === old ? now : s.one, avone: s.avone === old ? now : s.avone, pages: to(s.pages) });
+    }).then(function () { if (t) return A.edit("today", "d", { bg: to(t.bg), av: to(t.av) }); }).then(function () { return A.remove(old); });
   };
   function row(id) { return tx("readonly", function (o) { return o.get(id); }).catch(function () { return null; }); }
   /** → 照片（Blob）或 null。大的不在手機上就向電腦拿；拿不到回 null。 */

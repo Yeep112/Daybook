@@ -145,6 +145,26 @@
       v.currentTime = sec;
     });
   }
+  /** 同一個檔再放一次要認得：大小＋開頭和結尾各 256 KB 的指紋（22 個字）。算不出來回空的。 */
+  M.mark = function (file) {
+    var K = 262144, sub = root.crypto && root.crypto.subtle;
+    if (!sub) return Promise.resolve("");
+    return Promise.all([file.slice(0, K).arrayBuffer(), file.slice(Math.max(0, file.size - K)).arrayBuffer()]).then(function (b) {
+      var a = new Uint8Array(b[0]), z = new Uint8Array(b[1]), size = ("0000000000000000" + file.size).slice(-16), all = new Uint8Array(16 + a.length + z.length), i;
+      for (i = 0; i < 16; i++) all[i] = size.charCodeAt(i);
+      all.set(a, 16); all.set(z, 16 + a.length);
+      return sub.digest("SHA-256", all);
+    }).then(function (d) { return [].map.call(new Uint8Array(d), function (v) { return ("0" + v.toString(16)).slice(-2); }).join("").slice(0, 22); }).catch(function () { return ""; });
+  };
+  /** 第一格長什麼樣子（還沒做就先看一眼，和以前放過的比）。→ canvas */
+  M.still = function (src, o) {
+    var one = board(480, 480), video = !src.frames, w = video ? src.videoWidth : src.w, h = video ? src.videoHeight : src.h, r = M.crop(w, h, o.pos), full, id;
+    if (video) return seek(src, (o.from + o.dur / M.plan(o.dur).n / 2) / 1000).then(function () { one.g.drawImage(src, r[0], r[1], r[2], r[2], 0, 0, 480, 480); return one.c; });
+    full = board(w, h); id = full.g.createImageData(w, h);
+    M.play(src, 1, function (px) { id.data.set(px); full.g.clearRect(0, 0, w, h); full.g.putImageData(id, 0, 0); });
+    one.g.drawImage(full.c, r[0], r[1], r[2], r[2], 0, 0, 480, 480);
+    return Promise.resolve(one.c);
+  };
   /** 做成格子圖。src：<video> 或 M.gif 的結果；o：{ from（毫秒）, dur, pos, step(第幾格, 共幾格), stop() }
    *  → { full, thumb, m, f: [幾格, 一格幾毫秒] }（full 是格子圖、thumb 是第一格） */
   M.make = function (src, o) {

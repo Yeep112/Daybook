@@ -729,10 +729,15 @@ html.kb-open .draw { bottom: var(--kb, 0px); }
 
 /* 背景的照片：照片自己一層，字放在半透明的卡片上。--see 是卡片的底，多實由 albumview.js 照每張照片算（字對比都有 4.5） */
 .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; transform: translateZ(0); }
+.bg-pic { position: absolute; inset: 0; }
 .bg img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
-.bg img.come { animation: come .3s ease-out; }
+.bg-pic.come { animation: come .3s ease-out; }
+/* 橫的照片在直的畫面（v0.55.0）：整張在最上面，往下淡進同一張模糊的 */
+.bg-pic.whole img:not(.fill) { bottom: auto; height: auto; min-height: 36vh; max-height: 60vh; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
+@media (max-width: 759px) { .bg::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 72px; background: linear-gradient(180deg, var(--pic-top, transparent), transparent); } }      /* 狀態列後面是一塊單色：從它慢慢變成照片，才不會切一刀 */
 @keyframes come { from { opacity: 0; } }
-html.has-bg body, html.has-bg[data-look] body { background: var(--sheet); }
+html.has-bg { background: var(--pic-top, var(--sheet)); }
+html.has-bg body, html.has-bg[data-look] body { background: transparent; }
 html.has-bg :is(.sheet, .panel, .tip, .banner) { background: var(--see); }
 html.has-bg[data-look="cute"] body::before { display: none; }
 html.has-bg[data-theme="light"] { --ink-2: #36444d; --ink-3: #46555f; }      /* 底下透得到照片：小字深一級，卡片才能再透一點 */
@@ -742,7 +747,7 @@ html.has-bg[data-theme="dark"] { --ink-2: #c6d1d8; --ink-3: #adbbc4; }
 .sheet-head.pic { position: relative; overflow: hidden; min-height: 132px; align-items: flex-end; color: #fff; }
 .sheet-head.pic > .hero-art { position: absolute; inset: 0; overflow: hidden; }
 .pic > .hero-art::after { content: ""; position: absolute; inset: 0; background: linear-gradient(0deg, rgba(10, 14, 24, var(--shade, .58)) 0, rgba(10, 14, 24, var(--shade, .58)) 62%, rgba(10, 14, 24, .12)); }
-.pic > :not(.hero-art):not(.head-art):not(.gear-btn) { position: relative; }
+.pic > :not(.hero-art):not(.head-art):not(.gear-btn):not(.peek-btn) { position: relative; }
 .pic > .head-art { display: none; }
 .pic :is(.title, .subtitle, .date-num, .date-sub, .head-main, .pair a, .pair h1) { color: #fff; }
 .pic :is(.title, .date-num, .pair *) { background: none !important; }      /* 可愛風的螢光筆：在照片上會變成一條白的 */
@@ -761,6 +766,10 @@ html.has-bg[data-theme="dark"] { --ink-2: #c6d1d8; --ink-3: #adbbc4; }
 .film.film-stop .reel, .film.film-stop .reel img { animation-play-state: paused; }
 @keyframes film-y { to { transform: translateY(-100%); } }
 @keyframes film-x { to { transform: translateX(-100%); } }
+/* 欣賞背景（v0.55.0）：每一頁標題右上角。手機在設定的左邊 */
+.has-peek { position: relative; }
+.sheet-head.has-peek > .icon-btn.peek-btn { pointer-events: auto; position: absolute; right: 10px; top: 10px; z-index: 1; width: 40px; height: 40px; margin: 0; border-radius: 50%; }
+.sheet-head.has-peek:not(.pic):not(.with-gear) > .icon-btn.peek-btn { background: var(--sheet); box-shadow: 0 0 0 1px var(--rule); }
 .head-main > .av { position: absolute; left: 3px; top: 3px; }
 .has-av > .head-main { position: relative; padding-left: calc(var(--av) + 16px); min-height: calc(var(--av) + 6px); }
 .pic .av { box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 3px 12px rgba(0, 0, 0, .4); }
@@ -773,16 +782,37 @@ html.peeking :is(.shell, .fab, .toast, .timers) { visibility: hidden; }
 .art-peek { position: fixed; inset: 0; z-index: 70; overflow: hidden; background: #10161a; outline: none; touch-action: none; cursor: pointer; animation: come .2s ease-out; }
 .art-peek .whole { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .art-peek .whole.all { object-fit: contain; }
-.art-peek .whole:not([src]) { visibility: hidden; }
+.art-peek .whole:is(:not([src]), :not(.ready)) { visibility: hidden; }
 .art-peek .film-show { position: absolute; left: 50%; top: 44%; width: min(74vw, 52vh, 420px); aspect-ratio: 1; transform: translate(-50%, -50%); border-radius: 50%; overflow: hidden; box-shadow: 0 0 0 3px rgba(255, 255, 255, .9), 0 10px 40px rgba(0, 0, 0, .5); }
 .art-peek .av.big { position: absolute; left: 20px; top: calc(20px + env(safe-area-inset-top, 0px)); width: 84px; height: 84px; box-shadow: 0 0 0 2px rgba(255, 255, 255, .9), 0 4px 16px rgba(0, 0, 0, .45); }
-.art-peek .foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 44px 16px calc(18px + env(safe-area-inset-bottom, 0px)); background: linear-gradient(0deg, rgba(10, 14, 24, .82) 55%, rgba(10, 14, 24, 0)); }
-.art-peek .say { color: #fff; font-size: 14px; text-align: center; }
+.art-peek > .fill { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.art-peek :is(.foot, .av.big) { transition: opacity .5s; }
+.art-peek.peek-quiet :is(.foot, .av.big) { opacity: 0; pointer-events: none; }
+.art-peek .foot { position: absolute; left: 0; right: 0; bottom: 0; padding: 16px 16px calc(22px + env(safe-area-inset-bottom, 0px)); }
+.art-peek .say { width: max-content; max-width: 100%; margin: 0 auto; padding: 4px 14px; border-radius: 999px; background: rgba(10, 14, 24, .64); color: #fff; font-size: 14px; text-align: center; }
 .art-peek .bar { display: flex; flex-flow: row wrap; justify-content: center; gap: 8px; margin-top: 10px; font: inherit; }
-html .art-peek .foot .bar .btn { color: #fff; background: rgba(20, 24, 40, .55); border: 1px solid rgba(255, 255, 255, .45); box-shadow: none; }
+html .art-peek .foot .bar .btn { color: #fff; background: rgba(10, 14, 24, .64); border: 1px solid rgba(255, 255, 255, .45); box-shadow: none; text-shadow: none; }
 html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; border-color: #fff; }
 
 .pick-row > .chips + .row-line { margin-top: 10px; }
+/* 放過的又放一次（v0.55.0） */
+.again { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0 12px; }
+.again figure { width: 84px; margin: 0; }
+.again img { display: block; width: 84px; height: 84px; border-radius: 12px; object-fit: cover; background: var(--wash); }
+.again figcaption { margin-top: 4px; font-size: 12px; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* 設定頁的目錄、「今天」要看哪幾塊（v0.55.0） */
+.set-index { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 14px; }
+.set-index .chip { background: var(--sheet); }
+.set { scroll-margin-top: calc(12px + env(safe-area-inset-top, 0px)); }
+.set h2:focus { outline: none; }
+.day-parts { margin: 8px 0 4px; }
+.day-part { display: flex; align-items: center; gap: 8px; min-height: 52px; border-top: 1px solid var(--rule); }
+.day-part:first-child { border-top: 0; }
+.day-part .chip { flex: none; min-width: 74px; justify-content: center; }
+.day-part .nm { flex: 1 1 auto; min-width: 0; }
+.day-part.hide .nm { color: var(--ink-3); }
+.day-part .icon-btn { flex: none; width: 40px; }
+.day-part .icon-btn[disabled] { opacity: .3; }
 .set-row { flex-wrap: nowrap; margin-top: 8px; }
 .set-row .box-input { flex: 1 1 auto; min-width: 0; }
 
@@ -952,6 +982,7 @@ html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; borde
   .nav a[data-nav="settings"] { display: none; }
   .gear-btn { display: inline-flex; position: absolute; right: 8px; top: calc(4px + env(safe-area-inset-top, 0px)); }
   .with-gear { position: relative; }
+  .sheet-head.with-gear.has-peek > .icon-btn.peek-btn { right: 56px; top: calc(6px + env(safe-area-inset-top, 0px)); }
   .with-gear .head-tools { align-self: flex-end; margin-top: 42px; }
   .stage { padding-bottom: calc(var(--nav-h) + env(safe-area-inset-bottom, 0px) + 88px); }      /* 最後一列不會被「＋」蓋住 */
 }
@@ -1056,7 +1087,6 @@ html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; borde
   content: ""; position: fixed; inset: 0; z-index: -2; pointer-events: none; transform: translateZ(0);
   background: radial-gradient(80% 55% at 0% 0%, var(--g1), transparent), radial-gradient(75% 60% at 100% 28%, var(--g2), transparent), radial-gradient(95% 60% at 30% 100%, var(--g3), transparent), var(--paper);
 }
-html.has-bg[data-look="gem"] body { background: var(--paper); }
 [data-look="gem"] .sheet, html.has-bg[data-look="gem"] .sheet { background: transparent; }
 html.has-bg[data-look="gem"] :is(.panel, .tip, .banner) { background: var(--pane); }
 html.has-bg[data-look="gem"] .cards :is(.row:not(.sample):not(.tap):not(.page):not(.end), .row.fold, .blank) { border-radius: var(--r); background: var(--pane); }      /* 卡片外面的字不能直接放在照片上 */
@@ -1093,8 +1123,13 @@ html.has-bg[data-look="gem"] .cards :is(.row:not(.sample):not(.tap):not(.page):n
 .hero-art .moire { position: absolute; right: 0; top: 50%; width: 800px; height: 300px; max-width: none; transform: translateY(-50%); opacity: .85; -webkit-mask-image: linear-gradient(90deg, rgba(0, 0, 0, .12) 8%, #000 60%); mask-image: linear-gradient(90deg, rgba(0, 0, 0, .12) 8%, #000 60%); }
 .hero-pic { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; object-position: 50% 28%; }
 [data-look="gem"] .sheet-head.pic { border-color: transparent; background: #28323c; }
-[data-look="gem"] .hero.sheet-head.pic { min-height: 212px; background: #28323c; }
-[data-look="gem"] .hero.sheet-head.thru { background: transparent; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .3), var(--lift); }
+[data-look="gem"] .hero.sheet-head.pic { min-height: 188px; background: #28323c; }
+/* 「整頁」：最上面不放框，日期直接在照片上，後面一層左右到底、上下淡掉的影子 */
+[data-look="gem"] .hero.sheet-head.thru { min-height: 176px; overflow: visible; background: transparent; border-color: transparent; box-shadow: none; }
+[data-look="gem"] .hero.thru > .hero-art { overflow: visible; }
+[data-look="gem"] .hero.thru > .hero-art::after { inset: 0 -12px -26px; background: linear-gradient(180deg, transparent 0, rgba(10, 14, 24, var(--shade, .5)) 44%, rgba(10, 14, 24, var(--shade, .5)) 74%, transparent 100%); }
+.thru .date-sub { width: max-content; max-width: 100%; padding: 3px 12px 3px 4px; border-radius: 999px; background: rgba(10, 14, 24, .62); }
+.thru .date-num { text-shadow: 0 2px 14px rgba(10, 14, 24, .5); }
 [data-look="gem"] .hero > :not(.hero-art) { position: relative; }
 [data-look="gem"] .hero .date-num { font-size: 56px; font-weight: 700; letter-spacing: -.02em; }
 [data-look="gem"] .hero .date-sub { color: #fff; }
@@ -1182,6 +1217,7 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   .orb { width: 46px; height: 46px; padding: 12px; }
   [data-look="gem"] .hero .only-phone { display: none; }
   [data-look="gem"] .hero > .gear-btn { position: absolute; right: 16px; top: 14px; }
+  [data-look="gem"] .hero.sheet-head.has-peek > .icon-btn.peek-btn { right: 58px; top: 14px; width: 36px; height: 36px; }
   [data-look="gem"] .hero .head-tools { margin-top: 0; }
   :root[data-look="gem"] .nav {
     left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); padding: 0 4px; border: 1px solid var(--line); border-radius: 26px; background: var(--bar);
@@ -1199,6 +1235,8 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   [data-look="gem"] .sheet-head { padding: 20px 24px 18px; }
   [data-look="gem"] .sheet-head.hero { min-height: 168px; }
   [data-look="gem"] .hero.sheet-head.pic { min-height: 232px; }
+  [data-look="gem"] .hero.sheet-head.thru { min-height: 200px; }
+  [data-look="gem"] .hero.thru > .hero-art::after { inset: 0 -28px -26px; }
   [data-look="gem"] .hero .date-num { font-size: 68px; }
   [data-look="gem"] .nav { background: transparent; border-right: 0; }
   [data-look="gem"] .nav a { border-radius: 14px; }
@@ -1210,7 +1248,7 @@ html.on-deck .fab { transform: scale(.4); opacity: 0; pointer-events: none; }   
   .week .bars { gap: 8px; }
   .tube { max-width: 26px; }
   .uses { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .gems { display: none; }                       /* 電腦上輸入框、搜尋都已經在畫面上 */
+  .gems, .deck-quick { display: none; }          /* 電腦上輸入框、搜尋都已經在畫面上 */
   [data-look="gem"] .rows.cards { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
   .cover { height: 140px; }
 }
