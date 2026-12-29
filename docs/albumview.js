@@ -282,7 +282,8 @@
             add(body, [h("label", { class: "lab", text: "當背景時的位置（拖照片）" }), h("div", { class: "frames" }, both[0].el, both[1].el), zoom(f.pos, both, "背景放大")]);
           }
           if (it.f) {
-            add(body, [h("div", { class: "frames" }, h("figure", null, h("div", { class: "frame round" }, film(id)))), h("p", { class: "hint", text: "從哪裡開始、位置，放進來的時候就選好了。要換別的一段：再放一次那個檔，把這個刪掉。" })]);
+            add(body, [h("div", { class: "frames" }, h("figure", null, h("div", { class: "frame round" }, film(id)))), h("p", { class: "hint", text: src[id] ? "現在用的是中間、最前面十秒。" : "要換別的一段：再放一次那個檔，把這個刪掉。" }),
+              src[id] ? h("div", { class: "row-line" }, h("button", { class: "btn", type: "button", text: "換一段、調位置", onclick: function () { k.closeDialog(); again(id); } })) : null]);
           } else if (f.av) {
             var one = [], r2 = function () { api.dirty(); one[0].paint(); };
             one.push(frame(id, f.cut, 1, true, "頭像", r2));
@@ -317,7 +318,7 @@
       r.addEventListener("input", function () { p[2] = +r.value; api.dirty(); frames.forEach(function (x) { x.paint(); }); });
       return h("label", { class: "fade" }, "原大", r, "放大");
     }
-    /** 影片、動圖：選從第幾秒開始、放哪個位置，做成會動的頭像。關掉小視窗就不做了。→ 放好了嗎 */
+    /** 影片、動圖：選從第幾秒開始、放哪個位置，做成會動的頭像。關掉小視窗就不做了。→ 新的代號（沒做就是空的） */
     function trim(file, kind, name) {
       return new Promise(function (done) {
         var url = root.URL.createObjectURL(file), from = 0, pos = A.MID.slice(), el = null, long = 0, over = false, dlg = null, gone = 0;
@@ -345,7 +346,7 @@
             if (el.pause) el.pause();
             M.make(kind.gif || el, { from: from, dur: len, pos: pos, stop: function () { return over; }, step: function (i, n) { say.textContent = "正在做 " + i + "／" + n; } }).then(function (pic) {
               if (over) return;
-              return A.put(pic, "av").then(function () { end(true); k.closeDialog(); });
+              return A.put(pic, "av").then(function (id) { end(id); k.closeDialog(); });
             }).catch(function (e) { if (over) return; say.textContent = (e && e.message) || "這一個做不了"; ok.disabled = false; box.classList.remove("making"); [].slice.call(box.querySelectorAll("input")).forEach(function (x) { x.disabled = false; }); });
           } });
           acts.insertBefore(ok, acts.firstChild);
@@ -355,47 +356,71 @@
           add(d, [box, acts]);
           (kind.gif ? Promise.resolve(h("img", { alt: "", src: url, draggable: "false" })) : M.open(url)).then(function (x) { if (over) return; el = x; long = kind.gif ? kind.gif.dur : x.long; show(api, box, acts); }, function (e) { box.firstChild.textContent = (e && e.message) || "這一個打不開"; });
         });
-        gone = root.setInterval(function () { if (!doc.contains(dlg)) end(false); }, 250);      // 關掉了（取消、點外面、往回滑）
+        gone = root.setInterval(function () { if (!doc.contains(dlg)) end(""); }, 250);      // 關掉了（取消、點外面、往回滑）
       });
     }
 
     V.shared = function () { return k.shared(); };             // 和電腦（配對過的手機）共用
 
     // ---------------------------------------------------------- 設定
-    function pickFiles(as) {
-      var input = h("input", { type: "file", accept: as === "bg" ? "image/*" : "image/*,video/*", multiple: true, hidden: true, "aria-label": as === "bg" ? "選背景照片" : "選頭像照片", "data-pick": as });
-      input.addEventListener("change", function () { var l = [].slice.call(input.files || []); input.value = ""; if (l.length) (as === "av" ? sort(l) : take(l, as)); });
+    var src = {};                                              // 剛放的影片、動圖：這次打開期間記得那個檔，才能換一段（只在記憶體，不存）
+    function pickFiles() {
+      var input = h("input", { type: "file", accept: "image/*,video/*", multiple: true, hidden: true, "aria-label": "選照片、影片", "data-pick": "all" });
+      input.addEventListener("change", function () { var l = [].slice.call(input.files || []); input.value = ""; V.take(l); });
       return input;
     }
-    /** 選了頭像：一般的照片照舊；會動的一個一個問要用哪一段。 */
-    function sort(files) {
-      var still = [], move = [], why = "", made = 0, none = !V.has();
-      A.each(files, function (f) { return M.look(f).then(function (kind) { if (kind) move.push([f, kind]); else still.push(f); }, function (e) { why = (e && e.message) || "這個檔不能用"; }); }).then(function () {
-        return still.length ? take(still, "av") : null;
-      }).then(function () {
-        return A.each(move, function (x, i) { return trim(x[0], x[1], "會動的頭像" + (move.length > 1 ? "（" + (move.indexOf(x) + 1) + "／" + move.length + "）" : "")).then(function (ok) { if (ok) made++; }); });
-      }).then(function () {
-        if (made && none && S.getPref("tone", "") === "") S.setPref("tone", "pic");
-        if (made) { k.applyTheme(); k.render(true); k.toast(made + " 個會動的頭像放好了" + (V.still() ? "。現在設成不要動，只會看到第一格" : "")); }
-        else if (why) k.toast(why, "", null, 6000);
-      });
-    }
-    function take(files, as) {
-      var n = 0, wrong = 0, why = "", none = !V.has();
-      busy = "放進來 0／" + files.length;
+    function tellBusy(text) { busy = text; var el = doc.querySelector(".album-busy"); if (el) el.textContent = text; }
+    /** 只有一個地方放（v0.54.0）：照片當背景，影片、動圖當頭像，不用先選。影片先用中間、最前面十秒；做好以後可以換一段。 */
+    V.take = function (files) {
+      if (!files.length) return Promise.resolve();
+      if (busy) { k.toast("上一批還沒放好，等一下再放"); return Promise.resolve(); }
+      var n = 0, bg = 0, av = 0, wrong = 0, why = "", last = "", none = !V.has();
+      function at() { return "正在放第 " + Math.min(n + 1, files.length) + " 個，共 " + files.length + " 個"; }
+      busy = at();
       k.render(true);
       return A.each(files, function (f) {
-        return A.add(f, as).then(null, function (e) { wrong++; why = (e && e.message) || "這張不能用"; }).then(function () {
-          n++; busy = "放進來 " + n + "／" + files.length;
-          var el = doc.querySelector(".album-busy"); if (el) el.textContent = busy;
-        });
+        return M.look(f).then(function (kind) {
+          return kind ? film1(f, kind).then(function (id) { av++; last = id; }) : A.add(f, "bg").then(function () { bg++; });
+        }).then(null, function (e) { wrong++; why = (e && e.message) || "這個檔不能用"; }).then(function () { n++; tellBusy(at()); });
       }).then(function () {
         busy = "";
-        if (as === "bg" && wrong < files.length) S.setPref("bg", "1");
-        if (none && wrong < files.length) S.setPref("tone", "pic");
+        if (bg) S.setPref("bg", "1");
+        if (none && (bg || av) && S.getPref("tone", "") === "") S.setPref("tone", "pic");
         k.applyTheme(); k.render(true);
-        k.toast(wrong ? (files.length - wrong) + " 張放好了，" + wrong + " 張不行：" + why : files.length + " 張放好了" + (A.pool(A.book, as).length > 1 && A.set().how === "day" ? "，每天自己換" : ""), "", null, wrong ? 8000 : 4000);
+        var say = [bg ? bg + " 張當背景" : "", av ? av + " 個當頭像" : ""].filter(Boolean).join("、");
+        say = say ? say + "，放好了" : "";
+        if (av && !size()) say += "。頭像現在設成「不要」，到下面的「頭像大小」打開才看得到"; else if (av && V.still()) say += "。現在設成不要動，只看得到第一格";
+        if (wrong) say += (say ? "；" : "") + wrong + " 個不行：" + why;
+        k.toast(say, av === 1 ? "換一段" : "", function () { again(last); }, wrong || av ? 9000 : 4000);
       });
+    };
+    /** 影片、動圖 → 會動的頭像，不問。→ 代號 */
+    function film1(file, kind) {
+      var url = "", el = null, n0 = busy;
+      function done() { if (el) { el.pause(); el.removeAttribute("src"); el.load(); el.remove(); } if (url) root.URL.revokeObjectURL(url); }
+      function make(from, long) { return M.make(from, { from: 0, dur: Math.min(M.MAX, long), pos: [50, 50, 100], step: function (i, n) { tellBusy(n0 + "：影片正在做 " + i + "／" + n); } }); }
+      tellBusy(n0 + "：正在打開" + (kind.gif ? "動圖" : "影片"));
+      if (!kind.gif) url = root.URL.createObjectURL(file);
+      return (kind.gif ? make(kind.gif, kind.gif.dur) : M.open(url).then(function (v) {
+        el = v; v.className = "film-work";                     // 有的瀏覽器不在頁面裡就不解圖：放在角落、看不到
+        doc.body.appendChild(v);
+        return make(v, v.long);
+      })).then(function (pic) { return A.put(pic, "av"); }).then(function (id) { src[id] = file; done(); return id; }, function (e) { done(); throw e; });
+    }
+    /** 換一段、調位置：同一個檔重新選，做好了換掉原本那一個。 */
+    function again(id) {
+      var file = src[id];
+      if (!file || !A.book[id] || A.book[id].x) { k.toast("要換一段：再放一次那個檔"); return; }
+      M.look(file).then(function (kind) { return trim(file, kind, "換一段、調位置"); }).then(function (now) {
+        if (!now) return;
+        src[now] = file; delete src[id]; delete faces[id];
+        return A.remove(id).then(function () { k.applyTheme(); k.render(true); k.toast("換好了"); });
+      }).catch(function (e) { k.toast((e && e.message) || "這個檔打不開了，再放一次"); });
+    }
+    function space(empty) {
+      var input = pickFiles(), pc = S.mode === "pc" || !(root.matchMedia && root.matchMedia("(pointer: coarse)").matches);
+      return [h("button", { class: "gather" + (empty ? " first" : ""), type: "button", "data-keep": "album-add", "aria-disabled": busy ? "true" : null, onclick: function () { if (!busy) input.click(); } },
+        h("span", { class: "gather-pic" }, icon("photo")), h("span", { class: "gather-text" }, h("b", { text: "加照片、影片" }), h("span", { class: "album-busy", role: "status", text: busy || "可以一次選很多個" + (pc ? "，也可以拖進來" : "") }))), input];
     }
     var eye = null;
     function thumb(id, fn, on) {
@@ -431,10 +456,13 @@
     }
     var all = false;
     V.row = function () {
-      var ids = A.photos(A.book).map(function (o) { return o.id; }), nb = A.pool(A.book, "bg").length, na = A.pool(A.book, "av").length, fb = pickFiles("bg"), fa = pickFiles("av"), s = A.set(), on = V.on(), box = h("div", { class: "set", id: "album" }, h("h2", { text: "背景和頭像" }));
-      add(box, h("p", { text: ids.length ? "背景 " + nb + " 張、頭像 " + na + " 張。點照片可以調位置、換用途、刪掉。" : "放幾張自己的照片：背景在每一頁後面，頭像在標題旁邊，影片和動圖也可以。放好幾張就每天自己換，同一天每一頁都不一樣。" }));
-      add(box, h("div", { class: "row-line" }, h("button", { class: "btn" + (ids.length ? "" : " primary"), type: "button", text: "加背景", onclick: function () { fb.click(); } }), h("button", { class: "btn", type: "button", text: "加頭像", onclick: function () { fa.click(); } }),
-        ids.length ? h("button", { class: "btn", type: "button", "data-peek": "1", text: "欣賞照片", onclick: function () { V.peek("bg"); } }) : null, busy ? h("span", { class: "album-busy", role: "status", text: busy }) : null, fb, fa));
+      var ids = A.photos(A.book).map(function (o) { return o.id; }), nb = A.pool(A.book, "bg").length, na = A.pool(A.book, "av").length, s = A.set(), on = V.on(), box = h("div", { class: "set", id: "album" }, h("h2", { text: "背景和頭像" }));
+      add(box, h("p", { text: ids.length ? "背景 " + nb + " 張、頭像 " + na + " 個。點一下可以調位置、刪掉；照片想當頭像，也在那裡換。" : "放自己的照片和影片就好，會自己分：照片鋪在每一頁後面，影片和動圖變成標題旁邊會動的頭像。放好幾個就每天自己換，同一天每一頁都不一樣。" }));
+      add(box, space(!ids.length));
+      if (ids.length) add(box, h("div", { class: "row-line" }, h("button", { class: "btn", type: "button", "data-peek": "1", text: "欣賞照片", onclick: function () { V.peek("bg"); } })));
+      box.addEventListener("dragover", function (e) { if (e.dataTransfer && [].indexOf.call(e.dataTransfer.types || [], "Files") >= 0) { e.preventDefault(); box.classList.add("over"); } });
+      box.addEventListener("dragleave", function (e) { if (!box.contains(e.relatedTarget)) box.classList.remove("over"); });
+      box.addEventListener("drop", function (e) { var l = e.dataTransfer ? [].slice.call(e.dataTransfer.files || []) : []; box.classList.remove("over"); if (!l.length) return; e.preventDefault(); e.stopPropagation(); V.take(l); });
       if (ids.length) {
         add(box, grid(all ? ids : ids.slice(0, 12), V.photo));
         if (ids.length > 12) add(box, k.tap(h("div", { class: "row fold tap plain", "aria-expanded": all ? "true" : "false", "data-keep": "album-all" }, h("div", { class: "body" }, all ? "收起來" : "看全部 " + ids.length + " 張", icon(all ? "up" : "down"))), function () { all = !all; k.render(true); }));
@@ -462,7 +490,7 @@
     V.where = function () { return where() + (V.shared() && A.photos(A.book).some(function (o) { return o.f; }) ? "會動的頭像不共用，只在這台。" : ""); };
     function where() {
       if (V.shared()) return (S.mode === "pc" ? "照片存在這台電腦的 Daybook 資料夾；配對過的手機每天只拿今天要用的那幾張" : "和電腦共用：原圖在電腦，這支手機每天只下載今天要用的（現在有 " + Object.keys(A.here).length + " 張）。沒網路也看得到今天的") + "，只走你自己的 Tailscale，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
-      return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。";
+      return "照片只存在" + (S.mode === "pc" ? "這台電腦的 Daybook 資料夾" : "這台裝置") + "，不進備份檔。拍攝地點已經拿掉。請放你有權使用的照片。" + (S.mode !== "pc" && !S.demo ? "想和電腦共用，要先連到電腦：電腦的 Daybook 設定 → 手機同步。" : "");
     }
 
     /** 以前那一張背景（v0.50.0 以前）搬進圖片庫；搬好了才把原本那個檔拿掉。 */

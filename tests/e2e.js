@@ -140,7 +140,11 @@ async function ready(page, fresh) {
   });
 }
 async function goto(page, base, hash) {
-  await page.evaluate((h) => { location.hash = h; }, hash);
+  await page.evaluate((h) => new Promise((done) => {           // 等到那一頁真的畫好：網址先變、hashchange 後到，只看網址會早一步（v0.54.0 在 WebKit 上就是這樣沒過）
+    if (location.hash === h) return done();
+    addEventListener("hashchange", () => done(), { once: true });      // 程式自己的比這個早登記，輪到這裡時已經畫完了
+    location.hash = h;
+  }), hash);
   await until(page, (h) => location.hash === h, hash);
 }
 async function addTodo(page, text) {
@@ -722,7 +726,7 @@ async function gemFlow(kind, browser, base) {
   const colour = () => page.evaluate(() => { const s = getComputedStyle(document.documentElement); return ["--margin", "--h1", "--g1"].map((k) => s.getPropertyValue(k).trim()); });
   const before = await colour();
   await goto(page, base, "#/settings");
-  await page.setInputFiles('input[aria-label="選背景照片"]', [await picture(page, "#1f7a4d", "森林.png")]);
+  await page.setInputFiles('input[data-pick="all"]', [await picture(page, "#1f7a4d", "森林.png")]);
   await page.waitForSelector('.chip[data-v="pic"][aria-pressed="true"]');
   await until(page, () => document.documentElement.dataset.tone === "pic");
   const after = await colour();
@@ -743,7 +747,7 @@ async function gemFlow(kind, browser, base) {
   // 示範裡也能換圖，關掉就沒有
   await page.goto(base + "?demo#/settings");
   await ready(page);
-  await page.setInputFiles('input[aria-label="選背景照片"]', [await picture(page, "#204a9c", "海.png")]);
+  await page.setInputFiles('input[data-pick="all"]', [await picture(page, "#204a9c", "海.png")]);
   await until(page, () => document.documentElement.dataset.tone === "pic");
   await page.goto(base + "#/day");
   await page.reload();
@@ -1071,7 +1075,7 @@ async function photoFlow(kind, browser, base) {
 
   // 背景圖片
   await goto(page, base, "#/settings");
-  await page.setInputFiles('input[aria-label="選背景照片"]', [big]);
+  await page.setInputFiles('input[data-pick="all"]', [big]);
   await page.waitForSelector('input[aria-label="卡片透明度"]');
   await shown(page, "#bg img");
   await page.$eval('input[aria-label="卡片透明度"]', (el) => { el.value = "60"; el.dispatchEvent(new Event("input")); el.dispatchEvent(new Event("change")); });
@@ -1354,10 +1358,21 @@ async function albumFlow(kind, browser, base) {
 
     await goto(page, base, "#/settings");
     eq(label + "：沒放照片就什麼都沒有", [await page.locator(".av").count(), await page.isVisible("#bg"), await cells()], [0, false, 0]);
-    await page.setInputFiles('[data-pick="bg"]', [0, 1, 2, 3].map(file));
-    await until(page, () => document.querySelectorAll("#album > .album .cell").length === 4);
-    await page.setInputFiles('[data-pick="av"]', [4, 5].map(file));
-    await until(page, () => document.querySelectorAll("#album > .album .cell").length === 6 && document.querySelector(".head-main > .av"));
+    // 只有一個地方放（v0.54.0）：照片一律當背景；想當頭像的點那一張換
+    eq(label + "：只有一個放照片的地方", [await page.locator("#album .gather").count(), await page.locator("#album input[type=file]").count(), await page.getAttribute("#album input[type=file]", "accept")], [1, 1, "image/*,video/*"]);
+    const zone = await page.evaluate(() => { const a = document.querySelector("#album .gather").getBoundingClientRect(), b = document.getElementById("album").getBoundingClientRect(); return [a.height >= 76, a.width > b.width * .8]; });
+    eq(label + "：整塊都能點", zone, [true, true]);
+    await page.setInputFiles('[data-pick="all"]', [0, 1, 2, 3, 4, 5].map(file));
+    await until(page, () => document.querySelectorAll("#album > .album .cell").length === 6 && !document.querySelector('.gather[aria-disabled]'));
+    eq(label + "：照片都直接當背景", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).map((o) => [o.bg, o.av])), new Array(6).fill([1, 0]));
+    ok(label + "：說放好幾張", /6 張當背景，放好了/.test(await page.innerText("#toast")));
+    for (const i of [4, 5]) {
+      await page.click("#album > .album .cell >> nth=" + i);
+      await page.click('.dialog [data-as="av"]'); await page.click('.dialog [data-as="bg"]');
+      await page.click('.dialog .btn:text-is("儲存")');
+      await until(page, (n) => !document.querySelector(".dialog") && DaybookAlbum.pool(DaybookAlbum.book, "av").length === n, i - 3);
+    }
+    await until(page, () => document.querySelector(".head-main > .av"));
     await shownBg(); await faceUp();
     eq(label + "：顏色跟著照片", await page.getAttribute("html", "data-tone"), "pic");
     const stored = await page.evaluate(() => new Promise((done, bad) => { const r = indexedDB.open("daybook-art", 1); r.onerror = bad; r.onsuccess = () => { const q = r.result.transaction(["pics"]).objectStore("pics").getAll(); q.onsuccess = () => { const t = new TextDecoder("latin1"); r.result.close(); done(q.result.map((x) => [t.decode(x.full), t.decode(x.thumb)].map((s) => [s.length, /Exif|GPS|MadeUp/.test(s)]))); }; }; }));
@@ -1528,20 +1543,32 @@ async function filmFlow(kind, browser, base) {
     }), [id, PAL]);
     const reel = (sel) => until(page, (sel) => { const i = document.querySelector(sel + " .film .reel img"); return i && i.complete && i.naturalWidth > 0; }, sel);
 
-    // 動圖：打開 → 看得到、調得了 → 做成頭像
-    await page.setInputFiles('[data-pick="av"]', { name: "私人.gif", mimeType: "image/gif", buffer: anim });
-    await page.waitForSelector('.dialog .trim .frame.round img');
+    // 一次放一張照片和一個動圖：不用選，照片當背景、動圖直接當頭像（v0.54.0）
+    const jpg = Buffer.from(await page.evaluate(() => new Promise((r) => { const c = document.createElement("canvas"); c.width = 400; c.height = 700; const g = c.getContext("2d"); g.fillStyle = "#9fc4d8"; g.fillRect(0, 0, 400, 700); c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/jpeg", .9); })), "base64");
+    await page.setInputFiles('[data-pick="all"]', [{ name: "私人.gif", mimeType: "image/gif", buffer: anim }, { name: "私人.jpg", mimeType: "image/jpeg", buffer: jpg }]);
+    await reel(".head-main > .av");
+    await until(page, () => !document.querySelector(".gather[aria-disabled]"));
+    ok(label + "：沒有跳出來問", await page.locator(".dialog").count() === 0);
+    ok(label + "：說分成什麼", /1 張當背景、1 個當頭像，放好了/.test(await page.innerText("#toast")), await page.innerText("#toast"));
+    eq(label + "：照片當背景、動圖當頭像", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).map((o) => [o.bg, o.av, !!o.f])), [[0, 1, true], [1, 0, false]]);
+    await page.waitForTimeout(150); await shot(page, kind + "-一個地方放-" + w);
+    // 換一段、調位置：同一個檔不用再放一次；取消就照原本的
+    await page.click('#toast button:text-is("換一段")');
+    await page.waitForSelector(".dialog .trim .frame.round img");
     await until(page, () => document.querySelector(".trim .frame img").naturalWidth === 120);
     eq(label + "：小視窗沒有超出畫面", await overflow(page), []);
     ok(label + "：說整段多長、聲音不存", /整段 2\.0 秒/.test(await page.innerText(".trim")) && /聲音和拍攝地點不會存/.test(await page.innerText(".trim")));
     await page.waitForTimeout(150); await shot(page, kind + "-會動的頭像-選-" + w);
+    const before = await page.evaluate(() => DaybookAlbum.pool(DaybookAlbum.book, "av"));
     await page.click('.dialog .btn:text-is("取消")');
     await page.waitForTimeout(400);
-    eq(label + "：取消就什麼都沒放", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).length), 0);
-    await page.setInputFiles('[data-pick="av"]', { name: "私人.gif", mimeType: "image/gif", buffer: anim });
+    eq(label + "：取消就照原本的", await page.evaluate(() => DaybookAlbum.pool(DaybookAlbum.book, "av")), before);
+    await page.click('#album > .album .cell:has-text("會動")');
+    await page.click('.dialog .btn:text-is("換一段、調位置")');
     await page.click('.dialog .btn:text-is("做成頭像")');
+    await until(page, (was) => { const l = DaybookAlbum.pool(DaybookAlbum.book, "av"); return !document.querySelector(".dialog") && l.length === 1 && l[0] !== was; }, before[0]);
     await reel(".head-main > .av");
-    const item = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book)[0]);
+    const item = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).filter((o) => o.f)[0]);
     eq(label + "：兩秒切成 24 格，只當頭像", [item.f, item.bg, item.av], [[24, 83], 0, 1]);
     const got = await cells(item.id);
     eq(label + "：每一格是那個時間的那一張（四張各六格）", [got.size, got.out], [[1728, 648], [0, 1, 2, 3].flatMap((c) => new Array(6).fill(c))]);
@@ -1593,12 +1620,10 @@ async function filmFlow(kind, browser, base) {
     await reel(".head-main > .av");
 
     // 不會動的 GIF 當一般照片；壞掉的說清楚
-    await page.setInputFiles('[data-pick="av"]', [{ name: "a.gif", mimeType: "image/gif", buffer: stillGif }]);
-    await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 2);
-    eq(label + "：只有一格的 GIF 就是照片", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).map((o) => !!o.f)), [true, false]);
-    await page.setInputFiles('[data-pick="av"]', [{ name: "b.mp4", mimeType: "video/mp4", buffer: Buffer.from("這不是影片") }]);
-    await page.waitForSelector('.trim .say:has-text("讀不了這段影片")');
-    await page.click('.dialog .btn:text-is("取消")');
+    await page.setInputFiles('[data-pick="all"]', [{ name: "a.gif", mimeType: "image/gif", buffer: stillGif }, { name: "b.mp4", mimeType: "video/mp4", buffer: Buffer.from("這不是影片") }]);
+    await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 3 && !document.querySelector(".gather[aria-disabled]"));
+    eq(label + "：只有一格的 GIF 就是照片，當背景", await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).filter((o) => !o.f).map((o) => [o.bg, o.av])), [[1, 0], [1, 0]]);
+    ok(label + "：壞掉的影片說清楚，別的照樣放好", /1 張當背景，放好了；1 個不行：.*讀不了這段影片/.test(await page.innerText("#toast")), await page.innerText("#toast"));
 
     // 影片：這裡現錄一段（紅兩秒、藍兩秒……），有聲音那一軌也不會留下
     const canRecord = await page.evaluate(() => !!window.MediaRecorder && MediaRecorder.isTypeSupported("video/webm;codecs=vp8") && !!document.createElement("video").canPlayType('video/webm; codecs="vp8"'));
@@ -1608,20 +1633,32 @@ async function filmFlow(kind, browser, base) {
         const c = document.createElement("canvas"); c.width = 160; c.height = 90; const g = c.getContext("2d"), rec = new MediaRecorder(c.captureStream(20), { mimeType: "video/webm;codecs=vp8" }), parts = []; let i = 0;
         const draw = () => { g.fillStyle = "rgb(" + pal[Math.min(1, Math.floor(i / 10))].join() + ")"; g.fillRect(0, 0, 160, 90); i++; }; draw();
         rec.ondataavailable = (e) => parts.push(e.data);
-        rec.onstop = () => { const dt = new DataTransfer(); dt.items.add(new File(parts, "IMG_私人.webm", { type: "video/webm" })); const el = document.querySelector('[data-pick="av"]'); el.files = dt.files; el.dispatchEvent(new Event("change")); done(); };
+        rec.onstop = () => { const dt = new DataTransfer(); dt.items.add(new File(parts, "IMG_私人.webm", { type: "video/webm" })); const el = document.querySelector('[data-pick="all"]'); el.files = dt.files; el.dispatchEvent(new Event("change")); done(); };
         rec.start(); const t = setInterval(() => { draw(); if (i >= 20) { clearInterval(t); setTimeout(() => rec.stop(), 60); } }, 80);
       }), PAL);
-      await page.waitForSelector(".trim .frame.round video", { timeout: 30000 });
-      ok(label + "：影片選的時候是靜音的", await page.evaluate(() => document.querySelector(".trim video").muted));
-      await page.click('.dialog .btn:text-is("做成頭像")');
-      await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 3 && !document.querySelector(".dialog"), null, 60000);
-      const clip = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book)[2]), c2 = await cells(clip.id), mid = c2.out.indexOf(1);
+      await page.waitForSelector("video.film-work", { state: "attached", timeout: 30000 });
+      ok(label + "：影片是靜音的，也看不到", await page.evaluate(() => { const v = document.querySelector("video.film-work"); return v.muted && getComputedStyle(v).opacity < .1; }));
+      await until(page, () => DaybookAlbum.photos(DaybookAlbum.book).length === 4 && !document.querySelector(".gather[aria-disabled]"), null, 60000);
+      ok(label + "：影片直接當頭像，沒有問", await page.locator(".dialog").count() === 0 && /1 個當頭像，放好了/.test(await page.innerText("#toast")));
+      const clip = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book)[3]), c2 = await cells(clip.id), mid = c2.out.indexOf(1);
       ok(label + "：影片切成一格一格，先紅後藍", clip.f && c2.out.length === clip.f[0] && c2.out[0] === 0 && c2.out[clip.f[0] - 1] === 1 && c2.out.every((v, i) => v === (i < mid ? 0 : 1)) && Math.abs(mid / c2.out.length - .5) < .2, [clip.f, c2.out]);
       eq(label + "：影片沒有留著", await page.evaluate(() => [document.querySelectorAll("video").length]), [0]);
     }
     await page.evaluate(() => document.getElementById("album").scrollIntoView());
     await page.waitForTimeout(200);
     await shot(page, kind + "-會動的頭像-" + w);
+
+    // 電腦：整塊可以拖檔案進來
+    if (!touch) {
+      const n = await page.evaluate(() => DaybookAlbum.photos(DaybookAlbum.book).length);
+      const over = await page.evaluate(async (b) => {
+        const dt = new DataTransfer(); dt.items.add(new File([Uint8Array.from(atob(b), (c) => c.charCodeAt(0))], "拖進來.jpg", { type: "image/jpeg" }));
+        const el = document.querySelector("#album .gather"), fire = (t) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt }));
+        fire("dragover"); const on = document.getElementById("album").classList.contains("over"); fire("drop"); return on;
+      }, jpg.toString("base64"));
+      await until(page, (n) => DaybookAlbum.photos(DaybookAlbum.book).length === n + 1 && !document.querySelector(".gather[aria-disabled]"), n);
+      ok(label + "：拖進來的時候框會亮，放開就進來", over && !(await page.evaluate(() => document.getElementById("album").classList.contains("over"))));
+    }
 
     // 點那一格：只問當不當頭像；刪得掉
     await page.click('#album > .album .cell:has-text("會動") >> nth=0');
@@ -4618,7 +4655,7 @@ async function pcFlow(browser) {
     await shown(page, ".row.note .thumb img");
     eq("電腦版：貼上的截圖存在 photos/", fs.readdirSync(path.join(dataDir, "photos")).map((n) => n.replace(/^[a-z0-9]+/, "")).sort(), ["-s.jpg", ".jpg"]);
     await goto(page, base, "#/settings");
-    await page.setInputFiles('input[aria-label="選背景照片"]', [pic]);
+    await page.setInputFiles('input[data-pick="all"]', [pic]);
     await page.waitForSelector("#album > .album .cell");
     await shown(page, "#bg img");
     const artDir = path.join(tmp, "home", "art"), artFiles = () => fs.readdirSync(artDir).map((n) => n.replace(/^[a-z0-9]{16}/, "*")).sort();

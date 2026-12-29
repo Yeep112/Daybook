@@ -795,6 +795,19 @@ html .art-peek .foot .bar .btn.primary { color: #1c2a33; background: #fff; borde
 .album .cell[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--sheet), 0 0 0 4px var(--margin); }
 .album .as { position: absolute; left: 0; right: 0; bottom: 0; padding: 10px 7px 4px; background: linear-gradient(0deg, rgba(10, 14, 24, .74) 40%, rgba(10, 14, 24, 0)); color: #fff; font-size: 12px; line-height: 1.4; text-align: left; }
 .album-busy { font-size: 14px; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+/* 一個地方放照片和影片（v0.54.0）：整塊都能點，電腦可以拖進來 */
+.gather { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 76px; margin: 12px 0; padding: 12px 16px; border: 1.5px dashed var(--ink-3); border-radius: 16px; background: var(--wash); color: var(--ink); text-align: left; cursor: pointer; }
+.gather.first { min-height: 112px; }
+.gather:hover, #album.over .gather { border-color: var(--margin); }
+#album.over .gather { border-style: solid; }
+.gather:active { transform: scale(.99); }
+.gather[aria-disabled="true"] { cursor: progress; }
+.gather-pic { flex: none; display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: var(--ink); color: var(--sheet); }
+.gather-pic svg { width: 24px; height: 24px; }
+.gather-text { min-width: 0; display: grid; gap: 2px; }
+.gather-text b { font-size: 17px; }
+.film-work { position: fixed; left: 0; bottom: 0; width: 8px; height: 8px; opacity: .01; pointer-events: none; z-index: -1; }
+#album > .hint:last-child { margin-top: 14px; }
 .per .body { display: flex; align-items: center; gap: 12px; }
 .per .grow { flex: 1 1 auto; }
 .per .mini-pic { flex: none; width: 40px; height: 40px; border-radius: 9px; overflow: hidden; background: var(--wash); }
