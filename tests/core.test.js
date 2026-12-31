@@ -1273,3 +1273,13 @@ test("排一整週的一行：那一格的日子當成今天；照上週（v0.56
   const items = [ev("組會", "2036-03-10", "14:00", { end: "15:30" }), ev("搬家", "2036-03-10", ""), ev("羽球", "2036-03-11", "19:00", { rep: "week" }), ev("演講", "2036-03-12", "10:00"), ev("演講", "2036-03-19", "10:00"), ev("更早的", "2036-03-09", "10:00")];
   assert.deepEqual(C.weekBefore(items, "2036-03-17"), { "2036-03-17": ["搬家", "14:00-15:30 組會"] }, "會重複的、已經有的、更早的都不搬");
 });
+
+test("打「#」：看得出正在打標籤；像的先給，少打 0 和橫線也認得，已經打完整的不亂給", () => {
+  assert.deepEqual(["量 #A0", "量 #", "量 #A0 ", "看 https://a.b/c#d", "#降", "沒有"].map((s) => C.tagTyping(s)), ["A0", "", null, null, "降", null]);
+  const tags = ["A012", "A12b", "B034", "NbSe2-3", "降溫"].map((tag) => ({ tag, n: 1 })), near = (s) => C.tagNear(tags, s, 6);
+  assert.deepEqual(near(""), ["A012", "A12b", "B034", "NbSe2-3", "降溫"]);
+  assert.deepEqual(near("A12"), ["A012", "A12b"]);
+  assert.deepEqual(near("a012"), []);                          // 就是用過的那個，不要勸他改成別的
+  assert.deepEqual([near("b3"), near("NBSE23"), near("se2"), near("降"), near("沒用過")], [["B034"], ["NbSe2-3"], ["NbSe2-3"], ["降溫"], []]);
+  assert.equal(C.tagNear(tags, "", 2).length, 2);
+});

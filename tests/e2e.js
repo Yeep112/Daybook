@@ -97,7 +97,7 @@ async function over(page) {
     document.querySelectorAll("#shell *, #layer *, #toast").forEach((el) => {
       if (el.closest("svg.cry") && el.tagName !== "svg") return;      // 頁首晶體的格子畫到外面，由外框切掉；外框自己還是會量
       if (el.closest(".film") && !el.classList.contains("film")) return;      // 會動的頭像：格子圖本來就比圓框大很多，外面那一圈會量
-      const roll = el.closest(".table-wrap, .strip"); if (roll && roll !== el && getComputedStyle(roll).overflowX === "auto") return;      // 放不下的表格、記事本的工具列自己左右捲；外面那一框還是會量
+      const roll = el.closest(".table-wrap, .strip, .one"); if (roll && roll !== el && getComputedStyle(roll).overflowX === "auto") return;      // 放不下的表格、記事本的工具列、一排選項自己左右捲；外面那一框還是會量
       if (el.closest(".nav-edge")) return;                       // 選單的外框：貼著螢幕邊的那一種，左右的線故意畫到螢幕外
       if (el.classList.contains("moire")) return;              // 「今天」最上面的花紋故意比外框大，由外框切掉（整頁的寬度上面量過了）
       const r = el.getBoundingClientRect();
@@ -2036,7 +2036,7 @@ async function listFlow(kind, browser, base) {
     eq(label + "：選了看得出來", await page.getAttribute(".dialog [data-togo]", "aria-pressed"), "true");
     await page.click('.dialog button:has-text("記下來")');
     await page.waitForSelector(".togo button");
-    eq(label + "：今天最上面寫還有幾天", (await page.textContent(".togo button")).replace(/\s/g, ""), "100天編的研討會");
+    eq(label + "：今天最上面寫還有幾天", (await page.textContent(".togo button")).replace(/\s/g, ""), "100天編的研討會6/20（五）");
     await add("編的口試", 12, "14:00"); await add("編的出國", 0); await add("編的很遠的事", 300);
     await until(page, () => document.querySelectorAll(".togo button").length === 3 && /今天/.test(document.querySelector(".togo button").textContent));
     eq(label + "：最近的三個，今天那個寫今天", (await texts(page, ".togo button")).map((x) => x.replace(/\s/g, "")), ["今天編的出國", "12天編的口試", "100天編的研討會"]);
@@ -2661,6 +2661,202 @@ async function weeklyFlow(kind, browser, base) {
 
 /** v0.6.0：樣品頁、每週回顧、記事本照片。 */
 /** 行程一次填好幾天、排一整週（v0.56.0）。 */
+/** v0.57.0：打「#」跳出用過的標籤，點了就填好；Esc 只收這一排；上鎖的空間沒有。 */
+async function hashFlow(kind, browser, base) {
+  for (const size of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "窄手機", w: 320, h: 640, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " 打 # 選標籤（" + size.name + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.touch, isMobile: size.touch, locale: "zh-TW", timezoneId: "Asia/Taipei", reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate(async () => { const S = DaybookStore, C = DaybookCore; await S.save(["#A012 編的一", "#A012 編的二", "#B034 編的三", "#編的標籤 編的四"].map((text, i) => C.makeNote({ text, date: "2036-03-1" + i, at: "09:00", kind: "exp" }, S.ctx()))); });
+    const shown = () => page.evaluate(() => { const b = document.querySelector(".tag-help"); return b.hidden ? null : [...b.querySelectorAll("[data-tag]")].map((x) => x.getAttribute("data-tag")); });
+    const where = (sel) => page.evaluate((q) => { const b = document.querySelector(".tag-help").getBoundingClientRect(), e = document.querySelector(q).getBoundingClientRect(); return { left: b.left >= 0, right: b.right <= innerWidth, top: b.top >= 0, bottom: b.bottom <= innerHeight, near: b.bottom > e.top - 60 && b.top < e.bottom + 60 }; }, sel);
+    const fine = { left: true, right: true, top: true, bottom: true, near: true };
+
+    // 新增待辦：打一半 → 點 → 填好，後面多一個空格
+    await goto(page, base, "#/day");
+    await page.click('[data-keep="day-todo"]');
+    const box = await page.evaluate(() => { document.activeElement.id = "typing"; return "#typing"; });
+    await page.keyboard.type("量 #");
+    await until(page, () => !document.querySelector(".tag-help").hidden);
+    eq(label + "：只打 # 就給用過的，常用的在前", (await shown())[0], "A012");
+    await page.keyboard.type("a1");
+    eq(label + "：打一半只剩像的（少打 0 也認得）", await shown(), ["A012"]);
+    eq(label + "：在格子旁邊、在畫面裡", await where(box), fine);
+    await shot(page, kind + "-" + size.w + "-打井字");
+    await page.click('.tag-help [data-tag="A012"]');
+    eq(label + "：填好了、游標還在格子裡、那一排收起來", await page.evaluate(() => [document.querySelector("#typing").value, document.activeElement.id, document.querySelector(".tag-help").hidden]), ["量 #A012 ", "typing", true]);
+    await page.keyboard.type("的電阻");
+    await page.keyboard.press("Enter");
+    await until(page, () => DaybookStore.items().some((i) => i.t === "todo" && i.text === "量 #A012 的電阻" && i.tags[0] === "A012"));
+
+    // 小視窗裡：Esc 只收這一排；電腦按 Tab 填第一個；打完整的不擋 Tab
+    await page.evaluate(() => document.activeElement && document.activeElement.blur());
+    await page.keyboard.press("j");
+    await page.waitForSelector(".dialog textarea");
+    await page.click(".dialog textarea");
+    await page.keyboard.type("今天 #b");
+    await until(page, () => !document.querySelector(".tag-help").hidden);
+    eq(label + "：小視窗裡也在格子旁邊", await where(".dialog textarea"), fine);
+    await page.keyboard.press("Escape");
+    eq(label + "：Esc 只收這一排，視窗和字還在", [await shown(), await page.inputValue(".dialog textarea")], [null, "今天 #b"]);
+    await page.keyboard.type("0");
+    await until(page, () => !document.querySelector(".tag-help").hidden);
+    await page.keyboard.press("Tab");
+    eq(label + "：Tab 填第一個", await page.inputValue(".dialog textarea"), "今天 #B034 ");
+    await page.keyboard.type("#a012");
+    eq(label + "：已經打完整的不再給別的", await shown(), null);
+    await page.keyboard.type(" https://a.example/x#a");
+    eq(label + "：網址裡的 # 不算", await shown(), null);
+    // 字很多、游標在很下面：跟著游標，不蓋住正在打的那一行
+    await page.fill(".dialog textarea", "編的一行\n".repeat(6));
+    await page.keyboard.type("#編");
+    await until(page, () => !document.querySelector(".tag-help").hidden);
+    eq(label + "：很多行時跟著游標", await where(".dialog textarea"), fine);
+    await shot(page, kind + "-" + size.w + "-打井字-多行");
+    eq(label + "：沒有超出畫面", await overflow(page), []);
+    eq(label + "：沒有錯誤", problems, []);
+    await ctx.close();
+  }
+}
+
+/** v0.57.0：捲動時上面寫著哪一段、可以跳；內容不從選單底下露出來；一排選項左右滑；日期不斷開；一個倒數用整條。 */
+async function edgeFlow(kind, browser, base) {
+  for (const size of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "窄手機", w: 320, h: 640, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " 捲動和選項（" + size.name + "）", problems = [], phone = size.touch;
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.touch, isMobile: size.touch, locale: "zh-TW", timezoneId: "Asia/Taipei", reducedMotion: "reduce" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });                      // 2036-03-12 星期三 10:00
+    await page.goto(base);
+    await ready(page);
+    await page.evaluate(async () => {
+      const S = DaybookStore, C = DaybookCore, l = [];
+      const todo = (text, date, more) => l.push(C.makeTodo(Object.assign({ text, date }, more), S.ctx()));
+      for (let i = 0; i < 18; i++) { todo("編的今天第 " + i + " 項", "2036-03-12"); todo("編的明天第 " + i + " 項", "2036-03-13"); todo("編的以後第 " + i + " 項", "2036-04-" + String(i + 1).padStart(2, "0")); todo("編的沒排第 " + i + " 項", ""); }      // 夠長：字型比較矮的機器上，要看的那一列也捲得到最上面
+      todo("編的海報截止日期", "2036-04-20", { cd: 1 });
+      ["編號甲", "編號乙"].forEach((t) => l.push(C.makeNote({ text: "#" + t + " 編的一句", date: "2036-03-12", at: "09:00", kind: "exp" }, S.ctx())));
+      l.push(C.makePage({ title: "每週回顧 2036-03-10", text: "1. 編的步驟一\n2. 編的步驟二" }, S.ctx()), C.makePage({ title: "編的清單", text: "[ ] 甲\n[x] 乙" }, S.ctx()), C.makePage({ title: "編的參數", text: "溫度：4 K\n電流：1 uA\n磁場：3 T" }, S.ctx()));
+      await S.save(l);
+    });
+    const at = () => page.evaluate(() => { const w = document.querySelector(".where"); return w.classList.contains("on") ? w.querySelector("b").textContent : ""; });
+    const until_ = (v) => until(page, (x) => { const w = document.querySelector(".where"); return (w.classList.contains("on") ? w.querySelector("b").textContent : "") === x; }, v);
+    /** 捲到那一段的第八列在上面，等那一顆寫著那一段。用第幾列找：同一秒存的順序每次不一樣，用名字找可能剛好是那一段的第一列（標題還看得到，那一顆本來就不該出現）。 */
+    const row = (want) => until(page, (x) => {
+      const h = [...document.querySelectorAll(".row.label")].find((y) => y.querySelector("h2").textContent === x), w = document.querySelector(".where");
+      let r = h, at;
+      for (let i = 0; r && i < 8; i++) r = r.nextElementSibling;
+      if (!r) return false;
+      at = r.getBoundingClientRect().top;
+      if (Math.abs(at - 60) > 2) { scrollTo(0, scrollY + at - 60); return false; }
+      return w.classList.contains("on") && w.querySelector("b").textContent === x;
+    }, want);
+
+    for (const look of ["gem", "book", "cute"]) {
+      await page.evaluate((v) => { DaybookStore.setPref("look", v); document.documentElement.setAttribute("data-look", v); }, look);
+      await goto(page, base, "#/day");
+      await goto(page, base, "#/todos");
+      await page.evaluate(() => scrollTo(0, 0));
+      await until_("");
+      eq(label + "：" + look + " 在最上面時沒有那一顆", await at(), "");
+      await row("明天");
+      await row("之後");
+      ok(label + "：" + look + " 寫著有幾項", /\d+ 項/.test(await page.textContent(".where")), await page.textContent(".where"));
+      eq(label + "：" + look + " 那一顆在畫面裡、按得到", await page.evaluate(() => { const r = document.querySelector(".where").getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top >= 0 && r.left >= 0 && r.right <= innerWidth && !!(e && e.closest(".where")); }), true);
+      await settled(page);
+      eq(label + "：" + look + " 沒有超出畫面", await overflow(page), []);
+      await shot(page, kind + "-" + size.w + "-哪一段-" + look);
+      if (phone && look !== "book") {                              // 選單底下那一條：捲到哪裡都一樣，看不到內容
+        const strip = async () => {
+          shooting++;                                              // 和 shot 一樣：WebKit 拍圖的那一下會印一行樣式的錯誤，不是頁面自己的
+          try {
+            const p = (await page.screenshot({ clip: { x: 20, y: size.h - 8, width: size.w - 40, height: 8 }, caret: "initial" })).toString("base64");
+            await new Promise((r) => setTimeout(r, 80));
+            return p;
+          } finally { shooting--; }
+        };
+        const a = await strip();
+        await page.evaluate(() => scrollBy(0, 37));
+        await settled(page);
+        ok(label + "：" + look + " 選單底下不露出內容", a === await strip());
+      }
+    }
+    await page.evaluate(() => { DaybookStore.setPref("look", "gem"); document.documentElement.setAttribute("data-look", "gem"); });
+    // 按一下跳到別段：標題就在最上面，看得到
+    await row("明天");
+    await page.click(".where");
+    await page.waitForSelector(".dialog .jump");
+    ok(label + "：列出每一段，現在這段有標", (await texts(page, ".jump b")).slice(0, 4).join() === "最上面,今天,明天,之後" && await page.textContent(".jump [aria-current] b") === "明天", (await texts(page, ".jump b")).join());
+    await shot(page, kind + "-" + size.w + "-跳到哪一段");
+    await page.click('.jump button:has(b:text-is("之後"))');
+    await page.waitForSelector(".dialog", { state: "detached" });
+    await until(page, () => { const h = [...document.querySelectorAll(".row.label h2")].find((x) => x.textContent === "之後").getBoundingClientRect(); return h.top >= 0 && h.top < 60; });
+    await until_("");                                              // 標題自己看得到，不用那一顆
+    await row("之後");
+    await page.click(".where");
+    await page.click('.jump button:has(b:text-is("最上面"))');
+    await until(page, () => scrollY === 0);
+    eq(label + "：電腦上下不蓋淡出，手機有", await page.evaluate(() => getComputedStyle(document.querySelector(".edge.bot")).display !== "none"), phone);
+    eq(label + "：淡出那一層按得穿", await page.evaluate(() => [...document.querySelectorAll(".edge")].every((e) => getComputedStyle(e).pointerEvents === "none")), true);
+
+    // 只有一個倒數：一整條，有日期
+    await goto(page, base, "#/day");
+    await page.waitForSelector(".togo.n1");
+    const togo = await page.evaluate(() => { const b = document.querySelector(".togo button").getBoundingClientRect(), n = document.querySelector(".togo .nm"), o = document.querySelector(".togo").parentNode.getBoundingClientRect(); return { part: b.width / Math.min(460, o.width), high: b.height, cut: n.scrollWidth > n.clientWidth + 1, day: document.querySelector(".on-day").textContent }; });
+    ok(label + "：一個倒數用整條，寫得完", togo.part > .75 && togo.high < 90 && !togo.cut && togo.day === "4/20（日）", JSON.stringify(togo));
+
+    // 記事本：選項一排、還有的那邊淡出、選到的看得到；日期不斷開
+    await goto(page, base, "#/book");
+    await page.waitForSelector('.one[data-one="book"]');
+    const line = () => page.evaluate(() => { const o = document.querySelector('.one[data-one="book"]'), on = o.querySelector('[aria-pressed="true"]').getBoundingClientRect(), r = o.getBoundingClientRect(); return { tops: new Set([...o.children].map((x) => Math.round(x.getBoundingClientRect().top))).size, more: o.getAttribute("data-more"), seen: on.left >= r.left - 1 && on.right <= Math.min(innerWidth, r.right) + 1, over: o.scrollWidth > o.clientWidth + 4 }; });
+    let l = await line();
+    ok(label + "：選項只有一排", !phone || l.tops === 1, JSON.stringify(l));
+    eq(label + "：放不下的那邊淡出，放得下就不淡", l.more, l.over ? "right" : "");
+    await page.click('[data-tab="link"]');
+    await until(page, () => document.querySelector('[data-tab="link"]').getAttribute("aria-pressed") === "true");
+    l = await line();
+    ok(label + "：選了最後一個，畫面重畫以後還看得到它", l.seen, JSON.stringify(l));
+    await page.click('[data-tab=""]');
+    await until(page, () => document.querySelector('[data-tab=""]').getAttribute("aria-pressed") === "true");
+    eq(label + "：標題的日期在同一行，字沒有變", await page.evaluate(() => { const t = [...document.querySelectorAll(".title-line")].find((x) => x.textContent === "每週回顧 2036-03-10"); return t ? t.querySelector(".nb").getClientRects().length : -1; }), 1);
+    eq(label + "：記事本沒有超出畫面", await overflow(page), []);
+    await shot(page, kind + "-" + size.w + "-一排選項");
+
+    // 樣品：三個選一個
+    await goto(page, base, "#/samples");
+    await page.click('[data-sort="open"]');
+    await until(page, () => document.querySelector('[data-sort="open"]').getAttribute("aria-pressed") === "true");
+    eq(label + "：三格都寫得完", await page.evaluate(() => [...document.querySelectorAll("[data-sort]")].filter((b) => b.scrollWidth > b.clientWidth + 1).map((b) => b.textContent)), []);
+    eq(label + "：樣品沒有超出畫面", await overflow(page), []);
+
+    // 上一週、下一週一定在同一行；換週時按鈕不會跟著「這一週」跳開
+    for (const hash of ["#/plan", "#/week"]) {
+      await goto(page, base, hash);
+      const arrows = () => page.evaluate(() => [...document.querySelectorAll(".sheet-head .duo .icon-btn")].map((b) => { const r = b.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.top)]; }));
+      await settled(page);
+      const a = await arrows();
+      await page.click('.sheet-head [aria-label="下一週"]');
+      await page.waitForSelector('.sheet-head .btn:text-is("這一週")');
+      await settled(page);
+      const b = await arrows();
+      ok(label + "：" + hash + " 左右兩顆在同一行，換週以後還在原位", a.length === 2 && a[0][1] === a[1][1] && (!phone || JSON.stringify(a) === JSON.stringify(b)), JSON.stringify([a, b]));
+      eq(label + "：" + hash + " 沒有超出畫面", await overflow(page), []);
+    }
+
+    // 設定也看得到現在在哪一段
+    await goto(page, base, "#/settings");
+    await page.evaluate(() => { const h = [...document.querySelectorAll(".set > h2")].find((x) => x.textContent === "外觀"); scrollTo(0, scrollY + h.getBoundingClientRect().top + 160); });
+    await until_("外觀");
+    eq(label + "：沒有錯誤", problems, []);
+    await ctx.close();
+  }
+}
+
 async function spanFlow(kind, browser, base) {
   for (const size of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "窄手機", w: 320, h: 640, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
     const label = kind + " 一次填好幾天（" + size.name + "）", problems = [];
@@ -2866,8 +3062,8 @@ async function sampleFlow(kind, browser, base) {
   await page.click(".row.fold");
   await until(page, () => document.querySelectorAll(".row.sample").length === 2);
   ok(label + "：總覽寫著結論和結案的日期", /Tc 大約 4 K/.test(await page.textContent(".row.sample:nth-last-child(2)")) && /3\/12 結案/.test(await page.textContent(".row.sample:nth-last-child(2)")), await page.textContent(".row.sample:nth-last-child(2)"));
-  await page.click('.chip:text-is("照編號")');
-  await until(page, () => document.querySelector('.chip[aria-pressed="true"]').textContent === "照編號");
+  await page.click('[data-sort="name"]');
+  await until(page, () => document.querySelector('[data-sort][aria-pressed="true"]').textContent === "照編號");
   eq(label + "：總覽沒有超出畫面", await overflow(page), []);
   await shot(page, kind + "-總覽結案");
   await page.click(".row.sample:nth-last-child(2)");
@@ -3558,7 +3754,7 @@ async function monthlyFlow(kind, browser, base) {
     await page.fill('[aria-label="名字"]', name);
     await page.selectOption('[aria-label="每月幾號"]', day);
     await page.fill('[aria-label="金額"]', amt);
-    for (const c of opts || []) await page.click('.dialog .chip:text-is("' + c + '")');
+    for (const c of opts || []) await page.click('.dialog :is(.chip, .seg button):text-is("' + c + '")');
     await page.click('.dialog .btn.primary');
     await until(page, () => !document.querySelector(".dialog"));
   };
@@ -5971,6 +6167,8 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "hash") { await hashFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "edge") { await edgeFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "span") { await spanFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "weekly") { await weeklyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
@@ -5994,6 +6192,8 @@ async function talFlow(kind, browser) {
         await dumpFlow(kind, browser, base);
         await planFlow(kind, browser, base);
         await weeklyFlow(kind, browser, base);
+        await hashFlow(kind, browser, base);
+        await edgeFlow(kind, browser, base);
         await spanFlow(kind, browser, base);
         await halfFlow(kind, browser, base);
         await backFlow(kind, browser, base);

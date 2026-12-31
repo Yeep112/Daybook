@@ -176,6 +176,24 @@
     return out;
   }
 
+  /** 游標前面的字正在打標籤嗎：「量 #A0」→ "A0"、「量 #」→ ""，不是就 null（網址裡的 # 不算）。 */
+  var TYPING_RE = /#([^\s#，。、,.;；：:!?！？()（）\[\]{}<>"'「」『』\\\/]{0,30})$/;
+  function tagTyping(before) {
+    var s = String(before || ""), m = TYPING_RE.exec(s);
+    return m && !/:\/\/\S*$/.test(s.slice(0, m.index)) ? m[1] : null;
+  }
+  /** 打到一半的像哪些用過的（tags：allTags 的結果）：開頭一樣的在前，中間有的在後。少打的 0、橫線不算不一樣（#A12 → #A012），才不會變成另一個樣品。 */
+  function tagNear(tags, typed, max) {
+    function plain(t) { return t.toLowerCase().replace(/[-_]/g, "").replace(/(^|\D)0+(?=\d)/g, "$1"); }
+    var k = String(typed || "").toLowerCase(), p = plain(k), a = [], b = [], whole = tags.some(function (t) { return t.tag.toLowerCase() === k; });      // 已經是用過的：只給更長的
+    tags.forEach(function (t) {
+      var l = t.tag.toLowerCase();
+      if (l === k) return;
+      if (l.indexOf(k) === 0 || (p && !whole && plain(l).indexOf(p) === 0)) a.push(t.tag); else if (!whole && l.indexOf(k) > 0) b.push(t.tag);
+    });
+    return a.concat(b).slice(0, max || 6);
+  }
+
   /** 把一段字切成「一般的字」和「標籤」：[{ text }, { text: "#A012", tag: "A012" }]（畫面把標籤做成可以點的）。 */
   function tagSplit(text) {
     var s = String(text || ""), out = [], last = 0, m;
@@ -2578,7 +2596,7 @@
     litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, VAULT_TITLE: VAULT_TITLE, isVault: isVault, isVaultKey: isVaultKey, vaultNewId: vaultNewId, makeVaultKey: makeVaultKey, makeVaultItem: makeVaultItem, vaultParts: vaultParts, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, leadOf: leadOf, eventDue: eventDue, addMonths: addMonths,
     weekday: weekday, fmtShort: fmtShort, fmtLong: fmtLong, fmtRel: fmtRel,
-    newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagSplit: tagSplit, kindName: kindName, repName: repName,
+    newId: newId, derivedId: derivedId, tagsOf: tagsOf, tagTyping: tagTyping, tagNear: tagNear, tagSplit: tagSplit, kindName: kindName, repName: repName,
     clean: clean, newer: newer, merge: merge,
     makeEvent: makeEvent, eventOn: eventOn, eventDays: eventDays, eventNext: eventNext, countdowns: countdowns, changeEvent: changeEvent, dropEvent: dropEvent, eventsDue: eventsDue, weekEvents: weekEvents, readEvent: readEvent, readDump: readDump, moveTodo: moveTodo, skipTodo: skipTodo, comingDates: comingDates, repText: repText, weekPlan: weekPlan, topOf: topOf, dayEvents: dayEvents, upcoming: upcoming, dayTimes: dayTimes, clash: clash, glance: glance, minsSay: minsSay, cleanOuter: cleanOuter, makeTodo: makeTodo, makeNote: makeNote, makePage: makePage, edit: edit, remove: remove, nextDate: nextDate, toggleTodo: toggleTodo,
     live: live, dayTodos: dayTodos, todoBuckets: todoBuckets, dayNotes: dayNotes, matches: matches, hasTag: hasTag,

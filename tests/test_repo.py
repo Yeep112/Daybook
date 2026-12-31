@@ -299,7 +299,7 @@ class PageTest(unittest.TestCase):
                 if dark or tone:                               # 只有淺色的胭脂另外給一個深一點的（style.css 的 --margin-ink）
                     c["--margin-ink"] = c["--margin"]
                 for fg, bg, least in (("--ink", "--sheet", 7), ("--ink-2", "--paper", 6), ("--ink-2", "--wash", 6), ("--ink-3", "--sheet", 5), ("--ink-3", "--paper", 4.5), ("--ink-3", "--wash", 4.4),
-                                      ("--margin", "--sheet", 4), ("--margin-ink", "--sheet", 4.5), ("--margin-ink", "--wash", 4.5), ("--margin-ink", "--margin-wash", 4.5), ("--late", "--sheet", 4.5), ("--ok", "--sheet", 4.5), ("--ok", "--ok-wash", 4.5)):
+                                      ("--margin", "--sheet", 4), ("--margin-ink", "--sheet", 4.5), ("--margin-ink", "--wash", 4.5), ("--margin-ink", "--margin-wash", 4.5), ("--ink-2", "--margin-wash", 4.5), ("--ink", "--thumb", 7), ("--late", "--sheet", 4.5), ("--ok", "--sheet", 4.5), ("--ok", "--ok-wash", 4.5)):
                     a, b = sorted((light(c[fg]), light(c[bg])), reverse=True)
                     self.assertGreaterEqual((a + .05) / (b + .05), least, f"{'深' if dark else '淺'} {tone} {fg} 在 {bg} 上")
         self.assertIsNone(re.search(r"(?<![-\w])color: var\(--margin\)", css), "字的顏色用 --margin-ink，--margin 是給線、圖案、底色的")

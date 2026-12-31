@@ -4,8 +4,6 @@
 
 ## 進行中
 
-- **`claude/rules` 分支，等下一版合進來一起收**（2026-12-29，Yeep Hub 對話；使用者 20:03 同意）：`.github/claim_cleanup.py` 多清 `claude/*`（內容全部在 main、14 天沒動、不是 `claude/rules` 才刪；有沒發佈過的就留著）。和 yeep-core 1.18.0 同一份，只動 `.github/`，程式沒有改。
-
 （開始做之前在這裡寫一行：哪個對話、做什麼、佔了哪個版本號（`claim/<版本>` 分支）、會改哪些檔案。推 pending 之後搬到下面。）
 
 - （目前沒有）
@@ -19,6 +17,29 @@
 - 從 Tallomi 還沒搬的：密碼鎖（原因見 v0.2.0「沒有搬的」）。
 - 手機在 Daybook 沒開著時也跳提醒：網站 App 要推播伺服器，和「不經過別人的伺服器」衝突。現在由電腦跳通知。
 - Mac 的手機同步沒有「登入時自動在背景打開」（要自己先開一次 Daybook）。
+
+## v0.57.0（2026-12-31）— 捲動時看得到在哪一段、影子分三層、打 # 選標籤｜狀態：已推 pending（接在 v0.56.0 後面，兩版一起收）
+
+使用者 2026-12-31 12:49 給了一段錄影，內容是一份介面技巧的名詞清單（約 28 個）：「這影片中有數個技巧可以應用在軟體中 挑可以使用者進行優化」。先把每一頁截圖對照，一項一項看有沒有真的問題，再挑。
+
+- **做了**（規則在 `docs/rules.md` 第 63 條）：
+  - Sticky header → 上面那一顆「現在在哪一段」（`whereNow`、`openParts`）。沒有用 `position: sticky` 的標題列：卡片是半透明的，黏住會和下面的字疊在一起。
+  - Edge fade → 手機上下淡出（`edges`）、一排選項左右滑（`oneRow`）。用模擬的 iPhone 下緣（34）看：以前選單底下會露出一整行待辦。
+  - Elevation、Hairline → `--e1`／`--e2`／`--e3`（以前 49 種影子，卡片的 28 比「＋」的 14 還大，前後反了）；框線照舊 1px、10%。
+  - Segmented control → `segBox`。以前「加入」（會做事）和「最近改過」（選到的）長得一模一樣。
+  - Combobox → 打「#」跳出用過的標籤（`tagHelp`、`core.tagTyping`／`tagNear`）。以前要整個打完，少打一碼就變成另一個樣品；「#A12」會給「#A012」。上鎖的空間沒有。
+  - Bento grid → 一個倒數用整條、兩個各半、三個三格。
+  - 看截圖時順便修的：「排一週」「每週回顧」的「‹ ›」在窄的畫面被拆到兩行，按 › 換週時「這一週」跑出來又把它推走 → `duo`，會出現會消失的按鈕放後面。
+  - Balanced text → 試了 `balance`，中文會從詞中間切開，改用 `pretty`；日期、時間用 `solid` 包住。
+- **本來就有**：Backdrop blur（手機選單）、Scrim（照片上的字）、Mesh gradient、Full-bleed、Container、Floating nav、Tabs、Chip、Command palette（Ctrl K）、Line clamp、Subhead。
+- **看過不做**：Grain（並排比過，像髒污）、Skeleton（3000 筆、慢 4 倍 0.7 秒就畫好）、Masonry（兩欄高低不齊時順序會看錯）、Zigzag、Split layout（這種版面是給介紹頁的）、Breadcrumbs（最多兩層，左上角就是回去）、Eyebrow。
+- 改哪些檔：`docs/app.js`、`docs/core.js`、`docs/style.css`、`tests/e2e.js`（新的 `edgeFlow`、`hashFlow`，`E2E_ONLY=edge`、`hash`；`overflow` 認得 `.one`）、`tests/core.test.js`、`docs/rules.md`、`CLAUDE.md`。
+- 量過（3000 筆編的資料、CPU 慢 4 倍）：捲動中位 16.7 毫秒、打開約 0.7 秒，和 v0.55.0 一樣。
+- **字的對比**：新的樣子在六種顏色 × 深淺 × 三種風格都量過；薰衣草淺色有兩處小字 4.41，改深一級。`test_every_colour_choice_is_readable` 多量兩組（`--ink-2` 在 `--margin-wash`、`--ink` 在 `--thumb`）。
+- 順便收進來：`claude/rules` 上的「給別人用之前，確認這 20 件事」（`CLAUDE.md`、`docs/上線檢查.md`，別的對話寫的）。
+- **隱私**：沒有新的連線、沒有多存什麼（只有這台記憶體裡記著選項滑到哪）。錄影只在暫存裡看，看完就刪，內容沒有放進 repo。
+- **雲端**：v0.56.0 那一次的 iPhone 引擎（WebKit）那台裝套件裝了 35 分鐘（Ubuntu 的下載站只有 104 KB/s），跑滿 40 分鐘被停掉，不是測試沒過；這一版包含 v0.56.0 全部的檔，在 `claim/v0.57.0` 上整套跑過：52912004348 六台全過（之後只改兩處小字的顏色、合進規則，推 `pending` 再整套跑一次）。
+- **要請使用者在真的 iPhone 上看**：選單底下、時鐘那一條下面淡得自不自然（這裡只能模擬下緣的高度）。
 
 ## v0.56.0（2026-12-31）— 行程一次填好幾天、排一整週｜狀態：已推 pending（接在 v0.55.0 後面）
 
