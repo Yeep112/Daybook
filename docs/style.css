@@ -201,6 +201,7 @@ main { outline: none; }
 
 /* 日誌 */
 .row.note .body { cursor: pointer; }
+.row.note.magic .body { cursor: default; }                     /* Magic Tool 的步驟只能看：不要讓人以為點得下去 */
 .row.note .text { white-space: pre-wrap; }
 .kind {
   display: inline-block; margin-right: 8px; padding: 0 7px; border-radius: 4px; font-size: 12px; line-height: 20px; vertical-align: 2px;

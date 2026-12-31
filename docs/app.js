@@ -4599,7 +4599,9 @@
       LOCK[info.lock] ? h("li", { id: "lock-say" }, h("b", { text: "Daybook 自己往外連" }), "　" + LOCK[info.lock]) : null,
       say("AI 程式", pc ? "你讓它讀這台電腦的檔案、看你的螢幕，它就可能看得到。不要把上面那個資料夾連給它，用 AI 操作電腦時先關掉 Daybook。" : "你把畫面截圖、匯出的檔案傳給它，它才看得到。"),
       talOn() ? say("你自己的 Tallomi", "兩邊只互相看得到行程的名稱、日期和時間（幾點到幾點；會重複的，今天起 400 天內的每一次）；日誌、待辦、記事本不會過去，Tallomi 的金額也不會過來。要關掉：Tallomi 的設定 → 同步 → Daybook。") : null,
-      say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。")));
+      say("匯出的備份檔、網頁檔、簡報", "沒有加密，拿到檔案的人就打得開。"),
+      say("不想用了，全部刪掉", pc ? "先關掉手機同步，再刪上面那個資料夾裡的 daybook-….jsonl、photos、files，和 %LOCALAPPDATA%\\Daybook（備份、照片、設定；Mac 在 ~/Library/Application Support/Daybook）、程式資料夾。手機上的要另外刪。"
+        : "要留的先匯出備份檔。從主畫面刪掉 Daybook 的圖示，再到瀏覽器的網站資料刪掉這個網址。電腦上的那一份要到電腦刪。")));
     var fold = tap(h("div", { class: "row fold tap plain", "aria-expanded": "false" }, h("div", { class: "body" }, "看是哪些人、怎麼預防", icon("down"))), function () { open = !open; body.hidden = !open; fold.setAttribute("aria-expanded", open ? "true" : "false"); });
     add(box, [fold, body]);
     return box;

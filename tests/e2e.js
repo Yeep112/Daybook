@@ -5098,6 +5098,54 @@ async function keysFlow(kind, browser, base) {
   await ctx.close();
 }
 
+/** v0.58.0：滑鼠點得到的，只用鍵盤也做得到。每一頁找「游標是手、可是 Tab 停不到」的；手指滑的動作在小視窗裡都有按鈕。 */
+async function handsFlow(kind, browser, base) {
+  const label = kind + " 只用鍵盤";
+  console.log("手機版（網站）：" + label);
+  const problems = [];
+  const ctx = await browser.newContext({ viewport: { width: 1280, height: 860 }, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+  const page = await ctx.newPage();
+  watch(page, label, base, problems);
+  await page.goto(base + "?demo");
+  await page.waitForSelector(".row.todo");
+  const mouseOnly = () => {
+    const seen = (e) => { const r = e.getBoundingClientRect(), c = getComputedStyle(e); return r.width > 3 && r.height > 3 && c.visibility !== "hidden" && c.pointerEvents !== "none"; };
+    const hand = (e) => getComputedStyle(e).cursor === "pointer" && seen(e);
+    const stops = (e) => e.tabIndex >= 0 && e.matches("a[href],button,input,select,textarea,summary,[tabindex]");
+    const out = [];
+    for (const e of document.querySelectorAll("body *")) {
+      if (!hand(e) || e.disabled || (e.parentElement && hand(e.parentElement)) || (e.closest("svg") && e.tagName !== "svg")) continue;
+      let a = e;
+      while (a && !stops(a)) a = a.parentElement;
+      if (a || (e.tagName === "LABEL" && e.control && e.control.tabIndex >= 0) || [...e.querySelectorAll("*")].some(stops)) continue;
+      out.push(e.tagName + "." + String(e.className.baseVal === undefined ? e.className : e.className.baseVal) + "：" + (e.getAttribute("aria-label") || e.textContent || "").trim().slice(0, 20));
+    }
+    return out;
+  };
+  for (const v of ["day", "todos", "journal", "book", "lit", "cv", "samples", "tag/A012", "week", "plan", "monthly", "vault", "settings"]) {
+    await page.evaluate((h) => { location.hash = "#/" + h; }, v);
+    await page.waitForTimeout(350);
+    eq(label + "：「" + v + "」沒有只能用滑鼠點的", await page.evaluate(mouseOnly), []);
+  }
+  // 往左滑刪除、往右滑排到明天：電腦上 Tab 到那一項、按 Enter，小視窗裡有同樣的兩顆
+  await page.evaluate(() => { location.hash = "#/todos"; });
+  await page.waitForSelector(".row.todo .body[role=button]");
+  await page.focus(".row.todo .body[role=button]");
+  await page.keyboard.press("Enter");
+  await page.waitForSelector(".dialog");
+  const btns = await texts(page, ".dialog button");
+  ok(label + "：手指滑的「刪除」「明天」，小視窗裡都有按鈕", btns.includes("刪除") && btns.includes("明天"), btns);
+  await page.keyboard.press("Escape");
+  await page.waitForSelector(".dialog", { state: "detached" });
+  await page.evaluate(() => { location.hash = "#/settings"; });
+  await page.waitForSelector("#who-sees");
+  await page.focus('#who-sees [role="button"]');
+  await page.keyboard.press("Enter");
+  ok(label + "：設定裡寫了怎麼全部刪掉", (await page.textContent("#who-sees .who")).includes("全部刪掉") && await page.isVisible("#who-sees .who"));
+  eq(label + "：沒有錯誤訊息、沒有連到別的地方", problems, []);
+  await ctx.close();
+}
+
 // ------------------------------------------------------------------------------------------------ 電腦版
 function py(code, env) {
   const r = spawnSync(PYTHON, ["-c", code], { cwd: ROOT, env, encoding: "utf8" });
@@ -6215,6 +6263,7 @@ async function talFlow(kind, browser) {
         await tidyFlow(kind, browser, base);
         await litFlow(kind, browser, base);
         await pickFlow(kind, browser, base);
+        await handsFlow(kind, browser, base);
         await newcomerFlow(kind, browser, base);
         if (kind === "chromium") await pcFlow(browser);
         await syncFlow(kind, browser);

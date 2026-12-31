@@ -297,19 +297,21 @@
       return A.pull && A.linked() ? A.pull(id, small).catch(function () { return null; }) : null;
     });
   };
+  /** 網址不要了：晚五秒才收。馬上收的話，畫面上剛要讀它的那一格會讀不到（刪掉、覆蓋一張照片的那一瞬間；v0.58.0）。 */
+  function letGo(u) { if (u) root.setTimeout(function () { root.URL.revokeObjectURL(u); }, 5000); }
   /** → 可以放進 <img> 的網址；同一張只做一次，太多時把最久沒用的放掉。 */
   A.url = function (id, small) {
     var key = id + (small ? "|s" : "");
     if (!urls[key]) urls[key] = A.blob(id, small).then(function (b) { if (!b) { delete urls[key]; return ""; } order.push(key); return root.URL.createObjectURL(b); });
     else if (order.indexOf(key) >= 0) { order.splice(order.indexOf(key), 1); order.push(key); }
-    while (order.length > KEEP) { var old = order.shift(), p = urls[old]; delete urls[old]; if (p) p.then(function (u) { if (u) root.URL.revokeObjectURL(u); }); }
+    while (order.length > KEEP) { var old = order.shift(), p = urls[old]; delete urls[old]; if (p) p.then(letGo); }
     return urls[key];
   };
   /** 這台現在顯示得出來嗎。電腦：清單上有的都在。 */
   A.can = function (id, small) { return S.demo ? !!mine[id] : pc() || A.linked() || (A.here[id] || 0) >= (small ? 1 : 2); };
   /** 只從這台拿掉（old：連縮圖也拿掉）。 */
   A.forget = function (id, all) {
-    [id, id + "|s"].forEach(function (k) { if (urls[k] && (all || k === id)) { urls[k].then(function (u) { if (u) root.URL.revokeObjectURL(u); }); delete urls[k]; order = order.filter(function (x) { return x !== k; }); } });
+    [id, id + "|s"].forEach(function (k) { if (urls[k] && (all || k === id)) { urls[k].then(letGo); delete urls[k]; order = order.filter(function (x) { return x !== k; }); } });
     if (S.demo) { delete mine[id]; return Promise.resolve(); }
     if (pc()) return Promise.resolve();                        // 電腦的檔由 album.py 在收到「刪掉」時拿掉
     if (all) return tx("readwrite", function (o) { o.delete(id); }).then(function () { delete A.here[id]; }, function () {});
