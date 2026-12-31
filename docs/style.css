@@ -747,10 +747,10 @@ html.kb-open .draw { bottom: var(--kb, 0px); }
 /* 背景的照片：照片自己一層，字放在半透明的卡片上。--see 是卡片的底，多實由 albumview.js 照每張照片算（字對比都有 4.5） */
 .bg { position: fixed; inset: 0; z-index: -1; overflow: hidden; pointer-events: none; transform: translateZ(0); }
 .bg-pic { position: absolute; inset: 0; }
-:is(.bg, .edge-in) img { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
+:is(.bg img, .edge-in canvas) { position: absolute; inset: 0; display: block; width: 100%; height: 100%; object-fit: cover; }
 .bg-pic.come { animation: come .3s ease-out; }
 /* 橫的照片在直的畫面（v0.55.0）：整張在最上面，往下淡進同一張模糊的 */
-.bg-pic.whole img:not(.fill) { bottom: auto; height: auto; min-height: 36vh; max-height: 60vh; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
+.bg-pic.whole :is(img, canvas):not(.fill) { bottom: auto; height: auto; min-height: 36vh; max-height: 60vh; -webkit-mask-image: linear-gradient(180deg, #000 62%, transparent); mask-image: linear-gradient(180deg, #000 62%, transparent); }
 @media (max-width: 759px) { .bg::after, html.has-bg .edge.top .edge-in::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 72px; background: linear-gradient(180deg, var(--pic-top, transparent), transparent); } }      /* 狀態列後面是一塊單色：從它慢慢變成照片，才不會切一刀 */
 @keyframes come { from { opacity: 0; } }
 html.has-bg { background: var(--pic-top, var(--sheet)); }

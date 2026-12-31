@@ -6592,10 +6592,30 @@
       doc.body.insertBefore(h("div", { class: "edge " + w, "aria-hidden": "true" }, i), $fab);
       return i;
     });
+    /** 照片用畫的，不是再放一個 <img>：那個網址可能剛收回去（換照片的時候），再讀一次會讀不到。同一張只畫一次，位置變了只改位置。 */
+    function drawn(img, was) {
+      var c = was && was._of === img.src ? was : doc.createElement("canvas"), k;
+      if (c !== was) {
+        k = Math.min(1, 1200 / Math.max(img.naturalWidth, img.naturalHeight));
+        c.width = Math.max(1, Math.round(img.naturalWidth * k)); c.height = Math.max(1, Math.round(img.naturalHeight * k));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        c._of = img.src;
+      }
+      c.className = img.className;
+      c.style.cssText = img.style.cssText;
+      return c;
+    }
     function copy() {
       wait = 0;
-      var pic = !$bg.hidden && T.phone() && $bg.lastElementChild;
-      l.forEach(function (i) { var c; i.textContent = ""; if (pic) { c = pic.cloneNode(true); c.classList.remove("come"); i.appendChild(c); } });
+      var pic = !$bg.hidden && T.phone() && $bg.lastElementChild, imgs = pic ? [].slice.call(pic.querySelectorAll("img")) : [];
+      imgs.forEach(function (x) { if (!x.complete) x.addEventListener("load", soon, { once: true }); });
+      imgs = imgs.filter(function (x) { return x.complete && x.naturalWidth; });
+      l.forEach(function (i) {
+        var was = [].slice.call(i.querySelectorAll("canvas")), box = h("div", { class: "bg-pic" + (pic && pic.classList.contains("whole") ? " whole" : "") });
+        imgs.forEach(function (x) { add(box, drawn(x, was.filter(function (c) { return c._of === x.src; })[0])); });
+        i.textContent = "";
+        if (imgs.length) i.appendChild(box);
+      });
     }
     function soon() { if (!wait) wait = root.requestAnimationFrame(copy); }
     if (root.MutationObserver) new root.MutationObserver(soon).observe($bg, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "style", "src", "hidden"] });

@@ -2852,6 +2852,19 @@ async function edgeFlow(kind, browser, base) {
     await goto(page, base, "#/settings");
     await page.evaluate(() => { const h = [...document.querySelectorAll(".set > h2")].find((x) => x.textContent === "外觀"); scrollTo(0, scrollY + h.getBoundingClientRect().top + 160); });
     await until_("外觀");
+    // 放了照片：淡出那一層是把同一張畫過去（不再讀一次網址，換照片時舊的可能剛收回去），選單底下一樣看不到內容
+    if (phone) {
+      const pic = Buffer.from(await page.evaluate(() => new Promise((r) => { const c = document.createElement("canvas"); c.width = 1600; c.height = 900; const g = c.getContext("2d"); g.fillStyle = "#c04040"; g.fillRect(0, 0, 800, 900); g.fillStyle = "#4060c0"; g.fillRect(800, 0, 800, 900); g.fillStyle = "#9080a8"; g.fillRect(0, 0, 1600, 120); c.toBlob((b) => { const f = new FileReader(); f.onload = () => r(f.result.split(",")[1]); f.readAsDataURL(b); }, "image/jpeg", .92); })), "base64");
+      await goto(page, base, "#/settings");
+      await page.setInputFiles('[data-pick="all"]', [{ name: "a.jpg", mimeType: "image/jpeg", buffer: pic }]);
+      await until(page, () => document.querySelectorAll(".edge.bot canvas").length === document.querySelectorAll("#bg > .bg-pic:last-child img").length && document.querySelectorAll(".edge.bot canvas").length > 0);
+      eq(label + "：淡出那一層沒有自己去讀照片", await page.evaluate(() => document.querySelectorAll(".edge img").length), 0);
+      eq(label + "：上下兩邊的照片和背景同一個位置", await page.evaluate(() => { const a = document.querySelector("#bg > .bg-pic:last-child img:not(.fill)").getBoundingClientRect(); return [...document.querySelectorAll(".edge canvas:not(.fill)")].filter((c) => { const b = c.getBoundingClientRect(); return Math.abs(a.top - b.top) > 1.5 || Math.abs(a.width - b.width) > 1.5 || Math.abs(a.height - b.height) > 1.5; }).length; }), 0);
+      await goto(page, base, "#/todos");
+      await row("明天");
+      await settled(page);
+      await shot(page, kind + "-" + size.w + "-哪一段-照片");
+    }
     eq(label + "：沒有錯誤", problems, []);
     await ctx.close();
   }
