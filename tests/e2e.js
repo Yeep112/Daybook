@@ -2660,6 +2660,162 @@ async function weeklyFlow(kind, browser, base) {
 }
 
 /** v0.6.0：樣品頁、每週回顧、記事本照片。 */
+/** 行程一次填好幾天、排一整週（v0.56.0）。 */
+async function spanFlow(kind, browser, base) {
+  for (const size of [{ name: "手機", w: 390, h: 844, touch: true }, { name: "窄手機", w: 320, h: 640, touch: true }, { name: "電腦", w: 1280, h: 860, touch: false }]) {
+    const label = kind + " 一次填好幾天（" + size.name + "）", problems = [];
+    console.log("手機版（網站）：" + label);
+    const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, hasTouch: size.touch, isMobile: size.touch, locale: "zh-TW", timezoneId: "Asia/Taipei" });
+    const page = await ctx.newPage();
+    watch(page, label, base, problems);
+    await page.clock.install({ time: NOW });                      // 2036-03-12 星期三 10:00
+    await page.goto(base);
+    await ready(page);
+    const on = (day) => page.evaluate((d) => DaybookCore.dayEvents(DaybookStore.items(), [], d).map((e) => (e.at ? e.at + (e.end ? "-" + e.end : "") + " " : "") + e.text), day);
+    const say = (re) => until(page, (x) => new RegExp(x).test(document.getElementById("toast").textContent) && !document.getElementById("toast").hidden, re);
+    const fits = async (what) => { await settled(page); eq(label + "：" + what + "沒有超出畫面", await overflow(page), []); };
+    const gone = () => page.waitForSelector(".dialog", { state: "detached" });
+    const sd = (d) => '.dialog [data-sd="' + d + '"]', lit = () => page.locator(".dialog .sd-in").count();
+    const wkl = (d) => '.dialog [data-wkl="' + d + '"]', whens = (d) => texts(page, '[data-wkl-day="' + d + '"] .wkl-when');
+    await goto(page, base, "#/day");
+    const add = async () => { await page.evaluate(() => document.activeElement && document.activeElement.blur()); await page.keyboard.press("e"); await page.waitForSelector(".dialog .sd"); };
+
+    // 點頭尾兩天：那七天每天一次；一開始沒有「到幾點」的空格子
+    await add();
+    await page.fill(".dialog textarea", "編的量測");
+    eq(label + "：打開是今天，一格一天", [await page.locator(".dialog [data-sd]").count(), await page.locator(sd("2036-03-12") + ".sd-a.sd-b").count(), await page.isVisible('.dialog input[aria-label="到幾點（可以不填）"]')], [35, 1, false]);
+    await page.click(sd("2036-03-17"));
+    ok(label + "：說還可以點最後一天", /再點後面的一天/.test(await page.textContent(".dialog .sd-say")));
+    await page.click(sd("2036-03-23"));
+    eq(label + "：那七天亮起來", [await lit(), /3\/17（一）到 3\/23（日） 7 天，每天一次/.test(await page.textContent(".dialog .sd-span"))], [7, true]);
+    eq(label + "：重複那一塊收起來", await page.isVisible(".dialog [data-rep]"), false);
+    await page.click('.dialog [data-work="1"]');
+    eq(label + "：只有平日就是 5 天，六、日不亮", [/5 天/.test(await page.textContent(".dialog .sd-span")), await lit()], [true, 5]);
+    await page.fill('.dialog input[aria-label="時間"]', "14:00");
+    await page.dispatchEvent('.dialog input[aria-label="時間"]', "change");
+    eq(label + "：選好時間，日子還在", await lit(), 5);
+    await page.click(".dialog [data-end-add]");
+    eq(label + "：按了才有到幾點，先放一小時後", await page.inputValue('.dialog input[aria-label="到幾點（可以不填）"]'), "15:00");
+    await page.fill('.dialog input[aria-label="到幾點（可以不填）"]', "17:30");
+    await page.dispatchEvent('.dialog input[aria-label="到幾點（可以不填）"]', "change");
+    await fits("選好幾天的視窗");
+    await shot(page, kind + "-選好幾天-" + size.name);
+    await page.click(".dialog .btn.primary");
+    await gone();
+    await say("3/17 到 3/21 的平日 14:00–17:30　編的量測");
+    eq(label + "：平日都有，六、日和之後沒有，只存一項", [await on("2036-03-16"), await on("2036-03-17"), await on("2036-03-21"), await on("2036-03-22"), await on("2036-03-24"), await page.evaluate(() => DaybookStore.items().filter((x) => x.t === "event").length)],
+      [[], ["14:00-17:30 編的量測"], ["14:00-17:30 編的量測"], [], [], 1]);
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => !DaybookStore.items().some((x) => x.t === "event"));
+
+    // 快捷：下一整週，沒寫時間＝整天；字裡寫了哪一天，就只有那一天；再點一次從頭選
+    await add();
+    await page.fill(".dialog textarea", "編的旅行");
+    await page.click('.dialog .sd-quick .chip:has-text("下一整週")');
+    eq(label + "：下一整週", [await lit(), await page.getAttribute('.dialog .sd-quick .chip:has-text("下一整週")', "aria-pressed")], [7, "true"]);
+    await page.fill(".dialog textarea", "明天 10:00 編的看診");
+    eq(label + "：字裡寫了明天，就只有明天", [await lit(), await page.locator(sd("2036-03-13") + ".sd-a.sd-b").count(), await page.isVisible(".dialog [data-rep] >> nth=0")], [0, 1, true]);
+    await page.fill(".dialog textarea", "編的旅行");
+    await page.click(sd("2036-03-28"));
+    await page.click(sd("2036-03-30"));
+    await page.click(sd("2036-03-26"));
+    eq(label + "：第三下從頭選", [await lit(), await page.inputValue('.dialog input[aria-label="日期"]')], [0, "2036-03-26"]);
+    await page.click(sd("2036-03-28"));
+    await page.click(".dialog .btn.primary");
+    await gone();
+    eq(label + "：三天整天的", [await on("2036-03-25"), await on("2036-03-26"), await on("2036-03-28"), await on("2036-03-29")], [[], ["編的旅行"], ["編的旅行"], []]);
+
+    // 直接打「3/31-4/2」也是好幾天；打完還是可以自己點別天
+    await add();
+    await page.fill(".dialog textarea", "3/31-4/2 9:00-18:00 編的研討會");
+    eq(label + "：字裡寫了好幾天，小月曆跟著亮，時間也認到", [await lit(), await page.locator(sd("2036-03-31") + ".sd-a").count(), await page.locator(sd("2036-04-02") + ".sd-b").count(), await page.inputValue('.dialog input[aria-label="時間"]'), await page.inputValue('.dialog input[aria-label="到幾點（可以不填）"]')], [3, 1, 1, "09:00", "18:00"]);
+    await page.click(".dialog .btn.primary");
+    await gone();
+    eq(label + "：名稱裡沒有留下日期", [await on("2036-03-30"), await on("2036-03-31"), await on("2036-04-02"), await on("2036-04-03")], [[], ["09:00-18:00 編的研討會"], ["09:00-18:00 編的研討會"], []]);
+    await add();
+    await page.fill(".dialog textarea", "3/31-4/2 編的研討會");
+    await page.click(sd("2036-04-07"));
+    eq(label + "：自己點的比字裡寫的優先", [await lit(), await page.inputValue('.dialog input[aria-label="日期"]')], [0, "2036-04-07"]);
+    await page.click(".dialog .btn.primary");
+    await gone();
+    eq(label + "：放在點的那一天", [await on("2036-04-01"), await on("2036-04-07")], [["09:00-18:00 編的研討會"], ["編的研討會"]]);
+
+    // 排一整週：剛才打的放在那一天；Enter 多一行；每天都有的寫一次；換週不會不見
+    await add();
+    await page.fill(".dialog textarea", "編的早會");
+    await page.click('.dialog [data-week-open="quick"]');
+    await page.waitForSelector(".dialog .wkl-day");
+    eq(label + "：這一週剩下的日子，打好的字跟著過來", [await page.locator(".wkl-day").count(), await page.inputValue(wkl("2036-03-12"))], [5, "編的早會"]);
+    await page.click('.dialog .chip:has-text("下一週")');
+    eq(label + "：下一週有七天", await page.locator(".wkl-day").count(), 7);
+    await page.fill(wkl("2036-03-17"), "14:00 編的組會");
+    await page.press(wkl("2036-03-17"), "Enter");
+    eq(label + "：Enter 在同一天多一行，游標在裡面", await page.evaluate(() => [document.activeElement.getAttribute("data-wkl"), [...document.querySelectorAll('[data-wkl="2036-03-17"]')].indexOf(document.activeElement)]), ["2036-03-17", 1]);
+    await page.keyboard.type("晚上7點到9點 編的羽球");
+    await page.fill(wkl("2036-03-18"), "9-12 編的實驗");
+    await page.fill(wkl("2036-03-19"), "7-11 領包裹");
+    await page.fill(wkl("each"), "8-9 編的晨會");
+    eq(label + "：右邊寫認成幾點", [await whens("2036-03-17"), await whens("2036-03-18"), await whens("2036-03-19")], [["14:00", "19:00–21:00"], ["09:00–12:00"], ["整天"]]);
+    ok(label + "：按鈕說有幾個", /6 個/.test(await page.textContent(".dialog [data-wkl-save]")), await page.textContent(".dialog [data-wkl-save]"));
+    await page.click('.dialog button[aria-label="後一週"]');
+    await page.click('.dialog button[aria-label="前一週"]');
+    eq(label + "：換週再回來還在", await page.inputValue(wkl("2036-03-18")), "9-12 編的實驗");
+    await fits("排一整週");
+    await shot(page, kind + "-排一整週-" + size.name);
+    // 不小心關掉，打的字還在
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await gone();
+    await goto(page, base, "#/plan/2036-03-17");
+    await page.click('[data-week-open="plan"]');
+    await page.waitForSelector(".dialog .wkl-day");
+    eq(label + "：關掉再打開還在", await page.inputValue(wkl("2036-03-18")), "9-12 編的實驗");
+    await page.click(".dialog [data-wkl-save]");
+    await gone();
+    await say("放進 6 個行程");
+    eq(label + "：都放進去了", [await on("2036-03-12"), await on("2036-03-17"), await on("2036-03-18"), await on("2036-03-19"), await on("2036-03-21"), await on("2036-03-22")],
+      [["編的早會"], ["08:00-09:00 編的晨會", "14:00 編的組會", "19:00-21:00 編的羽球"], ["08:00-09:00 編的晨會", "09:00-12:00 編的實驗"], ["7-11 領包裹", "08:00-09:00 編的晨會"], ["08:00-09:00 編的晨會"], []]);
+    eq(label + "：排一週那一頁沒有超出畫面", await overflow(page), []);
+
+    // 照上週：不會重複的搬過來，會重複的不搬；復原以後字還在
+    await page.evaluate(() => { location.hash = "#/plan/2036-03-24"; });
+    await page.click('[data-week-open="plan"]');
+    await page.waitForSelector(".dialog .wkl-day");
+    await page.click("[data-wkl-last]");
+    eq(label + "：照上週", [await page.$$eval(wkl("2036-03-24"), (e) => e.map((x) => x.value)), await page.inputValue(wkl("2036-03-25")), await page.inputValue(wkl("each"))], [["14:00 編的組會", "19:00-21:00 編的羽球"], "09:00-12:00 編的實驗", ""]);
+    await page.click(".dialog [data-wkl-save]");
+    await gone();
+    eq(label + "：下一週也有了", await on("2036-03-25"), ["09:00-12:00 編的實驗"]);
+    await page.click('#toast button:has-text("復原")');
+    await until(page, () => DaybookCore.dayEvents(DaybookStore.items(), [], "2036-03-25").length === 0);
+    await page.click('[data-week-open="plan"]');
+    await page.waitForSelector(".dialog .wkl-day");
+    eq(label + "：復原以後打的字還在", await page.inputValue(wkl("2036-03-25")), "09:00-12:00 編的實驗");
+    await page.fill(wkl("2036-03-25"), "");
+    await page.keyboard.press("Escape"); await page.keyboard.press("Escape");
+    await gone();
+
+    // 修改：同一個小月曆，只選一天
+    await goto(page, base, "#/day/2036-03-18");
+    await page.click('.row.event:has-text("編的實驗") .text');
+    await page.waitForSelector(".dialog .sd");
+    eq(label + "：修改的時候有到幾點就看得到", await page.inputValue('.dialog input[aria-label="到幾點（可以不填）"]'), "12:00");
+    await page.click(sd("2036-03-20"));
+    await page.click(sd("2036-03-21"));
+    eq(label + "：修改只選一天", await lit(), 0);
+    if (!size.touch) {                                            // 鍵盤：方向鍵走，走出去就換月
+      await page.focus(sd("2036-03-21"));
+      await page.keyboard.press("ArrowRight"); await page.keyboard.press("ArrowDown"); await page.keyboard.press("Enter");
+      eq(label + "：方向鍵選日子", await page.inputValue('.dialog input[aria-label="日期"]'), "2036-03-29");
+    }
+    await fits("修改行程");
+    await page.click(".dialog .btn.primary");
+    await gone();
+    eq(label + "：搬過去了", [await on("2036-03-18"), (await on(size.touch ? "2036-03-21" : "2036-03-29")).filter((x) => /實驗/.test(x))], [["08:00-09:00 編的晨會"], ["09:00-12:00 編的實驗"]]);
+    eq(label + "：沒有錯誤、沒有連到別的地方", problems, []);
+    await ctx.close();
+  }
+}
+
 async function sampleFlow(kind, browser, base) {
   const label = kind + " 樣品頁和回顧";
   console.log("手機版（網站）：" + label);
@@ -5815,6 +5971,7 @@ async function talFlow(kind, browser) {
         if (process.env.E2E_ONLY === "bar") { await barFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "list") { await listFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "cal") { await calFlow(kind, browser, base); continue; }
+        if (process.env.E2E_ONLY === "span") { await spanFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "weekly") { await weeklyFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "plan") { await planFlow(kind, browser, base); continue; }
         if (process.env.E2E_ONLY === "art") { await artFlow(kind, browser, base); continue; }
@@ -5837,6 +5994,7 @@ async function talFlow(kind, browser) {
         await dumpFlow(kind, browser, base);
         await planFlow(kind, browser, base);
         await weeklyFlow(kind, browser, base);
+        await spanFlow(kind, browser, base);
         await halfFlow(kind, browser, base);
         await backFlow(kind, browser, base);
         await bellFlow(kind, browser, base);

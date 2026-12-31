@@ -2496,6 +2496,56 @@
     return out;
   }
 
+  // ---------------------------------------------------------------- 一次填好幾天（v0.56.0）
+  /** 從哪天到哪天、每天一次的行程，要填哪些欄位。不加新的欄位：就是「每天」或「每週一到五」加上「到哪天為止」，舊版看得懂、之後可以只改其中一天。
+   *  work：只有平日（頭尾是六、日就往裡面縮；整段都是六、日就不縮）。只剩一天 → 不重複。 */
+  function spanRep(from, to, work) {
+    var a = from, b = isYmd(to) && to > from ? to : from;
+    if (work) {
+      while (a < b && dow(a) > 5) a = addDays(a, 1);
+      while (b > a && dow(b) > 5) b = addDays(b, -1);
+      if (dow(a) > 5) { a = from; b = isYmd(to) && to > from ? to : from; work = false; }
+    }
+    return a === b ? { date: a, rep: "", wd: "", till: "" } : { date: a, rep: work ? "week" : "day", wd: work ? "12345" : "", till: b };
+  }
+  var SPAN_DAY = "(?:大後天|今天|明天|後天|(?:這|下下|下)?(?:週|周|星期|禮拜)[一二三四五六日天]|\\d{1,2}\\s?[\\/月]\\s?\\d{1,2}(?!\\d)\\s?[日號]?)";
+  /** 「3/20-3/22 出差」「下週一到五 9-12 實驗」「明天到後天 開會」：最前面寫了好幾天 → { date, to, rest }，不是 → null。只給行程用（畫面上馬上看得到選了哪幾天）；待辦照舊不猜（readTodo）。 */
+  function readSpan(text, today) {
+    var s = String(text || "").trim(), m = new RegExp("^(" + SPAN_DAY + ")\\s?(?:到|至|[-–—~～])\\s?(" + SPAN_DAY + "|[一二三四五六日天](?=\\s)|\\d{1,2}(?=\\s|[日號]))[日號]?(?![\\/\\-.:：點])\\s*(?=\\S)").exec(s), a, b, w;
+    if (!m) return null;
+    a = (readDay(m[1] + " x", today) || {}).date;
+    if (!a) return null;
+    if ((w = /^(?:週|周|星期|禮拜)?([一二三四五六日天])$/.exec(m[2]))) { b = addDays(weekOf(a).from, "一二三四五六日".indexOf(w[1] === "天" ? "日" : w[1])); if (b <= a) b = addDays(b, 7); }      // 「下週一到週五」：和頭一天同一個星期
+    else if (/^\d{1,2}$/.test(m[2])) b = a.slice(0, 8) + pad(+m[2]);
+    else b = (readDay(m[2] + " x", today) || {}).date;
+    if (!isYmd(b) || b <= a || diffDays(a, b) > 62) return null;
+    return { date: a, to: b, rest: s.slice(m[0].length) };
+  }
+  /** 「排一整週」的一行（v0.56.0）：把那一格的日子當成今天來認，時間寫在前面、後面都可以。光寫「9-12 上班」也算時間：這裡本來就在寫行程，而且右邊馬上看得到認成幾點（「3-5 人聚餐」這種後面是數量的、「7-11 領包裹」這家店不算）。
+   *  → { text, date, at, end, rep, wd, ev }；空的 → null。 */
+  function weekLine(line, day) {
+    var s = String(line || "").replace(/\s+/g, " ").trim(), m = /^(\d{1,2})\s?[-–—~～到至]\s?(\d{1,2})(?=\s?[^\d\s\/.:：月日號點分])(?!\s?[人個位天樓次份元塊杯瓶年歲週])/.exec(s), got, run;
+    if (!s) return null;
+    if (m && +m[1] < +m[2] && +m[2] <= 24 && !/^7\s?-\s?11/.test(s)) s = pad(m[1]) + ":00-" + (+m[2] === 24 ? "23:59" : pad(m[2]) + ":00") + " " + s.slice(m[0].length).trim();
+    run = readSpan(s, day);
+    if (run) { got = weekLine(run.rest, run.date); if (got) { run = spanRep(run.date, run.to, false); got.date = run.date; got.rep = run.rep; got.wd = run.wd; got.till = run.till; got.ev = undefined; } return got; }
+    got = readDump(s, day, "")[0];
+    if (!got) return null;
+    return { text: got.text, date: got.date || day, at: got.at || "", end: got.end || "", rep: got.rep || "", wd: got.wd || "", ev: got.ev === 2 ? 2 : undefined };
+  }
+  /** 「照上週」：from 那一週的前七天自己寫的行程 → { 這一週的哪天: ["14:00-15:00 組會"] }。會重複的不算（這一週本來就有）；這一週已經有一樣的也不算。 */
+  function weekBefore(items, from) {
+    var out = {}, have = {};
+    items.forEach(function (it) { if (it.t === "event" && !it.rep) have[it.date + "|" + it.at + "|" + it.text] = 1; });
+    items.filter(function (it) { return it.t === "event" && !it.rep && it.date >= addDays(from, -7) && it.date < from && !it.of; })
+      .sort(function (a, b) { return (a.date + (a.at || "")) < (b.date + (b.at || "")) ? -1 : 1; })
+      .forEach(function (it) {
+        var d = addDays(it.date, 7);
+        if (!have[d + "|" + it.at + "|" + it.text]) (out[d] = out[d] || []).push((it.at ? it.at + (it.end ? "-" + it.end : "") + " " : "") + it.text);
+      });
+    return out;
+  }
+
   /** 以前的今天：一年前、半年前、一個月前、一週前，找到第一個有寫日誌的。回傳 { say, date, note } 或 null。 */
   function lookBack(items, today) {
     var by = {}, list = [], y;
@@ -2523,7 +2573,7 @@
     tagForms: tagForms, unifyTag: unifyTag, planId: planId, planWeek: planWeek, planRead: planRead, planWrite: planWrite, twins: twins, diffLines: diffLines, mergeText: mergeText,
     LIT: LIT, LIT_STATUS: LIT_STATUS, LIT_FACETS: LIT_FACETS, LIT_BY: LIT_BY, litCats: litCats, litKnown: litKnown, litArrange: litArrange, litSuggest: litSuggest, litKind: litKind, litCard: litCard, litFill: litFill, litDigest: litDigest, litTable: litTable, litMd: litMd, litCsv: litCsv, litRecat: litRecat, LIT_COLS: LIT_COLS, isCv: isCv, cvSpan: cvSpan, cvParse: cvParse, cvRead: cvRead, cvWrite: cvWrite, makeCv: makeCv, cvs: cvs, cvArrange: cvArrange, cvText: cvText, litDropAuto: litDropAuto, litLine: litLine, quantities: quantities, stepTimes: stepTimes, clock: clock, litSource: litSource, litFigs: litFigs, litFigsWrite: litFigsWrite, litQuotes: litQuotes, litBib: litBib, LIT_REL: LIT_REL, litLinks: litLinks, litLinkSet: litLinkSet, litBack: litBack, isLit: isLit, litId: litId, litRead: litRead, litWrite: litWrite, makeLit: makeLit, lits: lits, citeParse: citeParse,
     closeId: closeId, isClose: isClose, closeRead: closeRead, closeWrite: closeWrite, closeTodos: closeTodos, endTodos: endTodos, sortSamples: sortSamples, samples: samples, weekDays: weekDays, reorder: reorder, settle: settle, dropMark: dropMark, tagLine: tagLine, weekOf: weekOf, week: week, verOf: verOf, noteOrder: noteOrder,
-    openedIn: openedIn, ringUrl: ringUrl, RING_NAME: RING_NAME, calUrl: calUrl, CAL_NAME: CAL_NAME, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
+    spanRep: spanRep, readSpan: readSpan, weekLine: weekLine, weekBefore: weekBefore, openedIn: openedIn, ringUrl: ringUrl, RING_NAME: RING_NAME, calUrl: calUrl, CAL_NAME: CAL_NAME, readDate: readDate, templates: templates, useTemplate: useTemplate, backupDue: backupDue, picsUsed: picsUsed, filesUsed: filesUsed, fileList: fileList, withFiles: withFiles, cleanName: cleanName, orderRows: orderRows,
     FORMAT: FORMAT, KINDS: KINDS, REPS: REPS, WEEKDAYS: WEEKDAYS, MAX: MAX, maxFiles: maxFiles,
     litSlides: litSlides, litDeckRead: litDeckRead, litDeckWrite: litDeckWrite, litDeckSame: litDeckSame, figNo: figNo, VAULT_TITLE: VAULT_TITLE, isVault: isVault, isVaultKey: isVaultKey, vaultNewId: vaultNewId, makeVaultKey: makeVaultKey, makeVaultItem: makeVaultItem, vaultParts: vaultParts, litShots: litShots, deckLine: deckLine, DECK_HEAD: DECK_HEAD, litSuppTitle: litSuppTitle, litIsSupp: litIsSupp, litLooksSupp: litLooksSupp, litMain: litMain, litAddSupp: litAddSupp, litSuppFigs: litSuppFigs, litSuppMerge: litSuppMerge,
     ymd: ymd, hm: hm, parseYmd: parseYmd, isYmd: isYmd, isHm: isHm, addDays: addDays, diffDays: diffDays, diffMin: diffMin, leadOf: leadOf, eventDue: eventDue, addMonths: addMonths,
