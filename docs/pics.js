@@ -72,6 +72,16 @@
   };
   P.background = function (file) { return load(file).then(function (img) { return draw(img, P.FULL, .8); }); };
   /** 背景、頭像的照片 → { full 長邊 2048, thumb 長邊 480, m 量到的（album.js 的 measure 加上最搶眼的顏色） }。重畫過，拍攝地點、手機型號就不在了。 */
+  /** 照片（Blob）或畫好的 canvas → 看起來像什麼（album.js 的 looks）。 */
+  P.looks = function (src) {
+    function go(x) {
+      var c = doc.createElement("canvas"), g;
+      c.width = 9; c.height = 8; g = c.getContext("2d", { willReadFrequently: true });
+      g.fillStyle = "#fff"; g.fillRect(0, 0, 9, 8); g.drawImage(x, 0, 0, 9, 8);
+      return root.DaybookAlbum.looks(g.getImageData(0, 0, 9, 8).data);
+    }
+    return src.getContext ? Promise.resolve(go(src)) : load(src).then(go);
+  };
   P.art = function (file) {
     return load(file).then(function (img) {
       var w = 48, c = doc.createElement("canvas"), g, m, u;

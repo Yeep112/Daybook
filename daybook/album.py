@@ -25,6 +25,7 @@ MAX_THUMB = 600 * 1024
 _ID = re.compile(r"[a-z0-9]{3,32}")
 _YMD = re.compile(r"\d{4}-\d\d-\d\d", re.ASCII)
 _HEX = re.compile(r"#[0-9a-f]{6}")
+_FILE = re.compile(r"[0-9a-f]{22}")
 
 
 def _num(v) -> bool:
@@ -78,6 +79,8 @@ def clean(raw):
                       "h": _int(m.get("h"), 0, 359, 0), "s": _int(m.get("s"), 0, 100, 0)}
         if film(raw.get("f")):                                 # 會動的（v0.53.0）：[幾格, 一格幾毫秒]，只當頭像
             o["f"], o["bg"] = [int(v) for v in raw["f"]], 0
+            if isinstance(raw.get("h"), str) and _FILE.fullmatch(raw["h"]):      # 那個檔的指紋（v0.55.0）：再放一次認得出來；會動的不給手機，所以也不會傳出去
+                o["h"] = raw["h"]
         return o
     if k == "s" and o["id"] == "set":
         o.update(how=raw["how"] if raw.get("how") in ("page", "one") else "day", one=_id(raw.get("one")), avone=_id(raw.get("avone")), pages=_pages(raw.get("pages"), True))
